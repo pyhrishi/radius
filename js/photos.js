@@ -5,6 +5,7 @@
 // Results are cached on the phone so each place is looked up once.
 
 import { tokens } from './engine/merge.js';
+import { fetchWithRetry } from './engine/provider.js';
 
 const KEY = 'radius:photos';
 let cache;
@@ -23,7 +24,9 @@ export async function wikipediaImages(places, fetchT) {
     const part = titles.slice(i, i + 50);
     try {
       const url = 'https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=pageimages&piprop=thumbnail&pithumbsize=900&redirects=1&titles=' + encodeURIComponent(part.join('|'));
-      const j = await (await fetchT(url, {}, 20000)).json();
+      const response = await fetchWithRetry(url, {}, { fetchImpl: (u, init) => fetchT(u, init, 20000), timeoutMs: 22000, maxAttempts: 2 });
+      if (!response.ok) throw new Error(`Wikipedia images ${response.status}`);
+      const j = await response.json();
       const redirect = new Map([...(j.query?.normalized || []), ...(j.query?.redirects || [])].map(r => [r.to, r.from]));
       for (const pg of Object.values(j.query?.pages || {})) {
         let t = pg.title; while (redirect.has(t) && !byTitle.has(t)) t = redirect.get(t);
