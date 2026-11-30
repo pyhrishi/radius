@@ -614,8 +614,21 @@ function renderMap() {
     S.tiles?.remove();
     $('#mapLoading').hidden = false;
     S.tiles = L.tileLayer(`https://{s}.basemaps.cartocdn.com/${style}/{z}/{x}/{y}{r}.png`, { subdomains: 'abcd', maxZoom: 18, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/attributions">CARTO</a>' }).addTo(S.map);
+    let tileErrors = 0;
     S.tiles.on('load', () => { $('#mapLoading').hidden = true; });
-    setTimeout(() => { $('#mapLoading').hidden = true; }, 10000);
+    S.tiles.on('tileerror', () => {
+      tileErrors++;
+      if (tileErrors >= 3) {
+        $('#mapLoading').textContent = 'Map background unavailable. Your places and list still work.';
+        $('#mapLoading').hidden = false;
+      }
+    });
+    setTimeout(() => {
+      if (tileErrors >= 3) {
+        $('#mapLoading').textContent = 'Map background unavailable. Your places and list still work.';
+        $('#mapLoading').hidden = false;
+      } else $('#mapLoading').hidden = true;
+    }, 10000);
     S.tileStyle = style;
   }
   S.layer.clearLayers(); S.markers = new Map();
