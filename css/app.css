@@ -380,7 +380,7 @@ html[data-motion="reduce"] .spinner { animation: spin 2.4s linear infinite !impo
 .wkpill svg.cute, .day svg.cute { width: 34px; height: 34px; }
 
 /* ---------- open in Google Maps / Google Earth ---------- */
-.openin { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 18px 0 0; }
+.openin { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 18px 0 0; }
 .openin-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; min-width: 0; min-height: 94px; padding: 12px 6px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); text-decoration: none; text-align: center; }
 .openin-btn img { width: 32px; height: 32px; flex: none; border-radius: 8px; background: #fff; padding: 3px; }
 .openin-btn b { display: block; font-weight: 700; line-height: 1.2; font-size: .88rem; }
