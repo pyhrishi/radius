@@ -896,9 +896,14 @@ async function openPlace(id) {
     </div>`, 'place-title');
   S.placeDay = S.placeDay && S.placeDay >= new Date().toISOString().slice(0, 10) ? S.placeDay : S.day;
   hourlyAt(p).then(h => fillPlaceWeather(p, h));
+  const foodFallback = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('restaurants near ' + p.name + ' ' + p.lat + ',' + p.lng)}`;
   foodNear(p).then(f => {
     const el = document.querySelector('#sheet #pl-food'); if (!el) return;
-    el.innerHTML = `<h3>Food nearby</h3>${f.length ? `<ul class="food">${f.slice(0, 3).map(x => `<li><a target="_blank" rel="noopener" href="${googleMapsUrl({ name: x.name, lat: x.lat, lng: x.lng })}"><b>${esc(x.name)}</b><span>${[x.cuisine, x.veg ? 'vegetarian' : '', `${x.km} km`].filter(Boolean).map(esc).join(' · ')}</span></a></li>`).join('')}</ul>` : f.error ? '<p class="small muted">The free food-data service is temporarily unavailable. Try again shortly, or search nearby food in Maps.</p><a class="btn quiet" target="_blank" rel="noopener" href="https://www.google.com/maps/search/food+near+me/">Search food in Google Maps</a>' : '<p class="small muted">No named eateries found within 5 km. Try searching nearby food in Maps.</p><a class="btn quiet" target="_blank" rel="noopener" href="https://www.google.com/maps/search/food+near+me/">Search food in Google Maps</a>'}`;
+    el.innerHTML = `<h3>Food nearby</h3>${f.length ? `<ul class="food">${f.slice(0, 4).map(x => `<li><a target="_blank" rel="noopener" href="${googleMapsUrl({ name: x.name, lat: x.lat, lng: x.lng })}"><b>${esc(x.name)}</b><span>${[x.cuisine, x.veg ? 'vegetarian' : '', `${x.km} km`].filter(Boolean).map(esc).join(' · ')}</span></a></li>`).join('')}</ul>` : f.error ? `<p class="small muted">Nearby food data is temporarily unavailable.</p><a class="btn quiet" target="_blank" rel="noopener" href="${foodFallback}">Find restaurants in Google Maps</a>` : `<p class="small muted">No named eateries are mapped within 5 km.</p><a class="btn quiet" target="_blank" rel="noopener" href="${foodFallback}">Find restaurants in Google Maps</a>`}`;
+  }).catch(err => {
+    console.warn('Radius food lookup failed', err);
+    const el = document.querySelector('#sheet #pl-food'); if (!el) return;
+    el.innerHTML = `<h3>Food nearby</h3><p class="small muted">Radius could not load nearby food right now.</p><a class="btn quiet" target="_blank" rel="noopener" href="${foodFallback}">Find restaurants in Google Maps</a>`;
   });
   if (p.enwiki) {
     try {
