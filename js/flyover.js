@@ -76,12 +76,12 @@ function stopOrbit() {
 }
 function orbitFrame(timestamp) {
   if (!orbiting) return;
-  if (lastFrame) {
-    const seconds = Math.min((timestamp - lastFrame) / 1000, 0.08);
+  if (!lastFrame || timestamp - lastFrame >= 33) {
+    const seconds = lastFrame ? Math.min((timestamp - lastFrame) / 1000, 0.08) : 0;
     bearing = (bearing + seconds * 4.2) % 360;
     map.jumpTo({ bearing });
+    lastFrame = timestamp;
   }
-  lastFrame = timestamp;
   raf = requestAnimationFrame(orbitFrame);
 }
 function startOrbit() {
@@ -94,13 +94,18 @@ function startOrbit() {
 }
 function flyIn() {
   stopOrbit();
+  $('play').disabled = true;
   $('flight-state').textContent = 'Flying in to ' + name;
   const target = { center: [lng, lat], zoom: 13.2, pitch: 68, bearing: 28, duration: reducedMotion ? 0 : 7200, curve: 1.45, speed: 0.62, essential: !reducedMotion };
   if (reducedMotion) map.jumpTo(target);
   else map.flyTo(target);
   bearing = 28;
   if (!reducedMotion) {
-    map.once('moveend', () => { if (flightStarted) startOrbit(); });
+    map.once('moveend', () => {
+      if (flightStarted) { $('play').disabled = false; startOrbit(); }
+    });
+  } else {
+    $('play').textContent = 'Motion reduced';
   }
 }
 map.on('error', event => {
@@ -109,7 +114,7 @@ map.on('error', event => {
 map.on('load', () => {
   map.setTerrain({ source: 'terrain', exaggeration });
   marker.addTo(map);
-  $('play').disabled = false;
+  $('play').disabled = true;
   $('replay').disabled = false;
   $('relief').disabled = false;
   $('north').disabled = false;
@@ -119,6 +124,7 @@ map.on('load', () => {
   if (reducedMotion) {
     map.jumpTo({ center: [lng, lat], zoom: 13.2, pitch: 68, bearing: 28 });
     $('flight-state').textContent = 'Ready · motion reduced by device setting';
+    $('play').textContent = 'Motion reduced';
   } else {
     flyIn();
   }
