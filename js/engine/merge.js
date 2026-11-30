@@ -8,8 +8,8 @@ const STOP = new Set(('the of and a an in at on to sri shri st saint temple fall
   'betta durga kere malai konda gudda kote cave caves church view state forest reserve').split(' '));
 
 export function tokens(name) {
-  return new Set(String(name || '').normalize('NFKD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase()
-    .replace(/\\(.*?\\)/g, ' ').match(/[a-z0-9]+/g)?.filter(t => t.length > 2 && !STOP.has(t)) || []);
+  return new Set(String(name || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/\(.*?\)/g, ' ').match(/[a-z0-9]+/g)?.filter(t => t.length > 2 && !STOP.has(t)) || []);
 }
 
 const jaccard = (a, b) => { let i = 0; for (const t of a) if (b.has(t)) i++; return i / (a.size + b.size - i || 1); };
