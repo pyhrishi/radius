@@ -23,10 +23,10 @@ export function planDay(origin, anchor, places, opt = {}) {
   const homeBearing = bearingDeg(anchor, origin);
   const cand = places.filter(p => p.id !== anchor.id && !opt.done?.[p.id] && p.trust !== 'unconfirmed')
     .map(p => ({ p, d: haversineKm(anchor, p), fromHome: haversineKm(origin, p) }))
-    .filter(x => x.d <= 30 && x.fromHome <= haversineKm(origin, anchor) + 15)
+    .filter(x => (x.d <= 30 || (opt.prefer?.has(x.p.id) && x.d <= 40)) && x.fromHome <= haversineKm(origin, anchor) + 15)
     .map(x => {
       const off = Math.abs(((bearingDeg(anchor, x.p) - homeBearing + 540) % 360) - 180); // 0 = straight towards home
-      return { ...x, score: (1 - x.d / 30) * 0.4 + (1 - off / 180) * 0.35 + (1 - (x.p.fame ?? 0.5)) * 0.15 + (x.p.image ? 0.1 : 0) };
+      return { ...x, score: (1 - Math.min(x.d, 30) / 30) * 0.4 + (1 - off / 180) * 0.35 + (1 - (x.p.fame ?? 0.5)) * 0.15 + (x.p.image ? 0.1 : 0) + (opt.prefer?.has(x.p.id) ? 1 : 0) };
     })
     .sort((a, b) => b.score - a.score);
 
