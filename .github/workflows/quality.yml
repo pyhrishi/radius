@@ -18,5 +18,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Check browser module syntax
+        run: find js -name '*.js' -print0 | xargs -0 -n1 node --experimental-default-type=module --check
       - name: Run engine and tile tests
         run: node --experimental-default-type=module --test tools/*.test.mjs
