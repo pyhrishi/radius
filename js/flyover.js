@@ -1,3 +1,4 @@
+import { googleEarthUrl } from './links.js';
 const params = new URLSearchParams(location.search);
 const lat = Number(params.get('lat')), lng = Number(params.get('lng'));
 const name = (params.get('name') || 'Selected destination').slice(0, 100);
@@ -12,12 +13,7 @@ $('coordinates').textContent = valid ? `${lat.toFixed(5)}°, ${lng.toFixed(5)}°
 $('back').addEventListener('click', event => {
   if (history.length > 1) { event.preventDefault(); history.back(); }
 });
-if (valid) {
-  const altitude = Number.isFinite(elevation) && elevation > 0 ? elevation : 0;
-  $('earth-link').href = `https://earth.google.com/web/@${lat},${lng},${Math.max(1800, altitude + 1400)}a,35y,60h,0t,0r`;
-} else {
-  $('earth-link').href = `https://earth.google.com/web/search/${encodeURIComponent(name)}`;
-}
+$('earth-link').href = googleEarthUrl({ name: params.get('name') || '', lat: valid ? lat : NaN, lng: valid ? lng : NaN, ele: elevation });
 if (!valid) {
   setStatus('This place has no valid coordinates. Return to Radius and choose another place.');
   $('flight-state').textContent = 'Location unavailable';

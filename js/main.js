@@ -10,6 +10,7 @@ import { dialSvg, bandAt, BANDS, bandOf } from './dial.js';
 import { fetchT } from './area.js';
 import { cuteIcon, cuteWeather } from './icons.js';
 import { wikipediaImages, commonsPhoto, cachedPhoto } from './photos.js';
+import { googleMapsUrl, googleEarthUrl } from './links.js';
 import { TRIPS, tripOf, taste, smartScore, reasonFor, forYou, dayGroups, badges } from './smart.js';
 
 const $ = s => document.querySelector(s);
@@ -737,17 +738,6 @@ function instagramTag(name) {
     full.slice(0, 30)) || 'travel';
 }
 
-/** Open the selected place in Google Earth's 3D globe with a usable camera pose. */
-function googleEarthUrl(place) {
-  const lat = Number(place.lat), lng = Number(place.lng);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
-    return `https://earth.google.com/web/search/${encodeURIComponent(place.name || 'Explore')}`;
-  }
-  // Keep the camera above the terrain, including for high-altitude summits.
-  const altitude = Math.round(Math.max(1800, (Number(place.ele) || 0) + 1400));
-  return `https://earth.google.com/web/@${lat},${lng},${altitude}a,35y,60h,0t,0r`;
-}
-
 /** Build a safe, shareable URL for Radius' keyless 3D terrain explorer. */
 function flyoverUrl(place) {
   const params = new URLSearchParams({
@@ -802,7 +792,7 @@ async function openPlace(id) {
         <a class="openin-btn flyover-btn" href="${flyoverUrl(p)}">
           <span class="flyover-mark" aria-hidden="true">3D</span>
           <span><b>3D Flyover</b><small>Orbit real terrain</small></span></a>
-        <a class="openin-btn" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}">
+        <a class="openin-btn" target="_blank" rel="noopener" href="${googleMapsUrl(p)}">
           <img src="https://www.google.com/s2/favicons?domain=maps.google.com&sz=64" alt="" width="30" height="30" onerror="this.style.visibility='hidden'">
           <span><b>Google Maps</b><small>Reviews, photos, hours</small></span></a>
         <a class="openin-btn" target="_blank" rel="noopener" href="${googleEarthUrl(p)}">
@@ -976,7 +966,7 @@ document.addEventListener('click', e => {
   if (d.plangroup) { const ids = d.plangroup.split('|'); return openPlan(ids[0], S.day, new Set(ids.slice(1))); }
   if (d.mapsel) return selectOnMap(d.mapsel, true);
   if (d.planday) return openPlan(S.plan.id, d.planday);
-  if (d.share) { const p = findPlace(d.share); return share(p.name, `${p.name}: ${CAT_NAME[p.primary]}, about ${fmtMins(p.driveMins)} away. Found with Radius.`, `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`); }
+  if (d.share) { const p = findPlace(d.share); return share(p.name, `${p.name}: ${CAT_NAME[p.primary]}, about ${fmtMins(p.driveMins)} away. Found with Radius.`, googleMapsUrl(p)); }
   if (d.recent) { const r = (store.getPref('recent') || [])[Number(d.recent)]; if (r) goTo(r.lat, r.lng, r.name); return; }
   if (d.pick) { const x = S.results?.[Number(d.pick)]; if (x) goTo(Number(x.lat), Number(x.lon), x.name || x.display_name.split(',')[0]); return; }
   if (d.set) {
