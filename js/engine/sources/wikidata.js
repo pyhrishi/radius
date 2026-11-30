@@ -4,7 +4,7 @@
 const URL = 'https://query.wikidata.org/sparql';
 
 // instance-of classes worth a day out (checked directly, not via subclass paths, to keep the query fast)
-const CLASSES = [
+export const CLASSES = [
   'Q34038',   // waterfall
   'Q8502',    // mountain
   'Q54050',   // hill
@@ -39,6 +39,19 @@ const CLASSES = [
 export function sparql(center, radiusKm) {
   return `SELECT ?item ?itemLabel ?itemDescription ?lat ?lng ?links ?cls ?image ?title WHERE {
   SERVICE wikibase:around { ?item wdt:P625 ?loc . bd:serviceParam wikibase:center "Point(${center.lng} ${center.lat})"^^geo:wktLiteral . bd:serviceParam wikibase:radius "${radiusKm}" . }
+  ?item wdt:P31 ?cls . VALUES ?cls { ${CLASSES.map(c => 'wd:' + c).join(' ')} }
+  ?item wikibase:sitelinks ?links .
+  OPTIONAL { ?item wdt:P18 ?image . }
+  OPTIONAL { ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . }
+  BIND(geof:latitude(?loc) AS ?lat) BIND(geof:longitude(?loc) AS ?lng)
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "en,mul" . }
+}`;
+}
+
+/** Same places, but inside a lat/lng box (for building the ready-made world tiles). No descriptions, to keep it light. */
+export function sparqlBox(sw, ne) {
+  return `SELECT ?item ?itemLabel ?lat ?lng ?links ?cls ?image ?title WHERE {
+  SERVICE wikibase:box { ?item wdt:P625 ?loc . bd:serviceParam wikibase:cornerSouthWest "Point(${sw.lng} ${sw.lat})"^^geo:wktLiteral . bd:serviceParam wikibase:cornerNorthEast "Point(${ne.lng} ${ne.lat})"^^geo:wktLiteral . }
   ?item wdt:P31 ?cls . VALUES ?cls { ${CLASSES.map(c => 'wd:' + c).join(' ')} }
   ?item wikibase:sitelinks ?links .
   OPTIONAL { ?item wdt:P18 ?image . }

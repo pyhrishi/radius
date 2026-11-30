@@ -81,17 +81,17 @@ function setStatus(pct, text) {
 }
 
 // ---------- location ----------
-function locate() {
-  S.mode = 'gps'; S.locating = true;
-  setWhere('Finding you', 'Allow location when your phone asks');
-  renderAll();
+function locate({ quiet = false } = {}) {
+  S.mode = 'gps';
+  if (!quiet) { S.locating = true; setWhere('Finding you', 'Allow location when your phone asks'); renderAll(); }
   if (!('geolocation' in navigator)) { S.locating = false; renderAll(); return askPlace('This browser cannot share your location. Pick a place instead.'); }
   navigator.geolocation.getCurrentPosition(pos => {
     S.locating = false;
     const o = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+    if (quiet && S.origin && haversineKm(S.origin, o) < 15) return; // still in the same area: keep what's on screen
     setOrigin(o, 'Near you');
-    reverseName(o).then(n => { if (n && S.mode === 'gps') { S.placeName = n; S.label = `Near ${n}`; renderWhere(); } });
-  }, () => { S.locating = false; setWhere('Location is off', 'Pick a place to start from'); renderAll(); askPlace('Location is off for Radius. Turn it on in your phone settings, or pick a place instead.'); }, { timeout: 15000, maximumAge: 600000 });
+    reverseName(o).then(n => { if (n && S.mode === 'gps') { S.placeName = n; S.label = `Near ${n}`; renderWhere(); store.setPref('last', { origin: o, label: S.label, mode: 'gps' }); } });
+  }, () => { if (quiet) return; S.locating = false; setWhere('Location is off', 'Pick a place to start from'); renderAll(); askPlace('Location is off for Radius. Turn it on in your phone settings, or pick a place instead.'); }, { timeout: 15000, maximumAge: 600000 });
 }
 
 async function reverseName(o) {
@@ -137,7 +137,7 @@ function applyArea(a) {
 
 async function build(o) {
   S.building = true; S.abort = new AbortController(); S.scanError = null;
-  S.steps = { city: 'active', wd: 'active', osm: 'active', osmDone: 0, osmTotal: 0, sky: 'wait' };
+  S.steps = { tiles: 'active', wd: 'active', osm: 'active', osmDone: 0, osmTotal: 0, sky: 'wait' };
   const signal = S.abort.signal, where = S.placeName || S.label.replace(/^(Near|Around) /, '');
   let lastErrors = [];
   setStatus(0, null); // the scan screen explains progress until the first places arrive
@@ -149,7 +149,7 @@ async function build(o) {
       onUpdate: st => {
         if (signal.aborted) return;
         S.places = st.places; S.city = st.city; lastErrors = st.errors || [];
-        S.steps.city = st.steps.city ? 'done' : 'active'; S.steps.wd = st.steps.wikidata ? 'done' : 'active';
+        S.steps.tiles = st.steps.tiles ? 'done' : st.steps.wikidata ? 'skip' : 'active'; S.steps.wd = st.steps.wikidata ? 'done' : 'active';
         S.steps.osm = st.phase === 'done' ? 'done' : 'active'; S.steps.osmDone = st.steps.osmDone; S.steps.osmTotal = st.steps.osmTotal;
         decorate();
         const pct = Math.round((st.done / st.total) * 100);
@@ -403,10 +403,10 @@ function scanHtml() {
   return `<section class="scan" aria-labelledby="scan-h" aria-busy="true">
     <div class="dial scanning" aria-hidden="true">${dialSvg({ places: [], band: null, cityName: '', doneIds: {}, animate: false, scanning: true })}</div>
     <h1 class="scan-title" id="scan-h">Looking around ${esc(where)}</h1>
-    <p class="lede">Everything within 300 km. The first scan of an area takes under a minute; after that it opens instantly.</p>
+    <p class="lede">Everything within 300 km. Places appear as each source answers; after the first time this area opens instantly.</p>
     <ol class="steps">
-      ${step(st.city || 'active', 'Finding the city you are in', 'To name the area')}
-      ${step(st.wd || 'active', 'Reading Wikidata', 'Well-known places, photos and Wikipedia links')}
+      ${step(st.tiles === 'skip' ? 'done' : st.tiles || 'active', 'Loading ready-made places', st.tiles === 'skip' ? 'Not built for this area yet, asking Wikidata live' : 'Well-known places with photos, prepared every week')}
+      ${step(st.wd || 'active', 'Checking Wikidata', 'The nearest 60 km first, then the rest')}
       ${step(st.osm || 'wait', 'Scanning OpenStreetMap', st.osmTotal ? `Ring by ring, nearest first: ${st.osmDone} of ${st.osmTotal} sections` : 'Peaks, falls, forts and reserves, ring by ring')}
       ${step(st.sky || 'wait', 'Checking weather and seasons', 'The weekend forecast and 3 years of local climate')}
     </ol>
@@ -795,6 +795,7 @@ matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => {
 (async () => {
   const last = store.getPref('last');
   if (last?.mode === 'place') { S.mode = 'place'; S.placeName = last.label.replace(/^Around /, ''); setOrigin(last.origin, last.label); }
+  else if (last?.origin) { S.mode = 'gps'; S.placeName = last.label.replace(/^Near /, ''); setOrigin(last.origin, last.label); locate({ quiet: true }); }
   else locate();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

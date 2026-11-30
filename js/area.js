@@ -1,5 +1,6 @@
 // The free, keyless version of the Radius engine, running in the browser.
 // Range: 0 to 300 km from you in a straight line (engine/config.js).
+// Fastest first: ready-made tiles from this site, then live Wikidata (60 km, then 300 km), then OpenStreetMap.
 // Speed: every source starts at once. Wikidata (one query) usually answers in seconds and fills the screen;
 // OpenStreetMap is asked in ~15 bounding-box sections, two at a time (the public server's fair-use limit),
 // with a lean tag set and a timeout per request, so a slow section never holds up the rest.
@@ -8,6 +9,7 @@ import { annulusCells, haversineKm, bearingDeg, areaKey, offset } from './engine
 import { BAND, CATEGORIES } from './engine/config.js';
 import { toCandidate as osmCandidate, fetchCities } from './engine/sources/osm.js';
 import { searchWikidata } from './engine/sources/wikidata.js';
+import { loadTiles } from './tiles.js';
 import { mergeCandidates } from './engine/merge.js';
 import { homeCity, isOuting, inBand } from './engine/band.js';
 import { estimateMins } from './engine/drive.js';
@@ -81,7 +83,7 @@ function finish(merged, origin, city) {
  */
 export async function buildAreaLive(origin, opt) {
   const errors = [], cand = [];
-  let city = null, cityDone = false, wdDone = false, osmDone = 0;
+  let city = null, cityDone = false, wdDone = false, tilesDone = false, osmDone = 0;
   const inner = BAND.minKmFromUser > 0 ? Math.max(5, BAND.minKmFromUser - 5) : 0;
   const cells = annulusCells(origin, inner, BAND.maxCrowKm, 150).sort((a, b) => a.ring - b.ring);
   const total = cells.length + 2;
@@ -89,15 +91,28 @@ export async function buildAreaLive(origin, opt) {
     if (opt.signal?.aborted) return [];
     const { places, dropped } = finish(mergeCandidates(cand), origin, city);
     opt.onUpdate({ phase, done: (cityDone ? 1 : 0) + (wdDone ? 1 : 0) + osmDone, total, places, city, dropped, errors, key: areaKey(origin), origin,
-      steps: { city: cityDone, wikidata: wdDone, osmDone, osmTotal: cells.length } });
+      steps: { city: cityDone, tiles: tilesDone, wikidata: wdDone, osmDone, osmTotal: cells.length } });
     return places;
   };
 
+  // City name: only a label now, so nothing waits for it.
   const cityTask = fetchCities(origin, { fetchImpl: (u, i) => fetchT(OVERPASS[0], i, 20000), onError: e => errors.push(e) })
     .catch(() => []).then(cs => { const c = homeCity(origin, cs); city = c ? { name: c.name, lat: c.lat, lng: c.lng, coreKm: c.coreKm } : null; cityDone = true; });
-  const wdTask = searchWikidata(origin, BAND.maxCrowKm, { fetchImpl: (u, i) => fetchT(u, i, 45000), onError: e => errors.push(e) })
-    .catch(e => { errors.push(String(e)); return []; })
-    .then(async wd => { await cityTask; cand.push(...wd); wdDone = true; emit('wikidata'); });
+
+  // 1. Ready-made tiles (about a second). If they cover the whole area, the live Wikidata query is skipped.
+  const tileTask = loadTiles(origin, BAND.maxCrowKm, fetchT).catch(() => null).then(t => {
+    if (t?.places.length) { cand.push(...t.places); tilesDone = true; emit('tiles'); }
+    return t;
+  });
+  // 2. Otherwise live Wikidata in two stages: the nearest 60 km first (fast), the full radius alongside it.
+  const wdTask = tileTask.then(async t => {
+    if (t?.complete) { wdDone = true; return; }
+    const ask = r => searchWikidata(origin, r, { fetchImpl: (u, i) => fetchT(u, i, 45000), onError: e => errors.push(e) })
+      .catch(e => { errors.push(String(e)); return []; })
+      .then(wd => { cand.push(...wd); if (wd.length) emit('wikidata'); });
+    await Promise.all([ask(60), ask(BAND.maxCrowKm)]);
+    wdDone = true; emit('wikidata');
+  });
 
   // OpenStreetMap: two sections at a time, nearest ring first
   let next = 0;
@@ -109,10 +124,9 @@ export async function buildAreaLive(origin, opt) {
         for (const el of els) { const c = osmCandidate(el); if (c.name && c.lat != null && c.access !== 'private' && c.access !== 'no') cand.push(c); }
       } catch { errors.push(`OpenStreetMap section ${cell.ring}-${cell.sector} did not answer`); }
       osmDone++;
-      await cityTask;
       emit('osm');
     }
   };
-  await Promise.all([cityTask, wdTask, worker(), worker()]);
+  await Promise.all([cityTask, tileTask, wdTask, worker(), worker()]);
   return emit('done');
 }
