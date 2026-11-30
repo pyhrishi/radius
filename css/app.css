@@ -382,7 +382,13 @@ html[data-motion="reduce"] .spinner { animation: spin 2.4s linear infinite !impo
 /* ---------- open in Google Maps / Google Earth ---------- */
 .openin { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 18px 0 0; }
 .openin-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; min-width: 0; min-height: 94px; padding: 12px 6px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); text-decoration: none; text-align: center; }
-.openin-btn img { width: 32px; height: 32px; flex: none; border-radius: 8px; background: #fff; padding: 3px; }
+.openin-btn .brand-mark { width: 32px; height: 32px; flex: none; color: var(--text); }
+.about-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.about-heading h3 { margin: 0; }
+.wiki-mark { width: 30px; height: 30px; display: grid; place-items: center; flex: none; color: var(--muted); border-radius: 8px; }
+.wiki-mark svg { display: block; width: 25px; height: 25px; }
+.wiki-mark:hover, .wiki-mark:focus-visible { color: var(--text); }
+.about-block .about-heading { margin-bottom: 10px; }
 .openin-btn b { display: block; font-weight: 700; line-height: 1.2; font-size: .88rem; }
 .openin-btn small { display: block; color: var(--muted); font-size: .7rem; line-height: 1.25; margin-top: 3px; }
 .openin-btn:hover { border-color: var(--muted); }
