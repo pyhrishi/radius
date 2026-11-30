@@ -1,26 +1,35 @@
-// Links out to Google Maps and Google Earth. Both search for the place by name *at* its coordinates,
-// so Google finds the real listing (reviews, photos, hours) instead of dropping an unnamed pin,
-// and a common name ("Shiva temple") still lands on the right one.
+// Links out to Google Maps and Google Earth. Both search by the place's NAME plus the town and state it is in
+// ("Anand Sagar, Shegaon, Maharashtra"), never by bare coordinates, so Google opens the real listing.
+// The town comes from a reverse lookup on OpenStreetMap's Nominatim, done once per place and kept on the phone.
 
-const valid = p => {
-  const lat = Number(p?.lat), lng = Number(p?.lng);
-  return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? [lat, lng] : null;
-};
-const q = p => encodeURIComponent(String(p?.name || '').trim().slice(0, 120));
+const KEY = 'radius:where';
+let cache; try { cache = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { cache = {}; }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(cache)); } catch { /* storage full or blocked */ } };
+const cell = p => `${Number(p.lat).toFixed(2)},${Number(p.lng).toFixed(2)}`;
 
-/** Google Maps: name searched around the coordinates; coordinates alone if there is no name. */
-export function googleMapsUrl(p) {
-  const ll = valid(p), name = q(p);
-  if (ll && name) return `https://www.google.com/maps/search/${name}/@${ll[0]},${ll[1]},14z`;
-  if (ll) return `https://www.google.com/maps/search/?api=1&query=${ll[0]},${ll[1]}`;
-  return `https://www.google.com/maps/search/?api=1&query=${name || 'places'}`;
+/** "Shegaon, Maharashtra" for a place, if known yet. */
+export const placeArea = p => cache[cell(p)] || '';
+
+/** Look up the town and state around a place (about a 1 km cell). Resolves to the area text. */
+export async function lookupArea(p, fetchT) {
+  const k = cell(p);
+  if (k in cache) return cache[k];
+  try {
+    const u = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=12&accept-language=en&lat=${p.lat}&lon=${p.lng}`;
+    const a = (await (await fetchT(u, {}, 8000)).json()).address || {};
+    const town = a.city || a.town || a.village || a.suburb || a.municipality || a.county || a.state_district || '';
+    cache[k] = [town, a.state || a.country].filter(Boolean).filter((x, i, xs) => xs.indexOf(x) === i).join(', ');
+    save();
+  } catch { return ''; }
+  return cache[k];
 }
 
-/** Google Earth: name searched, camera already over the coordinates, tilted for 3D. */
-export function googleEarthUrl(p) {
-  const ll = valid(p), name = q(p);
-  if (!ll) return `https://earth.google.com/web/search/${name || 'Explore'}`;
-  const alt = Math.round(Math.max(1800, (Number(p.ele) || 0) + 1400)); // stay above summits
-  const cam = `@${ll[0]},${ll[1]},${alt}a,2500d,35y,0h,60t,0r`;
-  return name ? `https://earth.google.com/web/search/${name}/${cam}` : `https://earth.google.com/web/${cam}`;
+function query(p, area = placeArea(p)) {
+  const name = String(p?.name || '').trim().slice(0, 120);
+  // Leave the area out when the name already contains it ("Shegaon Lake" + "Shegaon").
+  const extra = area && !area.split(',').some(x => name.toLowerCase().includes(x.trim().toLowerCase())) ? area : area.split(',').slice(1).join(',').trim();
+  return [name, extra].filter(Boolean).join(', ');
 }
+
+export const googleMapsUrl = (p, area) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query(p, area))}`;
+export const googleEarthUrl = (p, area) => `https://earth.google.com/web/search/${encodeURIComponent(query(p, area))}`;

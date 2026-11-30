@@ -10,7 +10,7 @@ import { dialSvg, bandAt, BANDS, bandOf } from './dial.js';
 import { fetchT } from './area.js';
 import { cuteIcon, cuteWeather } from './icons.js';
 import { wikipediaImages, commonsPhoto, cachedPhoto } from './photos.js';
-import { googleMapsUrl, googleEarthUrl } from './links.js';
+import { googleMapsUrl, googleEarthUrl, lookupArea } from './links.js';
 import { TRIPS, tripOf, taste, smartScore, reasonFor, forYou, dayGroups, badges } from './smart.js';
 
 const $ = s => document.querySelector(s);
@@ -50,6 +50,11 @@ S.day = S.days[0].date;
 
 // ---------- feedback ----------
 let toastTimer;
+// The app itself does not zoom (it is laid out for the phone); only the map does. Text size is in Settings.
+if (location.search.includes('r=')) history.replaceState(null, '', location.pathname);
+for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, e => { if (!e.target.closest?.('#map')) e.preventDefault(); }, { passive: false });
+document.addEventListener('touchmove', e => { if (e.touches.length > 1 && !e.target.closest?.('#map')) e.preventDefault(); }, { passive: false });
+
 function announce(msg, toast = true) {
   $('#live').textContent = msg;
   if (!toast) return;
@@ -267,7 +272,12 @@ function renderDiscover() {
   const day = S.days.find(d => d.date === S.day) || S.days[0];
   const animate = S.firstPaint && !reduced(); S.firstPaint = false;
   const where = S.placeName || S.label.replace(/^(Near|Around) /, '');
-  const [top, ...rest] = pk;
+  // "Another" cycles through the day's picks; after the last one it starts again.
+  S.heroSkip ||= new Set();
+  let hi = pk.findIndex(p => !S.heroSkip.has(p.id));
+  if (hi < 0) { S.heroSkip.clear(); hi = 0; }
+  const top = pk[hi], rest = pk.filter((_, j) => j !== hi);
+  S.heroId = top?.id;
   const cols = COLLECTIONS.map(c => ({ ...c, items: S.places.filter(c.f).sort((a, b) => colRank(b) - colRank(a)).slice(0, 12) })).filter(c => c.items.length >= (c.id === 'famous' ? 1 : 3))
     .map(c => c.id === 'famous' && S.city?.name ? { ...c, title: `Famous in ${S.city.name}` } : c);
 
@@ -329,7 +339,8 @@ function heroHtml(p, day, saved) {
     <div class="shade"></div>
     <div class="tags">${p.inSeason ? '<span class="tag season">In season</span>' : ''}${p.verdict ? `<span class="tag">${esc(p.verdict.word)}${p.wx ? `, ${p.wx.tmax}°` : ''}</span>` : ''}</div>
     <div class="hero-body">
-      <p class="kicker">Top pick for ${esc(day.long)}</p>
+      <div class="kicker-row"><p class="kicker">Top pick for ${esc(day.long)}</p>
+        <button class="glass newpick" data-act="newpick" aria-label="Show a different top pick"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg>Another</button></div>
       <h1 id="hero-name">${esc(p.name)}</h1>
       <p class="hero-meta">${esc(CAT_NAME[p.primary])} · ${fmtMins(p.driveMins)} ${esc(DIRWORD[p.dir] || '')}</p>
       <div class="hero-acts">
@@ -597,7 +608,7 @@ function renderMap() {
   const sel = S.mapSel ? ranked.find(p => p.id === S.mapSel) : null;
   if (sel && !shown.includes(sel)) shown.unshift(sel);
   const tr = S.band === 'all' ? null : BANDS.find(x => x.id === S.band);
-  const recenter = `<button class="map-recenter" data-act="recenter" aria-label="Fit the whole ring on screen"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>`;
+  const recenter = `<span class="map-zoom"><button class="map-recenter" data-act="zoomin" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button><button class="map-recenter" data-act="zoomout" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button></span><button class="map-recenter" data-act="recenter" aria-label="Fit the whole ring on screen"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>`;
   cards.innerHTML = shown.length ? `<div class="map-head"><p aria-live="polite"><b>${ranked.length} ${ranked.length === 1 ? 'place' : 'places'}</b> ${tr ? esc(tr.label.replace('Under', 'under')) : 'within 300 km'}${S.building ? ', still scanning' : ''}. Best first.</p>${recenter}</div>
     <div class="mcards" id="mcards">${shown.map(p => `<div class="mcard${p.id === S.mapSel ? ' sel' : ''}" data-id="${esc(p.id)}">
       <button class="mcard-open" data-open="${esc(p.id)}"><span class="mthumb">${media(p, photo(p, 200), 120)}</span>
@@ -616,9 +627,21 @@ function renderMap() {
     cards.addEventListener('scroll', onCardsScroll, { passive: true, capture: true });
   }
   if (S.tileStyle !== style) {
-    S.tiles?.remove();
+    S.tiles?.remove(); S.labels?.remove();
     $('#mapLoading').hidden = false;
-    S.tiles = L.tileLayer(`https://{s}.basemaps.cartocdn.com/${style}/{z}/{x}/{y}{r}.png`, { subdomains: 'abcd', maxZoom: 18, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/attributions">CARTO</a>' }).addTo(S.map);
+    // Esri's grey canvas maps: free, no key, quiet enough for the pins to stand out. CARTO now answers
+    // keyless requests with an "API key required" picture, so it is no longer used.
+    const tone = style === 'light_all' ? 'Light' : 'Dark';
+    const esri = layer => `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_${tone}_Gray_${layer}/MapServer/tile/{z}/{y}/{x}`;
+    const opts = { maxNativeZoom: 16, maxZoom: 17 };
+    S.tiles = L.tileLayer(esri('Base'), { ...opts, attribution: 'Tiles © Esri, HERE, Garmin, © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(S.map);
+    S.labels = L.tileLayer(esri('Reference'), { ...opts, pane: 'overlayPane', opacity: .9 }).addTo(S.map);
+    let fails = 0;
+    S.tiles.on('tileerror', () => {
+      if (++fails !== 6) return; // Esri down: switch to the standard OpenStreetMap map
+      S.tiles.remove(); S.labels.remove();
+      S.tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, className: 'osm-tiles', attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(S.map);
+    });
     S.tiles.on('load', () => { $('#mapLoading').hidden = true; });
     setTimeout(() => { $('#mapLoading').hidden = true; }, 10000);
     S.tileStyle = style;
@@ -742,19 +765,14 @@ function instagramTag(name) {
     full.slice(0, 30)) || 'travel';
 }
 
-/** Build a safe, shareable URL for Radius' keyless 3D terrain explorer. */
-function flyoverUrl(place) {
-  const params = new URLSearchParams({
-    lat: String(place.lat),
-    lng: String(place.lng),
-    name: String(place.name || 'Destination'),
-  });
-  if (Number.isFinite(Number(place.ele))) params.set('ele', String(place.ele));
-  return `flyover.html?${params.toString()}`;
-}
-
 async function openPlace(id) {
   const p = findPlace(id); if (!p) return;
+  // Google links search by name + town + state; fill in the town as soon as it is known.
+  lookupArea(p, fetchT).then(area => {
+    if (!area) return;
+    const m = document.querySelector('#sheet [data-glink="maps"]'), e = document.querySelector('#sheet [data-glink="earth"]');
+    if (m) m.href = googleMapsUrl(p, area); if (e) e.href = googleEarthUrl(p, area);
+  });
   const saved = !!store.saved()[id], done = !!store.done()[id];
   const q = encodeURIComponent(p.name), ph = photo(p, 1000);
   const tag = p.name.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -793,13 +811,10 @@ async function openPlace(id) {
       </div>
 
       <div class="openin" role="group" aria-label="Explore this place">
-        <a class="openin-btn flyover-btn" href="${flyoverUrl(p)}">
-          <span class="flyover-mark" aria-hidden="true">3D</span>
-          <span><b>3D Flyover</b><small>Orbit real terrain</small></span></a>
-        <a class="openin-btn" target="_blank" rel="noopener" href="${googleMapsUrl(p)}">
+        <a class="openin-btn" data-glink="maps" target="_blank" rel="noopener" href="${googleMapsUrl(p)}">
           <img src="https://www.google.com/s2/favicons?domain=maps.google.com&sz=64" alt="" width="30" height="30" onerror="this.style.visibility='hidden'">
           <span><b>Google Maps</b><small>Reviews, photos, hours</small></span></a>
-        <a class="openin-btn" target="_blank" rel="noopener" href="${googleEarthUrl(p)}">
+        <a class="openin-btn" data-glink="earth" target="_blank" rel="noopener" href="${googleEarthUrl(p)}">
           <img src="https://www.google.com/s2/favicons?domain=earth.google.com&sz=64" alt="" width="30" height="30" onerror="this.style.visibility='hidden'">
           <span><b>Google Earth</b><small>Explore in 3D</small></span></a>
         <a class="openin-btn" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${q}">
@@ -869,7 +884,7 @@ function askPlace(msg) {
     <p class="sr" id="results-note">Results appear below as you type.</p>
     <div id="results" role="list"></div>
     ${S.origin && !S.building ? `<button class="result" data-act="rescan"><b>Scan this area again</b><small>Fetch the latest places for ${esc(S.label.replace(/^(Near|Around) /, ''))}</small></button>` : ''}
-    ${recent.length ? `<h3 class="sec" style="font-size:1.05rem">Recent</h3>${recent.map((r, i) => `<button class="result" data-recent="${i}">${esc(r.label)}</button>`).join('')}` : ''}
+    ${recent.length ? `<div class="recent-block"><div class="rowhead"><h3 class="sec" style="font-size:1.05rem">Recent</h3><button class="see" data-act="clearrecent">Clear</button></div>${recent.map((r, i) => `<button class="result" data-recent="${i}">${esc(r.label)}</button>`).join('')}</div>` : ''}
   </div>`, 'where-title');
 }
 
@@ -904,9 +919,16 @@ function openSettings() {
     <div class="field"><span>Appearance</span>${seg('theme', 'Appearance', [['auto', 'Match phone'], ['dark', 'Dark'], ['light', 'Light']], s.theme)}</div>
     <div class="field"><span>Text size</span>${seg('text', 'Text size', [['standard', 'Standard'], ['large', 'Large'], ['largest', 'Largest']], s.text)}</div>
     <div class="field"><span>Motion</span>${seg('motion', 'Motion', [['auto', 'Match phone'], ['reduce', 'Reduce']], s.motion)}</div>
-    <div class="block" style="margin-top:18px"><h3>Saved areas</h3><p class="muted small">Areas you have looked at stay on this phone for 30 days so they open instantly. Clearing them makes the next visit scan again; your Saved and Been lists stay.</p>
+    <div class="block" style="margin-top:18px"><h3>Refresh</h3>
+      <div class="set-acts">
+        <button class="btn quiet" data-act="newpick">Show a different top pick</button>
+        <button class="btn quiet" data-act="clearrecent">Clear recent places</button>
+        <button class="btn quiet" data-act="hardrefresh">Hard refresh the app</button>
+      </div>
+      <p class="muted small">Hard refresh downloads the latest version of Radius and scans this area again. Your Saved and Been lists stay.</p></div>
+    <div class="block"><h3>Saved areas</h3><p class="muted small">Areas you have looked at stay on this phone for 30 days so they open instantly. Clearing them makes the next visit scan again; your Saved and Been lists stay.</p>
       <button class="btn quiet" data-act="clear">Clear saved areas</button></div>
-    <div class="block"><h3>Where the data comes from</h3><p class="muted small">Places: OpenStreetMap contributors and Wikidata. Photos: Wikimedia Commons. Summaries: Wikipedia. Weather and climate: Open-Meteo. Place search: Nominatim. Map: CARTO. Your location stays on this phone.</p></div>
+    <div class="block"><h3>Where the data comes from</h3><p class="muted small">Places: OpenStreetMap contributors and Wikidata. Photos: Wikimedia Commons. Summaries: Wikipedia. Weather and climate: Open-Meteo. Place search: Nominatim. Map: Esri and OpenStreetMap. Your location stays on this phone.</p></div>
   </div>`, 'set-title');
 }
 function applyDisplay() {
@@ -914,6 +936,14 @@ function applyDisplay() {
   if (s.theme && s.theme !== 'auto') el.dataset.theme = s.theme; else delete el.dataset.theme;
   if (s.text && s.text !== 'standard') el.dataset.text = s.text; else delete el.dataset.text;
   if (s.motion === 'reduce') el.dataset.motion = 'reduce'; else delete el.dataset.motion;
+}
+/** Hard refresh: drop the app's cached files and this area's scan, then reload the newest version. */
+async function hardRefresh() {
+  announce('Refreshing Radius…');
+  try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no cache storage */ }
+  try { const r = await navigator.serviceWorker?.getRegistration(); await r?.update(); } catch { /* offline */ }
+  if (S.key) await store.deleteArea(S.key);
+  location.replace(location.pathname + '?r=' + Date.now());
 }
 const reduced = () => document.documentElement.dataset.motion === 'reduce' || matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -981,6 +1011,11 @@ document.addEventListener('click', e => {
   }
   if (d.act === 'close') return closeSheet();
   if (d.act === 'recenter') { S.mapFitKey = null; return renderMap(); }
+  if (d.act === 'zoomin') return S.map?.zoomIn();
+  if (d.act === 'zoomout') return S.map?.zoomOut();
+  if (d.act === 'newpick') { if (S.heroId) (S.heroSkip ||= new Set()).add(S.heroId); if (S.view !== 'discover') setView('discover'); else renderAll(); closeSheet(); $('#view-discover').scrollTo?.(0, 0); const h = $('#hero-name'); if (h) announce(`New top pick: ${h.textContent}`, false); return; }
+  if (d.act === 'clearrecent') { store.setPref('recent', []); document.querySelectorAll('#sheet .recent-block').forEach(x => x.remove()); return announce('Recent places cleared'); }
+  if (d.act === 'hardrefresh') return hardRefresh();
   if (d.act === 'reload') return location.reload();
   if (d.act === 'locate') { closeSheet(); S.placeName = null; return locate(); }
   if (d.act === 'search') return askPlace();
