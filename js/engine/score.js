@@ -49,18 +49,18 @@ export function gemScores(places) {
 const SRC = { google: 'Google Places', osm: 'OpenStreetMap', wikidata: 'Wikidata', user: 'a user-submitted record' };
 const names = a => a.map(x => SRC[x] || x).join(' and ');
 
-const INDEPENDENT_SOURCES = new Set(['google', 'osm', 'wikidata']);
+const PROVIDER_SOURCES = new Set(['google', 'osm', 'wikidata']);
 
 /**
  * Source agreement is not human or official verification.
- * User-submitted records are deliberately excluded from independent corroboration.
+ * User-submitted records are deliberately excluded from provider-source corroboration.
  */
 export function trust(place) {
   const sources = [...new Set(Array.isArray(place.sources) ? place.sources.filter(Boolean) : [])];
   if (place.status === 'CLOSED_PERMANENTLY') return { trust: TRUST.flagged, why: 'Google Places lists it as permanently closed' };
   if (place.status === 'CLOSED_TEMPORARILY') return { trust: TRUST.flagged, why: 'Google Places lists it as temporarily closed' };
 
-  const evidence = sources.filter(s => INDEPENDENT_SOURCES.has(s));
+  const evidence = sources.filter(s => PROVIDER_SOURCES.has(s));
   if (evidence.length >= 2) {
     const status = sources.includes('google') && place.status === 'OPERATIONAL'
       ? '; Google Places lists it as operational, but this is not a manual check'
@@ -75,5 +75,5 @@ export function trust(place) {
   }
   if (evidence.length) return { trust: TRUST.unconfirmed, why: `Only in ${names(evidence)} so far; check before you go` };
   if (sources.includes('user')) return { trust: TRUST.unconfirmed, why: 'Only user-submitted information is available; check before you go' };
-  return { trust: TRUST.unconfirmed, why: sources.length ? `No independent source evidence is available (${names(sources)}); check before you go` : 'No source information is available; check before you go' };
+  return { trust: TRUST.unconfirmed, why: sources.length ? `No provider-source evidence is available (${names(sources)}); check before you go` : 'No source information is available; check before you go' };
 }
