@@ -17,7 +17,7 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const fmtMins = m => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ' ' + String(m % 60).padStart(2, '0') : ''}`);
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DIRWORD = { N: 'north', NE: 'north-east', E: 'east', SE: 'south-east', S: 'south', SW: 'south-west', W: 'west', NW: 'north-west' };
-const FAME = { hidden: 'Hidden', 'lesser-known': 'Lesser known', known: 'Known', classic: 'Classic' };
+const FAME = { hidden: 'Low visibility', 'lesser-known': 'Some visibility', known: 'High visibility', classic: 'Very high visibility' };
 const nowMonth = new Date().getMonth();
 
 const catIcon = (c, size = 20) => cuteIcon(c, size);
@@ -160,7 +160,7 @@ async function build(o) {
 const slim = ps => ps.map(p => ({
   id: p.id, name: p.name, aliases: p.aliases, lat: p.lat, lng: p.lng, dir: p.dir, bearing: p.bearing, crowKm: p.crowKm, driveMins: p.driveMins,
   primary: p.primary, cats: p.cats, types: (p.types || []).slice(0, 6), fame: p.fame, gemLabel: p.gemLabel, trust: p.trust, trustWhy: p.trustWhy, sitelinks: p.sitelinks,
-  wikidata: p.wikidata, enwiki: p.enwiki, image: p.image, desc: p.desc, ele: p.ele, fee: p.fee, openingHours: p.openingHours, osmUrl: p.osmUrl, sources: p.sources,
+  wikidata: p.wikidata, enwiki: p.enwiki, image: p.image, desc: p.desc, ele: p.ele, fee: p.fee, openingHours: p.openingHours, osmUrl: p.osmUrl, mapsUrl: p.mapsUrl, sources: p.sources, refs: (p.refs || []).slice(0, 12),
 }));
 
 // ---------- weather & season ----------
@@ -202,7 +202,7 @@ function renderAll() {
 
 const passes = p => (S.cat === 'all' || p.cats.includes(S.cat)) && (S.band === 'all' || bandOf(p.crowKm) === S.band)
   && (!S.lesser || p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known') && (!S.inSeason || p.inSeason) && (!S.dry || p.verdict?.ok);
-const trustRank = p => ({ verified: 2, likely: 1 }[p.trust] || 0);
+const trustRank = p => ({ verified: 2, corroborated: 2, likely: 1 }[p.trust] || 0);
 function filtered() {
   let ps = S.places.filter(passes);
   if (S.sort === 'near') ps = [...ps].sort((a, b) => a.crowKm - b.crowKm);
@@ -233,7 +233,7 @@ const COLLECTIONS = [
   { id: 'season', title: 'In season this month', note: 'Best around now, judged from local rain and heat', f: p => p.inSeason, see: { inSeason: true } },
   { id: 'falls', title: 'Waterfalls', note: 'Strongest in and just after the rains', f: p => p.primary === 'water' && /fall|cascade|chilume|teertha/i.test(p.name), see: { cat: 'water' } },
   { id: 'hills', title: 'Hills and sunrise treks', note: 'Go early: rock gets hot by 10', f: p => p.primary === 'hills', see: { cat: 'hills' } },
-  { id: 'hidden', title: 'Hidden gems', note: 'Barely on Wikipedia, but more than one source agrees', f: p => (p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known') && p.trust !== 'unconfirmed', see: { lesser: true } },
+  { id: 'hidden', title: 'Less documented places', note: 'Lower source visibility; agreement is not a manual quality or safety check', f: p => (p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known') && p.trust !== 'unconfirmed', see: { lesser: true } },
   { id: 'history', title: 'Forts and ruins', f: p => p.primary === 'history', see: { cat: 'history' } },
   { id: 'water', title: 'Lakes, dams and rivers', f: p => p.primary === 'water' && !/fall|cascade/i.test(p.name), see: { cat: 'water' } },
   { id: 'spiritual', title: 'Temples and shrines', f: p => p.primary === 'spiritual', see: { cat: 'spiritual' } },
@@ -429,12 +429,12 @@ function rowHtml(p, saved, done) {
         ${done[p.id] ? '<span class="flag season">Been</span>' : ''}
         ${p.inSeason ? '<span class="flag season">In season</span>' : ''}
         ${p.verdict ? `<span class="flag ${p.verdict.level}"><i></i>${esc(p.verdict.word)}</span>` : ''}
-        ${fame === 'Hidden' || fame === 'Lesser known' ? `<span>${fame}</span>` : ''}</div>
+        ${fame === 'Low visibility' || fame === 'Some visibility' ? `<span>${fame}</span>` : ''}</div>
     </div>
     <button class="mark" data-save="${esc(p.id)}" aria-pressed="${!!saved[p.id]}" aria-label="Save ${esc(p.name)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12v17l-6-4-6 4z"/></svg></button>
   </li>`;
 }
-const trustWord = t => ({ verified: 'Two sources agree', likely: 'Likely', unconfirmed: 'One source only, check before going' }[t] || '');
+const trustWord = t => ({ verified: 'Two sources agree; not manually verified', corroborated: 'Multiple sources agree; not manually verified', likely: 'One source with stronger coverage', unconfirmed: 'One source only, check before going' }[t] || '');
 
 function emptyHtml(title, text, withActions) {
   return `<div class="empty"><svg viewBox="0 0 24 24" width="56" height="56" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="var(--moss)" stroke-dasharray="1.5 3"/><circle cx="12" cy="12" r="6" fill="none" stroke="var(--amber)" stroke-width="1.6"/><circle cx="12" cy="12" r="2" fill="var(--amber)"/></svg>
@@ -737,6 +737,33 @@ function instagramTag(name) {
     full.slice(0, 30)) || 'travel';
 }
 
+function sourceEvidenceHtml(p) {
+  const labels = { wikidata: 'Wikidata', osm: 'OpenStreetMap', google: 'Google Places', user: 'User-submitted record' };
+  const refs = Array.isArray(p.refs) && p.refs.length ? [...p.refs] : [];
+  if (!refs.length) {
+    if (p.wikidata) refs.push({ src: 'wikidata', url: 'https://www.wikidata.org/wiki/' + encodeURIComponent(p.wikidata) });
+    if (p.osmUrl) refs.push({ src: 'osm', url: p.osmUrl });
+    if (p.mapsUrl) refs.push({ src: 'google', url: p.mapsUrl });
+    if (!refs.length) for (const src of p.sources || []) refs.push({ src });
+  }
+  const seen = new Set();
+  const items = refs.slice(0, 8).filter(r => {
+    const key = (r.src || '') + '|' + (r.url || '');
+    if (seen.has(key)) return false;
+    seen.add(key); return true;
+  }).map(r => {
+    const label = (labels[r.src] || r.src || 'Source') + (r.name && r.name !== p.name ? ' — ' + r.name : '');
+    const url = typeof r.url === 'string' ? r.url : '';
+    const allowed = r.src === 'wikidata' && url.startsWith('https://www.wikidata.org/')
+      || r.src === 'osm' && url.startsWith('https://www.openstreetmap.org/')
+      || r.src === 'google' && (url.startsWith('https://www.google.com/') || url.startsWith('https://maps.google.com/'));
+    return allowed ? '<a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(label) + '</a>' : esc(label);
+  });
+  if (!items.length) return '';
+  return '<div class="block"><h3>Source records</h3><p>' + items.join(' · ') + '</p>' +
+    '<p class="small muted">These records show where the information came from. Multiple sources agreeing does not mean a person or official authority has verified the place, access or opening status.</p></div>';
+}
+
 async function openPlace(id) {
   const p = findPlace(id); if (!p) return;
   const saved = !!store.saved()[id], done = !!store.done()[id];
@@ -775,6 +802,7 @@ async function openPlace(id) {
         ${p.ele || p.fee || p.openingHours ? `<p class="small muted">${[p.ele ? `Elevation ${Math.round(p.ele)} m` : '', p.fee ? `Entry fee: ${esc(p.fee)}` : '', p.openingHours ? `Hours on OpenStreetMap: ${esc(p.openingHours)}` : ''].filter(Boolean).join(' · ')}</p>` : ''}
         <p class="small" style="display:flex;gap:8px;align-items:center;margin-top:10px"><span class="trust-dot t-${p.trust}" aria-hidden="true"></span><span class="muted">${esc(p.trustWhy || '')}</span></p>
       </div>
+      ${sourceEvidenceHtml(p)}
 
       <div class="openin" role="group" aria-label="Explore this place">
         <a class="openin-btn" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}">
