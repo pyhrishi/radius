@@ -726,7 +726,7 @@ const IG_TRAIL_WORDS = new Set(['national','park','parks','reserve','sanctuary',
 const IG_LEAD_WORDS = new Set(['the','mount','mt','isla','ile']);
 function instagramTag(name) {
   const words = String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, 'and')
-    .split(/[\s\\-–/]+/).map(w => w.replace(/[^A-Za-z0-9]/g, '').toLowerCase()).filter(Boolean);
+    .split(/[\s\-–\/]+/).map(w => w.replace(/[^A-Za-z0-9]/g, '').toLowerCase()).filter(Boolean);
   const full = words.join('');
   const trimmed = [...words];
   while (trimmed.length > 1 && IG_LEAD_WORDS.has(trimmed[0])) trimmed.shift();
