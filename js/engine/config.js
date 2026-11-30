@@ -12,13 +12,13 @@ export const CATEGORIES = [
   { id: 'night-sky', name: 'Night sky & science', rx: /observatory|astronom|planetarium|dark sky|stargaz|telescope/i, q: ['observatory'] },
   { id: 'wildlife', name: 'Wildlife & birds', rx: /wildlife|sanctuar|bird|safari|national park|tiger|elephant|butterfly|grassland|zoo|reserve forest|nature reserve/i, q: ['wildlife sanctuary', 'bird sanctuary', 'national park'] },
   { id: 'water', name: 'Falls, lakes & rivers', rx: /waterfall|\\bfalls?\\b|lake|dam|reservoir|river|backwater|confluence|sangam|coracle|kayak|cascade|hot spring|spring|beach|gorge|creek/i, q: ['waterfall', 'lake', 'dam reservoir', 'river viewpoint', 'beach'] },
-  { id: 'history', name: 'Forts & history', rx: /\\bfort|castle|ruin|archaeolog|historic|monument|inscription|palace|museum|heritage|stepwell|cave temple|mission/i, q: ['fort', 'heritage site ruins', 'museum'] },
-  { id: 'spiritual', name: 'Temples & spiritual', rx: /temple|monaster|ashram|church|cathedral|mosque|dargah|basadi|jain|gurdwara|shrine|abbey|pagoda|math\\b/i, q: ['ancient temple', 'monastery'] },
+  { id: 'history', name: 'Forts & history', rx: /\bfort|castle|ruin|archaeolog|historic|monument|inscription|palace|museum|heritage|stepwell|cave temple|mission/i, q: ['fort', 'heritage site ruins', 'museum'] },
+  { id: 'spiritual', name: 'Temples & spiritual', rx: /temple|monaster|ashram|church|cathedral|mosque|dargah|basadi|jain|gurdwara|shrine|abbey|pagoda|math\b/i, q: ['ancient temple', 'monastery'] },
   { id: 'crafts', name: 'Crafts & culture', rx: /craft|weav|pottery|toy|artisan|gallery|art village|folk|cultural centre|handloom/i, q: ['craft village', 'artisan village'] },
   { id: 'farms', name: 'Farms, food & villages', rx: /farm|dairy|vineyard|winery|orchard|plantation|coffee estate|tea estate|market|village|agri|organic/i, q: ['farm stay', 'vineyard winery', 'plantation tour'] },
   { id: 'adventure', name: 'Adventure', rx: /paraglid|rappel|zip ?line|rafting|bungee|rock climbing|skydiv|camp/i, q: ['adventure sports', 'camping site'] },
   { id: 'hills', name: 'Hills & treks', rx: /hill|peak|mount|trek|hike|trail|summit|ridge|cliff|rock|viewpoint|canyon|valley|cave|monolith|betta|durga|malai|konda/i, q: ['trek', 'hiking trail', 'hill viewpoint', 'cave'] },
-  { id: 'drives', name: 'Drives & rides', rx: /scenic drive|ghat|pass\\b|byway|road trip/i, q: ['scenic drive'] },
+  { id: 'drives', name: 'Drives & rides', rx: /scenic drive|ghat|pass\b|byway|road trip/i, q: ['scenic drive'] },
 ];
 
 const PRIORITY = ['waterfall', 'trek', 'hill viewpoint', 'fort', 'lake', 'ancient temple', 'wildlife sanctuary', 'national park',
