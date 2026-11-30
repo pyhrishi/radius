@@ -725,8 +725,8 @@ function monthRange(ms) {
 const IG_TRAIL_WORDS = new Set(['national','park','parks','reserve','sanctuary','lake','falls','waterfall','beach','island','islands','valley','gorge','temple','fort','palace','museum','base','camp','old','town','city','market','trek','trail','tour','festival','cruise','walk','hike','ride','region','village','caves','cave','gardens','garden','square','bridge','monastery','cathedral','church','castle','mosque','ruins','site','chateau','great','grand','climb','experience','safari','circuit','pass','glacier','route','peak']);
 const IG_LEAD_WORDS = new Set(['the','mount','mt','isla','ile']);
 function instagramTag(name) {
-  const words = String(name || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/&/g, 'and')
-    .split(/[\\s\\-–/]+/).map(w => w.replace(/[^A-Za-z0-9]/g, '').toLowerCase()).filter(Boolean);
+  const words = String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, 'and')
+    .split(/[\s\\-–/]+/).map(w => w.replace(/[^A-Za-z0-9]/g, '').toLowerCase()).filter(Boolean);
   const full = words.join('');
   const trimmed = [...words];
   while (trimmed.length > 1 && IG_LEAD_WORDS.has(trimmed[0])) trimmed.shift();
