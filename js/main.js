@@ -861,7 +861,6 @@ async function openPlace(id) {
 
       <div class="block about-block"><div class="about-heading"><h3>About</h3>${p.enwiki ? `<a class="wiki-mark" target="_blank" rel="noopener" href="https://en.wikipedia.org/wiki/${encodeURIComponent(p.enwiki.replace(/ /g, '_'))}" aria-label="Read this place on Wikipedia" title="Read on Wikipedia"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 11h4l3.2 10L16 9l3.8 12L23 11h4M8 11l4.2 10M20 21 24 11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>` : ''}</div>
         <div id="extract" aria-busy="${!!p.enwiki}">${p.enwiki ? '<span class="sr">Loading the Wikipedia summary</span><span class="skel skel-line w100" aria-hidden="true"></span><span class="skel skel-line w90" aria-hidden="true"></span><span class="skel skel-line w70" aria-hidden="true"></span>' : ''}</div>
-        ${p.desc ? `<p class="muted">${esc(p.desc)}</p>` : ''}
         ${p.ele || p.fee || p.openingHours ? `<p class="small muted">${[p.ele ? `Elevation ${Math.round(p.ele)} m` : '', p.fee ? `Entry fee: ${esc(p.fee)}` : '', p.openingHours ? `Hours on OpenStreetMap: ${esc(p.openingHours)}` : ''].filter(Boolean).join(' · ')}</p>` : ''}
         <p class="small" style="display:flex;gap:8px;align-items:center;margin-top:10px"><span class="trust-dot t-${p.trust}" aria-hidden="true"></span><span class="muted">${esc(p.trustWhy || '')}</span></p>
       </div>
