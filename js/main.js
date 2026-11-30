@@ -7,6 +7,8 @@ import * as store from './store.js';
 import { fetchForecast, fetchClimate, dayFor, dayVerdict, wmo, weekendDates, seasonFit } from './weather.js';
 import { planDay, mapsRoute, planText, clock } from './plan.js';
 import { dialSvg, bandAt, BANDS, bandOf } from './dial.js';
+import { fetchT } from './area.js';
+import { wikipediaImages, commonsPhoto, cachedPhoto } from './photos.js';
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -39,7 +41,7 @@ const WX = {
   snow: '<path d="M7 13h10a4 4 0 0 0 0-8 5.5 5.5 0 0 0-10.6 1.5A3.3 3.3 0 0 0 7 13zM9 17h.01M12 19h.01M15 17h.01M12 15h.01"/>',
 };
 const wxIcon = code => `<svg class="wx" viewBox="0 0 24 24" aria-hidden="true">${WX[wmo(code).icon]}</svg>`;
-const photo = (p, w = 500) => (p.image ? p.image.replace(/^http:/, 'https:') + `?width=${w}` : null);
+const photo = (p, w = 500) => (p.image ? p.image.replace(/^http:/, 'https:') + `?width=${w}` : cachedPhoto(p.id) || null);
 
 /** Contour artwork for places without a photo: wobbly rings seeded by the place, in its category colour. */
 function contourArt(p, size = 400) {
@@ -116,6 +118,7 @@ async function setOrigin(o, label) {
     applyArea(cached);
     renderAll();
     loadSky();
+    wikipediaImages(S.places, fetchT).then(() => { if (S.key === areaKey(o)) renderAll(); });
     if (cached.partial) build(o);
     return;
   }
@@ -134,7 +137,7 @@ function applyArea(a) {
 
 async function build(o) {
   S.building = true; S.abort = new AbortController(); S.scanError = null;
-  S.steps = { city: 'active', wd: 'active', osm: 'wait', osmDone: 0, osmTotal: 0, sky: 'wait' };
+  S.steps = { city: 'active', wd: 'active', osm: 'active', osmDone: 0, osmTotal: 0, sky: 'wait' };
   const signal = S.abort.signal, where = S.placeName || S.label.replace(/^(Near|Around) /, '');
   let lastErrors = [];
   setStatus(0, null); // the scan screen explains progress until the first places arrive
@@ -146,14 +149,15 @@ async function build(o) {
       onUpdate: st => {
         if (signal.aborted) return;
         S.places = st.places; S.city = st.city; lastErrors = st.errors || [];
-        S.steps.city = 'done'; S.steps.wd = 'done';
-        S.steps.osm = st.phase === 'done' ? 'done' : 'active'; S.steps.osmDone = Math.max(0, st.done - 2); S.steps.osmTotal = st.total - 2;
+        S.steps.city = st.steps.city ? 'done' : 'active'; S.steps.wd = st.steps.wikidata ? 'done' : 'active';
+        S.steps.osm = st.phase === 'done' ? 'done' : 'active'; S.steps.osmDone = st.steps.osmDone; S.steps.osmTotal = st.steps.osmTotal;
         decorate();
         const pct = Math.round((st.done / st.total) * 100);
         if (st.phase !== 'done' && st.places.length) setStatus(pct, `${st.places.length} places so far · still scanning, ${pct}%`);
         const cn = document.getElementById('countNum'); if (cn) cn.textContent = st.places.length;
         renderWhere();
         if (!skyStarted && st.places.length) { skyStarted = true; loadSky(); }
+        if (st.phase === 'wikidata') wikipediaImages(st.places, fetchT).then(() => { if (!signal.aborted) renderAll(); });
         const now = Date.now();
         if (st.phase !== 'osm' || now - lastRender > 1500) { lastRender = now; renderAll(); }
         store.putArea(S.key, { places: slim(st.places), city: st.city, origin: o, savedAt: Date.now(), partial: st.phase !== 'done' });
@@ -167,6 +171,7 @@ async function build(o) {
     store.deleteArea(S.key); renderAll(); return;
   }
   announce(`Found ${S.places.length} places within a day's drive`, false);
+  wikipediaImages(S.places, fetchT).then(() => renderAll());
   await loadSky(true);
   renderAll();
 }
@@ -228,8 +233,8 @@ function filtered() {
 function picks() {
   const done = store.done(), week = Math.floor(Date.now() / (7 * 864e5));
   const jitter = id => { let h = 0; for (const c of id + week) h = (h * 31 + c.charCodeAt(0)) >>> 0; return (h % 1000) / 1000; };
-  const score = p => (p.fits ? p.fits[nowMonth] * 0.35 : 0.15) + (p.verdict ? (p.verdict.ok ? 0.3 : -0.3) : 0) + (p.image ? 0.2 : 0) + (1 - (p.fame ?? 0.5)) * 0.15 + jitter(p.id) * 0.12;
-  const pool = S.places.filter(p => p.trust !== 'unconfirmed' && !done[p.id] && p.gemLabel !== 'classic' && (p.image || p.sitelinks > 0)).sort((a, b) => score(b) - score(a));
+  const score = p => (p.fits ? p.fits[nowMonth] * 0.35 : 0.15) + (p.verdict ? (p.verdict.ok ? 0.3 : -0.3) : 0) + (hasPhoto(p) ? 0.35 : 0) + (1 - (p.fame ?? 0.5)) * 0.15 + jitter(p.id) * 0.12;
+  const pool = S.places.filter(p => p.trust !== 'unconfirmed' && !done[p.id] && p.gemLabel !== 'classic' && (hasPhoto(p) || p.sitelinks > 0)).sort((a, b) => score(b) - score(a));
   const out = [], cats = {}, dirs = {};
   for (const p of pool) {
     if (out.length >= 8) break;
@@ -238,6 +243,20 @@ function picks() {
   }
   return out;
 }
+
+const COLLECTIONS = [
+  { id: 'season', title: 'In season this month', note: 'Best around now, judged from local rain and heat', f: p => p.inSeason, see: { inSeason: true } },
+  { id: 'falls', title: 'Waterfalls', note: 'Strongest in and just after the rains', f: p => p.primary === 'water' && /fall|cascade|chilume|teertha/i.test(p.name), see: { cat: 'water' } },
+  { id: 'hills', title: 'Hills and sunrise treks', note: 'Go early: rock gets hot by 10', f: p => p.primary === 'hills', see: { cat: 'hills' } },
+  { id: 'hidden', title: 'Hidden gems', note: 'Barely on Wikipedia, but more than one source agrees', f: p => (p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known') && p.trust !== 'unconfirmed', see: { lesser: true } },
+  { id: 'history', title: 'Forts and ruins', f: p => p.primary === 'history', see: { cat: 'history' } },
+  { id: 'water', title: 'Lakes, dams and rivers', f: p => p.primary === 'water' && !/fall|cascade/i.test(p.name), see: { cat: 'water' } },
+  { id: 'spiritual', title: 'Temples and shrines', f: p => p.primary === 'spiritual', see: { cat: 'spiritual' } },
+  { id: 'wildlife', title: 'Wildlife and birds', f: p => p.primary === 'wildlife', see: { cat: 'wildlife' } },
+  { id: 'near', title: 'Under 90 minutes', note: 'For a half day', f: p => p.driveMins <= 90, see: { sort: 'near' } },
+];
+const hasPhoto = p => !!photo(p, 200);
+const colRank = p => (hasPhoto(p) ? 2 : 0) + trustRank(p) * 0.5 + (p.fits ? p.fits[nowMonth] : 0.5) + (p.verdict?.ok ? 0.3 : 0);
 
 function renderDiscover() {
   const v = $('#view-discover');
@@ -256,31 +275,35 @@ function renderDiscover() {
   const list = filtered(), pk = picks();
   const day = S.days.find(d => d.date === S.day) || S.days[0];
   const animate = S.firstPaint && !reduced(); S.firstPaint = false;
-  const lesser = S.places.filter(p => p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known').length;
   const where = S.placeName || S.label.replace(/^(Near|Around) /, '');
+  const [top, ...rest] = pk;
+  const cols = COLLECTIONS.map(c => ({ ...c, items: S.places.filter(c.f).sort((a, b) => colRank(b) - colRank(a)).slice(0, 12) })).filter(c => c.items.length >= 3);
 
   v.innerHTML = `
-  <section aria-labelledby="dial-h">
-    <h1 class="dial-count" id="dial-h"><span id="countNum">${S.places.length}</span><small>places from 20 km to 4.5 hours around ${esc(where)}. Each dot is one, placed by direction and drive time. ${lesser} of them are barely on Wikipedia.</small></h1>
+  ${top ? heroHtml(top, day, saved) : ''}
+
+  ${S.fc ? `<div class="wkstrip" role="group" aria-label="Choose a day">${S.days.map(d => {
+      const w = dayFor(S.fc, S.origin, d.date);
+      const good = S.places.filter(p => dayVerdict(dayFor(S.fc, p, d.date), p.primary)?.ok).length;
+      return `<button class="wkpill" data-day="${d.date}" aria-pressed="${d.date === S.day}">${w ? wxIcon(w.code) : ''}<span><b>${esc(d.label)}</b> ${w ? `${w.tmax}°, ${esc(wmo(w.code).label.toLowerCase())}` : ''}<small>${good} places look good</small></span></button>`; }).join('')}</div>`
+    : S.skyState === 'loading' ? `<div class="wkstrip" aria-hidden="true">${S.days.map(() => '<div class="wkpill"><span class="skel skel-icon" style="width:30px;height:30px"></span><span style="flex:1"><span class="skel skel-line w60"></span><span class="skel skel-line w80"></span></span></div>').join('')}</div>`
+    : S.skyState === 'error' ? `<div class="inline-error"><p>The weather service did not answer, so picks ignore the forecast for now.</p><button class="btn quiet" data-act="retrysky">Try the forecast again</button></div>` : ''}
+
+  ${rest.length ? `<section aria-labelledby="pk-h"><div class="rowhead"><h2 class="sec" id="pk-h">More for ${esc(day.long)}</h2></div>
+    <div class="picks">${rest.map(p => pickHtml(p)).join('')}</div></section>` : ''}
+
+  ${cols.map(c => `<section class="col" aria-labelledby="col-${c.id}">
+    <div class="rowhead"><div><h2 class="sec" id="col-${c.id}">${esc(c.title)}</h2>${c.note ? `<p class="sec-note">${esc(c.note)}</p>` : ''}</div>
+      <button class="see" data-see="${c.id}" aria-label="See all ${esc(c.title)}">See all</button></div>
+    <div class="shelf">${c.items.map(p => cardHtml(p)).join('')}</div></section>`).join('')}
+
+  <section class="radius-card" aria-labelledby="dial-h">
+    <h2 class="sec" id="dial-h"><span id="countNum">${S.places.length}</span> places within 4.5 hours</h2>
+    <p class="sec-note">Around ${esc(where)}. Each dot is a place, by direction and drive time. Tap a ring to filter the list.</p>
     <div class="dial">${dialSvg({ places: S.places, band: S.band === 'all' ? null : S.band, cityName: esc(S.city?.name || ''), doneIds: done, animate })}</div>
     <div class="bands" role="group" aria-label="Filter by drive time">${BANDS.map(b =>
       `<button class="band" data-band="${b.id}" aria-pressed="${S.band === b.id}"><b>${bandCount[b.id]}</b><span>${b.label}</span></button>`).join('')}</div>
   </section>
-
-  ${!S.fc && S.skyState === 'loading' ? `<section aria-labelledby="wk-h" aria-busy="true"><h2 class="sec" id="wk-h">This weekend</h2><p class="sec-note">Getting the forecast for where the places are</p>
-    <div class="weekend">${S.days.map(() => '<div class="day skel-card"><span class="skel skel-icon"></span><span class="skel skel-line w60"></span><span class="skel skel-line w80"></span><span class="skel skel-line w40"></span></div>').join('')}</div></section>` : ''}
-  ${!S.fc && S.skyState === 'error' ? `<section aria-labelledby="wk-h"><h2 class="sec" id="wk-h">This weekend</h2><div class="inline-error"><p>The weather service did not answer, so picks ignore the forecast for now.</p><button class="btn quiet" data-act="retrysky">Try the forecast again</button></div></section>` : ''}
-  ${S.fc ? `<section aria-labelledby="wk-h"><h2 class="sec" id="wk-h">This weekend</h2>
-    <p class="sec-note">Weather where the places are, not where you are. Pick a day to plan around it.</p>
-    <div class="weekend" role="group" aria-label="Choose a day">${S.days.map(d => {
-      const w = dayFor(S.fc, S.origin, d.date);
-      const good = S.places.filter(p => dayVerdict(dayFor(S.fc, p, d.date), p.primary)?.ok).length;
-      return `<button class="day" data-day="${d.date}" aria-pressed="${d.date === S.day}">${w ? wxIcon(w.code) : ''}<span class="d">${esc(d.label)}</span>
-        <span class="w">${w ? `${esc(wmo(w.code).label)}, ${w.tmax}° / ${w.tmin}°` : 'No forecast yet'}</span><span class="k">${good} places look good</span></button>`; }).join('')}</div></section>` : ''}
-
-  ${pk.length ? `<section aria-labelledby="pk-h"><h2 class="sec" id="pk-h">Picks for ${esc(day.long)}</h2>
-    <p class="sec-note">Chosen for the season, the forecast and how little known they are. New picks every week.</p>
-    <div class="picks">${pk.map(p => pickHtml(p)).join('')}</div></section>` : ''}
 
   <section aria-labelledby="all-h"><h2 class="sec" id="all-h">Everything</h2>
     <div class="filters">
@@ -301,13 +324,64 @@ function renderDiscover() {
     ${list.length > S.shown ? `<button class="more" data-more="1">Show ${Math.min(30, list.length - S.shown)} more</button>` : ''}
     ${S.building ? `<div class="still" role="status"><span class="spinner" aria-hidden="true"></span>Still scanning: more places will appear here</div>${skelRows(2)}` : ''}
   </section>
-  <p class="note">Places come from OpenStreetMap and Wikidata; weather from Open-Meteo. Drive times are estimates. A green dot means two sources agree, yellow means likely, an empty ring means one source only, so check before you go.</p>`;
+  <p class="note">Places from OpenStreetMap and Wikidata, photos from Wikipedia and Wikimedia Commons, weather from Open-Meteo. Drive times are estimates. A green dot means two sources agree, yellow means likely, an empty ring means one source only, so check before you go.</p>`;
   v.scrollTop = keepScroll;
+  observePhotos(v);
+}
+
+function heroHtml(p, day, saved) {
+  return `<article class="hero-pick" aria-labelledby="hero-name">
+    ${media(p, photo(p, 1100), 600)}
+    <div class="shade"></div>
+    <div class="tags">${p.inSeason ? '<span class="tag season">In season</span>' : ''}${p.verdict ? `<span class="tag">${esc(p.verdict.word)}${p.wx ? `, ${p.wx.tmax}°` : ''}</span>` : ''}</div>
+    <div class="hero-body">
+      <p class="kicker">Top pick for ${esc(day.long)}</p>
+      <h1 id="hero-name">${esc(p.name)}</h1>
+      <p class="hero-meta">${esc(CAT_NAME[p.primary])} · ${fmtMins(p.driveMins)} ${esc(DIRWORD[p.dir] || '')}</p>
+      <div class="hero-acts">
+        <button class="btn" data-open="${esc(p.id)}">See the place</button>
+        <button class="btn glass" data-plan="${esc(p.id)}">Plan a day</button>
+        <button class="mark glass" data-save="${esc(p.id)}" aria-pressed="${!!saved[p.id]}" aria-label="Save ${esc(p.name)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12v17l-6-4-6 4z"/></svg></button>
+      </div>
+    </div>
+  </article>`;
+}
+
+function cardHtml(p) {
+  return `<button class="ccard" data-open="${esc(p.id)}" aria-label="${esc(`${p.name}, ${CAT_NAME[p.primary]}, ${fmtMins(p.driveMins)} ${DIRWORD[p.dir] || ''}`)}">
+    ${media(p, photo(p, 420), 240)}<div class="shade"></div>
+    ${p.inSeason ? '<span class="dotseason" aria-hidden="true"></span>' : ''}
+    <span class="cc-body" aria-hidden="true"><b>${esc(p.name)}</b><span>${fmtMins(p.driveMins)} ${esc(p.dir)}</span></span>
+  </button>`;
+}
+
+// Fill in Commons photos for cards that scroll into view and have none yet.
+let photoObserver;
+function observePhotos(root) {
+  if (!('IntersectionObserver' in window)) return;
+  photoObserver?.disconnect();
+  photoObserver = new IntersectionObserver(entries => {
+    for (const en of entries) {
+      if (!en.isIntersecting) continue;
+      const el = en.target; photoObserver.unobserve(el);
+      const p = S.places.find(x => x.id === el.dataset.pid); if (!p) continue;
+      commonsPhoto(p, fetchT).then(url => {
+        if (!url || !document.contains(el) || el.querySelector('img')) return;
+        el.classList.remove('loaded');
+        const img = new Image(); img.alt = ''; img.decoding = 'async';
+        img.onload = () => el.classList.add('loaded'); img.onerror = () => { el.classList.add('loaded'); img.remove(); };
+        img.src = url; el.appendChild(img);
+        el.parentElement?.querySelector('.ico')?.remove();
+      });
+    }
+  }, { rootMargin: '200px' });
+  root.querySelectorAll('.media[data-pid]').forEach(el => photoObserver.observe(el));
 }
 
 /** Photo with a shimmer until it loads; the contour art underneath shows if it fails. */
 function media(p, url, size) {
-  return `<div class="media${url ? '' : ' loaded'}">${contourArt(p, size)}${url ? `<img src="${esc(url)}" alt="" loading="lazy" decoding="async" onload="this.parentNode.classList.add('loaded')" onerror="this.parentNode.classList.add('loaded');this.remove()">` : ''}</div>`;
+  const ask = !url && cachedPhoto(p.id) === null && p.id;
+  return `<div class="media${url ? '' : ' loaded'}"${ask ? ` data-pid="${esc(p.id)}"` : ''}>${contourArt(p, size)}${url ? `<img src="${esc(url)}" alt="" loading="lazy" decoding="async" onload="this.parentNode.classList.add('loaded')" onerror="this.parentNode.classList.add('loaded');this.remove()">` : ''}</div>`;
 }
 const skelRows = n => `<ul class="list" aria-hidden="true">${Array.from({ length: n }, () => '<li class="row skel-row"><span class="skel skel-thumb"></span><span><span class="skel skel-line w80"></span><span class="skel skel-line w50"></span></span><span></span></li>').join('')}</ul>`;
 
@@ -490,7 +564,7 @@ async function openPlace(id) {
   openSheet(`
     <div class="hero${ph ? '' : ' noimg'}">
       ${media(p, ph, 600)}
-      ${ph ? `<a class="credit" href="https://commons.wikimedia.org/wiki/File:${esc(decodeURIComponent(p.image.split('/').pop()))}" target="_blank" rel="noopener">Photo: Wikimedia Commons</a>` : ''}
+      ${p.image ? `<a class="credit" href="https://commons.wikimedia.org/wiki/File:${esc(decodeURIComponent(p.image.split('/').pop()))}" target="_blank" rel="noopener">Photo: Wikimedia Commons</a>` : ph ? '<span class="credit">Photo: Wikimedia Commons</span>' : ''}
       <div class="shade"></div>
       <div class="ttl"><div class="kicker">${catIcon(p.primary)}<span>${esc(CAT_NAME[p.primary])}${p.cats.length > 1 ? `, ${p.cats.slice(1, 3).map(c => esc(CAT_NAME[c].toLowerCase())).join(', ')}` : ''}</span></div>
         <h2 id="place-title">${esc(p.name)}</h2></div>
@@ -648,10 +722,17 @@ document.addEventListener('click', e => {
     if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every drive time' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
     return;
   }
-  const t = e.target.closest('[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-planday],[data-share],[data-recent],[data-set]');
+  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-planday],[data-share],[data-recent],[data-set]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
   if (d.tab) return setView(d.tab);
+  if (d.see) {
+    const c = COLLECTIONS.find(x => x.id === d.see); if (!c) return;
+    Object.assign(S, { cat: 'all', band: 'all', lesser: false, inSeason: false, dry: false, sort: 'near', shown: 30 }, c.see);
+    renderAll();
+    const h = $('#all-h'); h?.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' }); h?.setAttribute('tabindex', '-1'); h?.focus({ preventScroll: true });
+    return;
+  }
   if (d.cat) { S.cat = d.cat; S.shown = 30; return renderAll(); }
   if (d.band) { S.band = S.band === d.band ? 'all' : d.band; S.shown = 30; return renderAll(); }
   if (d.toggle) { S[d.toggle] = !S[d.toggle]; S.shown = 30; return renderAll(); }

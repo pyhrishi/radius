@@ -324,3 +324,46 @@ html[data-motion="reduce"] *, html[data-motion="reduce"] *::before, html[data-mo
 
 @media (prefers-reduced-motion: reduce) { .skel, .media::after { animation: none; } .spinner { animation: spin 2.4s linear infinite !important; } }
 html[data-motion="reduce"] .spinner { animation: spin 2.4s linear infinite !important; }
+
+/* ---------- v4: photo-led Discover ---------- */
+.hero-pick { position: relative; margin: 0 -16px; min-height: min(68vh, 560px); display: flex; align-items: flex-end; overflow: hidden; color: #fff; background: var(--raised); }
+.hero-pick .media { z-index: 0; }
+.hero-pick .shade { position: absolute; inset: 0; z-index: 1; background: linear-gradient(180deg, rgba(10,12,14,.35) 0%, rgba(10,12,14,0) 28%, rgba(10,12,14,.15) 55%, rgba(10,12,14,.92) 100%); }
+.hero-pick .tags { position: absolute; top: 14px; left: 16px; right: 16px; z-index: 2; display: flex; gap: 6px; flex-wrap: wrap; }
+.hero-body { position: relative; z-index: 2; padding: 0 20px 22px; width: 100%; }
+.hero-body .kicker { margin: 0; font-size: .9rem; color: #f3d9b0; font-weight: 700; }
+.hero-body h1 { font-family: var(--display); font-weight: 800; font-size: clamp(2.3rem, 10vw, 3.4rem); letter-spacing: -.035em; line-height: .95; margin: 6px 0 8px; text-wrap: balance; }
+.hero-meta { margin: 0 0 16px; color: #e6e9e5; }
+.hero-acts { display: flex; gap: 10px; align-items: center; }
+.hero-acts .btn { flex: 1; }
+.btn.glass, .mark.glass { background: rgba(255,255,255,.16); color: #fff; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+.mark.glass { width: 50px; height: 50px; border-radius: 16px; flex: none; color: #fff; }
+.mark.glass[aria-pressed="true"] svg { fill: var(--amber); stroke: var(--amber); }
+
+.wkstrip { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 14px 0 0; }
+.wkpill { display: flex; align-items: center; gap: 10px; text-align: left; padding: 10px 12px; min-height: 60px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); }
+.wkpill svg { width: 30px; height: 30px; flex: none; }
+.wkpill b { font-family: var(--display); font-weight: 800; }
+.wkpill small { display: block; color: var(--muted); font-size: .8rem; }
+.wkpill[aria-pressed="true"] { border-color: var(--amber); box-shadow: inset 0 0 0 1px var(--amber); }
+
+.rowhead { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.rowhead .sec { margin-bottom: 2px; }
+.rowhead .sec-note { margin-bottom: 12px; }
+.see { flex: none; min-height: 44px; padding: 0 4px; color: var(--amber-text); font-weight: 700; margin-bottom: 8px; }
+.picks { grid-auto-columns: min(74%, 300px); }
+.pick { aspect-ratio: 4 / 5.2; }
+.pick .t { font-size: 1.45rem; }
+.shelf { display: grid; grid-auto-flow: column; grid-auto-columns: 148px; gap: 10px; overflow-x: auto; margin: 0 -16px; padding: 2px 16px 6px; scroll-snap-type: x proximity; scrollbar-width: none; }
+.shelf::-webkit-scrollbar { display: none; }
+.ccard { position: relative; aspect-ratio: 3 / 4; border-radius: 20px; overflow: hidden; background: var(--raised); text-align: left; color: #fff; scroll-snap-align: start; }
+.ccard .shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(10,12,14,0) 40%, rgba(10,12,14,.86)); }
+.cc-body { position: absolute; left: 12px; right: 10px; bottom: 10px; }
+.cc-body b { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-family: var(--display); font-weight: 800; font-size: 1.02rem; letter-spacing: -.01em; line-height: 1.1; }
+.cc-body span { display: block; font-size: .78rem; color: #e1e5e0; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.dotseason { position: absolute; top: 10px; right: 10px; width: 10px; height: 10px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 3px rgba(10,12,14,.45); }
+.col { margin-top: 6px; }
+.radius-card { margin-top: 34px; padding: 4px 0 0; border-top: 1px solid var(--line); }
+.radius-card .dial-svg { max-width: 340px; }
+.pick:hover .media img, .ccard:hover .media img { transform: scale(1.04); transition: transform .5s, opacity .45s; }
+.hero-acts .btn { white-space: nowrap; padding: 0 14px; }
