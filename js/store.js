@@ -1,0 +1,41 @@
+// On-device storage. Saved and Been lists live in localStorage (small); scanned areas in IndexedDB (large).
+
+const LS = 'radius:';
+const get = (k, d) => { try { return JSON.parse(localStorage.getItem(LS + k)) ?? d; } catch { return d; } };
+const set = (k, v) => { try { localStorage.setItem(LS + k, JSON.stringify(v)); } catch { /* storage full or blocked */ } };
+
+export const saved = () => get('saved', {});
+export const done = () => get('done', {});
+export const getPref = k => get('pref:' + k, null);
+export const setPref = (k, v) => set('pref:' + k, v);
+
+export function toggleSaved(id, place) {
+  const s = saved();
+  if (s[id]) delete s[id]; else s[id] = { place, savedAt: Date.now() };
+  set('saved', s);
+}
+export function toggleDone(id, place) {
+  const d = done();
+  if (d[id]) delete d[id]; else d[id] = { place, at: Date.now() };
+  set('done', d);
+}
+
+let dbp;
+function db() {
+  if (!('indexedDB' in self)) return Promise.resolve(null);
+  dbp ??= new Promise(res => {
+    const r = indexedDB.open('radius', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('areas');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => res(null);
+  });
+  return dbp;
+}
+export async function getArea(key) {
+  const d = await db(); if (!d) return null;
+  return new Promise(res => { const q = d.transaction('areas').objectStore('areas').get(key); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); });
+}
+export async function putArea(key, value) {
+  const d = await db(); if (!d) return;
+  return new Promise(res => { const tx = d.transaction('areas', 'readwrite'); tx.objectStore('areas').put(value, key); tx.oncomplete = res; tx.onerror = res; });
+}

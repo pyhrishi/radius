@@ -1,0 +1,76 @@
+// Wikidata SPARQL: notable places within the search radius, with sitelink counts as a fame signal.
+// A place with a Wikipedia article in 20 languages is famous; one with a single local-language article is a gem.
+
+const URL = 'https://query.wikidata.org/sparql';
+
+// instance-of classes worth a day out (checked directly, not via subclass paths, to keep the query fast)
+const CLASSES = [
+  'Q34038',   // waterfall
+  'Q8502',    // mountain
+  'Q54050',   // hill
+  'Q57821',   // fortification
+  'Q23413',   // castle
+  'Q1785071', // fort
+  'Q842402',  // Hindu temple
+  'Q44539',   // temple
+  'Q16970',   // church building
+  'Q32815',   // mosque
+  'Q160742',  // abbey
+  'Q44613',   // monastery
+  'Q23397',   // lake
+  'Q131681',  // reservoir
+  'Q12323',   // dam
+  'Q46169',   // national park
+  'Q473972',  // protected area
+  'Q33506',   // museum
+  'Q839954',  // archaeological site
+  'Q570116',  // tourist attraction
+  'Q4989906', // monument
+  'Q35509',   // cave
+  'Q1107656', // garden
+  'Q40080',   // beach
+  'Q207326',  // summit
+  'Q150784',  // canyon
+  'Q39816',   // valley
+  'Q177380',  // hot spring
+  'Q2319498', // landmark
+];
+
+export function sparql(center, radiusKm) {
+  return `SELECT ?item ?itemLabel ?itemDescription ?lat ?lng ?links ?cls ?image ?title WHERE {
+  SERVICE wikibase:around { ?item wdt:P625 ?loc . bd:serviceParam wikibase:center "Point(${center.lng} ${center.lat})"^^geo:wktLiteral . bd:serviceParam wikibase:radius "${radiusKm}" . }
+  ?item wdt:P31 ?cls . VALUES ?cls { ${CLASSES.map(c => 'wd:' + c).join(' ')} }
+  ?item wikibase:sitelinks ?links .
+  OPTIONAL { ?item wdt:P18 ?image . }
+  OPTIONAL { ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . }
+  BIND(geof:latitude(?loc) AS ?lat) BIND(geof:longitude(?loc) AS ?lng)
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "en,mul" . }
+}`;
+}
+
+export function toCandidates(json) {
+  const byId = new Map();
+  for (const b of json.results?.bindings || []) {
+    const id = b.item.value.split('/').pop();
+    const prev = byId.get(id);
+    const cls = b.cls.value.split('/').pop();
+    if (prev) { prev.types.push(`wd:${cls}`); continue; }
+    const name = b.itemLabel?.value || '';
+    if (!name || /^Q\d+$/.test(name)) continue;
+    byId.set(id, {
+      src: 'wikidata', srcId: id, name, lat: Number(b.lat.value), lng: Number(b.lng.value), types: [`wd:${cls}`],
+      desc: b.itemDescription?.value || '', wikidata: id, sitelinks: Number(b.links.value), url: `https://www.wikidata.org/wiki/${id}`,
+      image: b.image?.value || null, enwiki: b.title?.value || null,
+    });
+  }
+  return [...byId.values()];
+}
+
+export async function searchWikidata(origin, radiusKm, opt = {}) {
+  const f = opt.fetchImpl || fetch;
+  const res = await f(URL + '?format=json&query=' + encodeURIComponent(sparql(origin, radiusKm)), {
+    headers: { Accept: 'application/sparql-results+json', ...(opt.userAgent ? { 'User-Agent': opt.userAgent } : {}) },
+  });
+  if (!res.ok) { opt.onError?.(`Wikidata ${res.status}`); return []; }
+  return toCandidates(await res.json());
+}
