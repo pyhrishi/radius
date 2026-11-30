@@ -898,7 +898,7 @@ async function openPlace(id) {
   hourlyAt(p).then(h => fillPlaceWeather(p, h));
   foodNear(p).then(f => {
     const el = document.querySelector('#sheet #pl-food'); if (!el) return;
-    el.innerHTML = `<h3>Food nearby</h3>${f.length ? `<ul class="food">${f.slice(0, 3).map(x => `<li><a target="_blank" rel="noopener" href="${googleMapsUrl({ name: x.name, lat: x.lat, lng: x.lng })}"><b>${esc(x.name)}</b><span>${[x.cuisine, x.veg ? 'vegetarian' : '', `${x.km} km`].filter(Boolean).map(esc).join(' · ')}</span></a></li>`).join('')}</ul>` : '<p class="small muted">No eateries mapped within 3 km. Carry food, or eat in the nearest town.</p>'}`;
+    el.innerHTML = `<h3>Food nearby</h3>${f.length ? `<ul class="food">${f.slice(0, 3).map(x => `<li><a target="_blank" rel="noopener" href="${googleMapsUrl({ name: x.name, lat: x.lat, lng: x.lng })}"><b>${esc(x.name)}</b><span>${[x.cuisine, x.veg ? 'vegetarian' : '', `${x.km} km`].filter(Boolean).map(esc).join(' · ')}</span></a></li>`).join('')}</ul>` : f.error ? '<p class="small muted">The free food-data service is temporarily unavailable. Try again shortly, or search nearby food in Maps.</p><a class="btn quiet" target="_blank" rel="noopener" href="https://www.google.com/maps/search/food+near+me/">Search food in Google Maps</a>' : '<p class="small muted">No named eateries found within 5 km. Try searching nearby food in Maps.</p><a class="btn quiet" target="_blank" rel="noopener" href="https://www.google.com/maps/search/food+near+me/">Search food in Google Maps</a>'}`;
   });
   if (p.enwiki) {
     try {
