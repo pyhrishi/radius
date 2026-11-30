@@ -1,0 +1,16 @@
+name: Probe a place
+on:
+  workflow_dispatch:
+    inputs:
+      lat: { required: true }
+      lng: { required: true }
+      km: { default: '8' }
+      name: { default: '' }
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: node tools/probe.mjs "${{ inputs.lat }}" "${{ inputs.lng }}" "${{ inputs.km }}" "${{ inputs.name }}"
