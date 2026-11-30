@@ -168,15 +168,20 @@ async function loadSky(refresh = false) {
   const key = S.key;
   if (S.steps) S.steps.sky = 'active';
   S.skyState = 'loading'; if (!S.fc) renderAll();
-  try {
-    if (!S.climate) {
+  // Climate history and the live forecast are independent providers: one outage
+  // must not suppress the other.
+  if (!S.climate) {
+    try {
       const cached = store.getPref('climate:' + key);
       S.climate = cached || await fetchClimate(S.origin, offset);
       if (!cached) store.setPref('climate:' + key, S.climate);
-    }
-    if (!S.fc || refresh) S.fc = await fetchForecast([S.origin, ...S.places]);
-    S.skyState = 'done';
-  } catch (e) { console.warn('weather', e); S.skyState = 'error'; }
+    } catch (e) { console.warn('climate', e); }
+  }
+  if (!S.fc || refresh) {
+    try { S.fc = await fetchForecast([S.origin, ...S.places]); }
+    catch (e) { console.warn('forecast', e); }
+  }
+  S.skyState = S.fc ? 'done' : 'error';
   if (S.steps) S.steps.sky = S.skyState === 'error' ? 'error' : 'done';
   if (key !== S.key) return;
   decorate(); renderAll();
