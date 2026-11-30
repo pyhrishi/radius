@@ -1,5 +1,5 @@
-// Merge candidates from all sources into places. Same thinking as the Phase 0 dedupe, made generic:
-// two records are one place when they are close AND their names agree, or when they share a Wikidata id.
+// Merge candidates from all sources into places. Two records are one place when they are close AND their names agree,
+// or when they share a Wikidata id. Coordinates are validated before records enter the spatial index.
 
 import { haversineKm } from './geo.js';
 
@@ -8,33 +8,36 @@ const STOP = new Set(('the of and a an in at on to sri shri st saint temple fall
   'betta durga kere malai konda gudda kote cave caves church view state forest reserve').split(' '));
 
 export function tokens(name) {
-  return new Set((name || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
-    .replace(/\(.*?\)/g, ' ').match(/[a-z0-9]+/g)?.filter(t => t.length > 2 && !STOP.has(t)) || []);
+  return new Set(String(name || '').normalize('NFKD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase()
+    .replace(/\\(.*?\\)/g, ' ').match(/[a-z0-9]+/g)?.filter(t => t.length > 2 && !STOP.has(t)) || []);
 }
 
 const jaccard = (a, b) => { let i = 0; for (const t of a) if (b.has(t)) i++; return i / (a.size + b.size - i || 1); };
 const subset = (a, b) => [...a].every(t => b.has(t));
+const validCoordinates = c => Number.isFinite(c?.lat) && Number.isFinite(c?.lng)
+  && c.lat >= -90 && c.lat <= 90 && c.lng >= -180 && c.lng <= 180;
 
 export function samePlace(a, b) {
+  // A shared canonical Wikidata identifier is stronger than a coordinate/name heuristic.
   if (a.wikidata && b.wikidata) return a.wikidata === b.wikidata;
+  if (!validCoordinates(a) || !validCoordinates(b)) return false;
   const d = haversineKm(a, b);
   if (d > 8) return false;
   const ta = tokens(a.name), tb = tokens(b.name);
   if (!ta.size || !tb.size) return d < 0.15 && (a.name || '').toLowerCase() === (b.name || '').toLowerCase();
   const j = jaccard(ta, tb);
-  if (j === 1) return true;                                      // same distinctive words, within 8 km
+  if (j === 1) return true;
   if (d > 2.5) return false;
   return j >= 0.5 || (d < 1 && (subset(ta, tb) || subset(tb, ta))) || (d < 0.3 && j > 0);
 }
 
 /** Group candidates into places. Grid-bucketed so it stays fast with thousands of candidates. */
 export function mergeCandidates(cands) {
-  const cell = c => `${Math.floor(c.lat * 10)},${Math.floor(c.lng * 10)}`; // ~11 km buckets
+  const cell = c => `${Math.floor(c.lat * 10)},${Math.floor(c.lng * 10)}`;
   const buckets = new Map(), places = [];
   for (const c of cands) {
-    if (c.lat == null || c.lng == null || !c.name) continue;
+    if (!validCoordinates(c) || typeof c.name !== 'string' || !c.name.trim()) continue;
     const [by, bx] = cell(c).split(',').map(Number);
-    // every existing group this record belongs to; if it bridges two groups, they are one place
     const hits = new Set();
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       for (const p of buckets.get(`${by + dy},${bx + dx}`) || []) {
@@ -64,10 +67,8 @@ function summarise({ members }) {
   const g = members.find(m => m.src === 'google');
   const w = members.find(m => m.src === 'wikidata');
   const o = members.find(m => m.src === 'osm');
-  // Name: Wikidata's English label if there is one, else Google's, else OSM's.
-  const named = [...members].sort((a, b) => SRC_RANK[a.src] - SRC_RANK[b.src])[0];
-  // Pin: Google's (it is what people navigate to), else OSM's, else Wikidata's.
-  const pin = g || o || w;
+  const named = [...members].sort((a, b) => (SRC_RANK[a.src] ?? 99) - (SRC_RANK[b.src] ?? 99))[0];
+  const pin = g || o || w || members[0];
   const googles = members.filter(m => m.src === 'google');
   const bestG = googles.sort((a, b) => (b.reviews || 0) - (a.reviews || 0))[0];
   return {
@@ -76,7 +77,7 @@ function summarise({ members }) {
     sources: [...new Set(members.map(m => m.src))],
     refs: members.map(m => ({ src: m.src, id: m.srcId, name: m.name, url: m.url || null })),
     types: [...new Set(members.flatMap(m => m.types || []))],
-    queries: [...new Set(googles.map(m => m.query))],
+    queries: [...new Set(googles.map(m => m.query).filter(Boolean))],
     desc: [w?.desc, bestG?.desc, o?.desc].filter(Boolean).join(' · '),
     rating: bestG?.rating ?? null,
     reviews: bestG?.reviews ?? 0,
