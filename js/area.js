@@ -36,7 +36,8 @@ const leanQuery = cell => `[out:json][timeout:60][bbox:${bbox(cell)}];
 (
   nwr["natural"~"^(peak|waterfall|cave_entrance|hot_spring|cliff|gorge|beach)$"]["name"];
   nwr["waterway"="waterfall"]["name"];
-  nwr["tourism"~"^(attraction|viewpoint|museum|zoo)$"]["name"];
+  nwr["tourism"~"^(attraction|viewpoint|museum|zoo|theme_park|aquarium)$"]["name"];
+  nwr["leisure"="water_park"]["name"];
   nwr["historic"~"^(castle|fort|ruins|archaeological_site|monument)$"]["name"];
   nwr["leisure"="nature_reserve"]["name"];
   nwr["boundary"="national_park"]["name"];
@@ -54,7 +55,52 @@ async function overpassSection(cell, attempt = 0) {
   throw new Error('section failed');
 }
 
-function finish(merged, origin, city) {
+// ---------- the town you are in ----------
+// Small towns are thinly mapped: their famous temple is often a plain OpenStreetMap point with no Wikidata link,
+// so the 300 km scan (which keeps only well-linked temples) misses it. Within 15 km we look at every named
+// temple, park, lake and theme park, keep all of them in a small town, and only the linked ones in a big city.
+const townQuery = o => `[out:json][timeout:40];(
+  nwr(around:15000,${o.lat.toFixed(4)},${o.lng.toFixed(4)})["amenity"="place_of_worship"]["name"];
+  nwr(around:15000,${o.lat.toFixed(4)},${o.lng.toFixed(4)})["leisure"~"^(park|garden|water_park)$"]["name"];
+  nwr(around:15000,${o.lat.toFixed(4)},${o.lng.toFixed(4)})["tourism"~"^(theme_park|attraction|zoo)$"]["name"];
+  nwr(around:15000,${o.lat.toFixed(4)},${o.lng.toFixed(4)})["natural"="water"]["name"];
+);out center tags 500;`;
+async function townPlaces(origin) {
+  for (const url of OVERPASS) {
+    try {
+      const res = await fetchT(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(townQuery(origin)) }, 45000);
+      if (!res.ok) continue;
+      const els = (await res.json()).elements || [];
+      const dense = els.length > 150;
+      return els.filter(e => !dense || e.tags.wikidata || e.tags.wikipedia || e.tags.tourism || e.tags.heritage).map(osmCandidate);
+    } catch { /* next mirror */ }
+  }
+  return [];
+}
+
+/** The Wikipedia article about the town, as plain text: places it names are its landmarks. */
+async function townText(c) {
+  if (!c) return '';
+  const wp = /^en:(.+)$/.exec(c.wikipedia || '');
+  const title = wp ? wp[1] : c.name;
+  try {
+    const u = `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&redirects=1&format=json&origin=*&titles=${encodeURIComponent(title)}`;
+    const j = await (await fetchT(u, {}, 15000)).json();
+    const page = Object.values(j.query?.pages || {})[0];
+    return page?.extract || '';
+  } catch { return ''; }
+}
+const flat = s => s.toLowerCase().normalize('NFKD').replace(/[^a-z]/g, '');
+const FILLER = /\b(shri|shree|sri|sree|sant|saint|the|of|and|mandir|temple|devasthan|sansthan|math|park|garden|lake|tank|dam|fort|museum|church|mosque|masjid|dargah|old|new)\b/gi;
+/** True when the town's article names this place (its distinctive words, spaces ignored). */
+export function namedIn(text, name, town = '') {
+  if (!text) return false;
+  let core = flat(name.replace(FILLER, ' '));
+  if (town) core = core.replace(flat(town), ''); // "Shegaon Lake" is not named just because Shegaon is
+  return core.length >= 6 && text.includes(core);
+}
+
+function finish(merged, origin, city, text = '') {
   const dropped = {};
   const drop = w => { dropped[w] = (dropped[w] || 0) + 1; };
   let places = merged.filter(p => isOuting(p) || (drop('not an outing'), false));
@@ -71,6 +117,10 @@ function finish(merged, origin, city) {
   }
   places = places.filter(p => p.driveMins <= BAND.maxDriveMins || (drop('too long a drive'), false));
   gemScores(places);
+  for (const p of places) if (namedIn(text, p.name, city?.name)) {
+    p.landmark = city?.name || 'this town'; p.fame = Math.max(p.fame ?? 0, 0.8);
+    if (p.trust === 'unconfirmed') { p.trust = 'likely'; p.trustWhy = `Named in the Wikipedia article on ${p.landmark}`; }
+  }
   // Without ratings, "gem" here means "not famous": label from fame only.
   for (const p of places) p.gemLabel = p.fame >= 0.9 ? 'classic' : p.fame >= 0.6 ? 'known' : p.sitelinks > 0 ? 'lesser-known' : 'hidden';
   return { places: places.sort((a, b) => a.driveMins - b.driveMins || a.name.localeCompare(b.name)), dropped };
@@ -83,13 +133,13 @@ function finish(merged, origin, city) {
  */
 export async function buildAreaLive(origin, opt) {
   const errors = [], cand = [];
-  let city = null, cityDone = false, wdDone = false, tilesDone = false, osmDone = 0;
+  let city = null, text = '', cityDone = false, wdDone = false, tilesDone = false, osmDone = 0;
   const inner = BAND.minKmFromUser > 0 ? Math.max(5, BAND.minKmFromUser - 5) : 0;
   const cells = annulusCells(origin, inner, BAND.maxCrowKm, 150).sort((a, b) => a.ring - b.ring);
   const total = cells.length + 2;
   const emit = phase => {
     if (opt.signal?.aborted) return [];
-    const { places, dropped } = finish(mergeCandidates(cand), origin, city);
+    const { places, dropped } = finish(mergeCandidates(cand), origin, city, text);
     opt.onUpdate({ phase, done: (cityDone ? 1 : 0) + (wdDone ? 1 : 0) + osmDone, total, places, city, dropped, errors, key: areaKey(origin), origin,
       steps: { city: cityDone, tiles: tilesDone, wikidata: wdDone, osmDone, osmTotal: cells.length } });
     return places;
@@ -97,7 +147,15 @@ export async function buildAreaLive(origin, opt) {
 
   // City name: only a label now, so nothing waits for it.
   const cityTask = fetchCities(origin, { fetchImpl: (u, i) => fetchT(OVERPASS[0], i, 20000), onError: e => errors.push(e) })
-    .catch(() => []).then(cs => { const c = homeCity(origin, cs); city = c ? { name: c.name, lat: c.lat, lng: c.lng, coreKm: c.coreKm } : null; cityDone = true; });
+    .catch(() => []).then(async cs => {
+      const c = homeCity(origin, cs); city = c ? { name: c.name, lat: c.lat, lng: c.lng, coreKm: c.coreKm } : null; cityDone = true;
+      // The nearest town within 25 km, for its Wikipedia article (even when you are just outside it).
+      const near = cs.map(x => ({ ...x, d: haversineKm(origin, x) })).filter(x => x.d <= 25).sort((a, b) => a.d - b.d)[0];
+      text = flat(await townText(c || near));
+      if (!city && near) city = { name: near.name, lat: near.lat, lng: near.lng, coreKm: 0 };
+      if (text) emit('city');
+    });
+  const townTask = townPlaces(origin).then(cs => { cand.push(...cs.filter(c => c.name && c.lat != null)); if (cs.length) emit('town'); });
 
   // 1. Ready-made tiles (about a second). If they cover the whole area, the live Wikidata query is skipped.
   const tileTask = loadTiles(origin, BAND.maxCrowKm, fetchT).catch(() => null).then(t => {
@@ -127,6 +185,6 @@ export async function buildAreaLive(origin, opt) {
       emit('osm');
     }
   };
-  await Promise.all([cityTask, tileTask, wdTask, worker(), worker()]);
+  await Promise.all([cityTask, townTask, tileTask, wdTask, worker(), worker()]);
   return emit('done');
 }

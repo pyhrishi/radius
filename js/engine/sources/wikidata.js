@@ -28,6 +28,9 @@ export const CLASSES = [
   'Q4989906', // monument
   'Q35509',   // cave
   'Q1107656', // garden
+  'Q22698',   // park
+  'Q2416723', // theme park
+  'Q194195',  // amusement park
   'Q40080',   // beach
   'Q207326',  // summit
   'Q150784',  // canyon

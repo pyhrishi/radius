@@ -36,7 +36,8 @@ export function smartScore(p, t, month) {
     + (p.verdict ? (p.verdict.ok ? 0.3 : -0.3) : 0)
     + (p.image ? 0.2 : 0)
     + (1 - (p.fame ?? 0.5)) * 0.1
-    + ({ verified: 0.1, likely: 0.05 }[p.trust] || -0.15);
+    + ({ verified: 0.1, likely: 0.05 }[p.trust] || -0.15)
+    + (p.landmark ? 0.3 : 0);
   if (t?.ready) {
     s += (t.cat[p.primary] || 0) * 0.45;
     if (t.gemShare > 0.5 && (p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known')) s += 0.1;
@@ -46,6 +47,7 @@ export function smartScore(p, t, month) {
 
 /** A short, honest reason a place is suggested; varied so a list does not repeat itself. */
 export function reasonFor(p, t) {
+  if (p.landmark) return `One of the places ${p.landmark} is known for`;
   const why = [];
   if (t?.ready && (t.cat[p.primary] || 0) >= 0.5 && t.names[p.primary] && t.names[p.primary] !== p.name)
     why.push(t.kinds[p.primary] === 'went' ? `Like ${t.names[p.primary]}, where you went` : `Like ${t.names[p.primary]}, which you saved`);

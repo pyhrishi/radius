@@ -9,7 +9,7 @@ export function categorise(place) {
     .replace(/_/g, ' ').replace(/wd:q34038/g, 'waterfall').replace(/wd:q(8502|54050|207326)/g, 'hill')
     .replace(/wd:q(57821|23413|1785071)/g, 'fort').replace(/wd:q(842402|44539|16970|32815|160742|44613)/g, 'temple')
     .replace(/wd:q(23397|131681|12323)/g, 'lake').replace(/wd:q(46169|473972)/g, 'national park')
-    .replace(/wd:q(33506)/g, 'museum').replace(/wd:q(839954|4989906)/g, 'archaeological monument').replace(/wd:q35509/g, 'cave');
+    .replace(/wd:q(33506)/g, 'museum').replace(/wd:q(839954|4989906)/g, 'archaeological monument').replace(/wd:q35509/g, 'cave').replace(/wd:q22698/g, 'park').replace(/wd:q(2416723|194195)/g, 'theme park');
   const cats = CATEGORIES.filter(c => c.rx.test(all)).map(c => c.id);
   const primary = CATEGORIES.find(c => c.rx.test(own))?.id || cats[0] || 'hills';
   return { primary, cats: [...new Set([primary, ...cats])] };

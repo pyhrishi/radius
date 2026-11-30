@@ -96,7 +96,7 @@ async function setOrigin(o, label) {
   S.key = areaKey(o); S.fc = null; S.climate = null; S.firstPaint = true; S.mapFitted = false;
   store.setPref('last', { origin: o, label, mode: S.mode });
   const cached = await store.getArea(S.key);
-  if (cached && Date.now() - cached.savedAt < 30 * 864e5) {
+  if (cached && cached.v === AREA_V && Date.now() - cached.savedAt < 30 * 864e5) {
     applyArea(cached);
     renderAll();
     loadSky();
@@ -142,7 +142,7 @@ async function build(o) {
         if (st.phase === 'wikidata') wikipediaImages(st.places, fetchT).then(() => { if (!signal.aborted) renderAll(); });
         const now = Date.now();
         if (st.phase !== 'osm' || now - lastRender > 1500) { lastRender = now; renderAll(); }
-        store.putArea(S.key, { places: slim(st.places), city: st.city, origin: o, savedAt: Date.now(), partial: st.phase !== 'done' });
+        store.putArea(S.key, { v: AREA_V, places: slim(st.places), city: st.city, origin: o, savedAt: Date.now(), partial: st.phase !== 'done' });
       },
     });
   } catch (e) { console.error(e); }
@@ -161,7 +161,7 @@ async function build(o) {
 const slim = ps => ps.map(p => ({
   id: p.id, name: p.name, aliases: p.aliases, lat: p.lat, lng: p.lng, dir: p.dir, bearing: p.bearing, crowKm: p.crowKm, driveMins: p.driveMins,
   primary: p.primary, cats: p.cats, types: (p.types || []).slice(0, 6), fame: p.fame, gemLabel: p.gemLabel, trust: p.trust, trustWhy: p.trustWhy, sitelinks: p.sitelinks,
-  wikidata: p.wikidata, enwiki: p.enwiki, image: p.image, desc: p.desc, ele: p.ele, fee: p.fee, openingHours: p.openingHours, osmUrl: p.osmUrl, sources: p.sources,
+  wikidata: p.wikidata, enwiki: p.enwiki, landmark: p.landmark, image: p.image, desc: p.desc, ele: p.ele, fee: p.fee, openingHours: p.openingHours, osmUrl: p.osmUrl, sources: p.sources,
 }));
 
 // ---------- weather & season ----------
@@ -213,14 +213,16 @@ function filtered() {
   return ps;
 }
 
+// Bump when the area builder finds new kinds of places, so cached areas are scanned again.
+const AREA_V = 2;
 const myTaste = () => taste(store.saved(), store.done());
 
 function picks() {
   const done = store.done(), week = Math.floor(Date.now() / (7 * 864e5));
   const jitter = id => { let h = 0; for (const c of id + week) h = (h * 31 + c.charCodeAt(0)) >>> 0; return (h % 1000) / 1000; };
   const t = myTaste();
-  const score = p => (p.fits ? p.fits[nowMonth] * 0.35 : 0.15) + (p.verdict ? (p.verdict.ok ? 0.3 : -0.3) : 0) + (hasPhoto(p) ? 0.35 : 0) + (1 - (p.fame ?? 0.5)) * 0.15 + jitter(p.id) * 0.12 + (t.ready ? (t.cat[p.primary] || 0) * 0.25 : 0);
-  const pool = S.places.filter(p => p.trust !== 'unconfirmed' && !done[p.id] && p.gemLabel !== 'classic' && (hasPhoto(p) || p.sitelinks > 0)).sort((a, b) => score(b) - score(a));
+  const score = p => (p.fits ? p.fits[nowMonth] * 0.35 : 0.15) + (p.verdict ? (p.verdict.ok ? 0.3 : -0.3) : 0) + (hasPhoto(p) ? 0.35 : 0) + (1 - (p.fame ?? 0.5)) * 0.15 + jitter(p.id) * 0.12 + (t.ready ? (t.cat[p.primary] || 0) * 0.25 : 0) + (p.landmark ? 0.3 : 0);
+  const pool = S.places.filter(p => p.trust !== 'unconfirmed' && !done[p.id] && p.gemLabel !== 'classic' && (hasPhoto(p) || p.sitelinks > 0 || p.landmark)).sort((a, b) => score(b) - score(a));
   const out = [], cats = {}, dirs = {};
   for (const p of pool) {
     if (out.length >= 8) break;
@@ -231,6 +233,7 @@ function picks() {
 }
 
 const COLLECTIONS = [
+  { id: 'famous', title: 'Famous around here', note: 'The places the local town is known for', f: p => p.landmark, see: { sort: 'near' } },
   { id: 'season', title: 'In season this month', note: 'Best around now, judged from local rain and heat', f: p => p.inSeason, see: { inSeason: true } },
   { id: 'falls', title: 'Waterfalls', note: 'Strongest in and just after the rains', f: p => p.primary === 'water' && /fall|cascade|chilume|teertha/i.test(p.name), see: { cat: 'water' } },
   { id: 'hills', title: 'Hills and sunrise treks', note: 'Go early: rock gets hot by 10', f: p => p.primary === 'hills', see: { cat: 'hills' } },
@@ -265,7 +268,8 @@ function renderDiscover() {
   const animate = S.firstPaint && !reduced(); S.firstPaint = false;
   const where = S.placeName || S.label.replace(/^(Near|Around) /, '');
   const [top, ...rest] = pk;
-  const cols = COLLECTIONS.map(c => ({ ...c, items: S.places.filter(c.f).sort((a, b) => colRank(b) - colRank(a)).slice(0, 12) })).filter(c => c.items.length >= 3);
+  const cols = COLLECTIONS.map(c => ({ ...c, items: S.places.filter(c.f).sort((a, b) => colRank(b) - colRank(a)).slice(0, 12) })).filter(c => c.items.length >= (c.id === 'famous' ? 1 : 3))
+    .map(c => c.id === 'famous' && S.city?.name ? { ...c, title: `Famous in ${S.city.name}` } : c);
 
   v.innerHTML = `
   ${top ? heroHtml(top, day, saved) : ''}

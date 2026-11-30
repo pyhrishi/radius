@@ -58,5 +58,6 @@ export async function fetchCities(origin, opt = {}) {
   return (j.elements || []).map(el => ({
     name: el.tags['name:en'] || el.tags.name, lat: el.lat ?? el.center?.lat, lng: el.lon ?? el.center?.lon,
     population: parseInt(String(el.tags.population).replace(/[^0-9]/g, ''), 10) || 0,
+    wikipedia: el.tags.wikipedia || '', wikidata: el.tags.wikidata || '',
   })).filter(c => c.lat != null && c.population);
 }
