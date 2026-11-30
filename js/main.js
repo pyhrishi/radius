@@ -737,6 +737,17 @@ function instagramTag(name) {
     full.slice(0, 30)) || 'travel';
 }
 
+/** Open the selected place in Google Earth's 3D globe with a usable camera pose. */
+function googleEarthUrl(place) {
+  const lat = Number(place.lat), lng = Number(place.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    return `https://earth.google.com/web/search/${encodeURIComponent(place.name || 'Explore')}`;
+  }
+  // Keep the camera above the terrain, including for high-altitude summits.
+  const altitude = Math.round(Math.max(1800, (Number(place.ele) || 0) + 1400));
+  return `https://earth.google.com/web/@${lat},${lng},${altitude}a,35y,60h,0t,0r`;
+}
+
 async function openPlace(id) {
   const p = findPlace(id); if (!p) return;
   const saved = !!store.saved()[id], done = !!store.done()[id];
@@ -780,7 +791,7 @@ async function openPlace(id) {
         <a class="openin-btn" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}">
           <img src="https://www.google.com/s2/favicons?domain=maps.google.com&sz=64" alt="" width="30" height="30" onerror="this.style.visibility='hidden'">
           <span><b>Google Maps</b><small>Reviews, photos, hours</small></span></a>
-        <a class="openin-btn" target="_blank" rel="noopener" href="https://earth.google.com/web/@${p.lat},${p.lng},600a,2800d,35y,0h,60t,0r">
+        <a class="openin-btn" target="_blank" rel="noopener" href="${googleEarthUrl(p)}">
           <img src="https://www.google.com/s2/favicons?domain=earth.google.com&sz=64" alt="" width="30" height="30" onerror="this.style.visibility='hidden'">
           <span><b>Google Earth</b><small>Explore in 3D</small></span></a>
         <a class="openin-btn" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${q}">
