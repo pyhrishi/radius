@@ -110,7 +110,7 @@ test('gemScores stays bounded and describes relative visibility rather than qual
   }
 });
 
-test('trust corroborates only independent provider sources, not user submissions', () => {
+test('trust corroborates provider sources, not user submissions', () => {
   const corroborated = trust({ sources: ['google', 'osm'], status: 'OPERATIONAL' });
   assert.equal(corroborated.trust, 'corroborated');
   assert.match(corroborated.why, /not a manual check/);
