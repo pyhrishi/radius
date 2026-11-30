@@ -748,6 +748,17 @@ function googleEarthUrl(place) {
   return `https://earth.google.com/web/@${lat},${lng},${altitude}a,35y,60h,0t,0r`;
 }
 
+/** Build a safe, shareable URL for Radius' keyless 3D terrain explorer. */
+function flyoverUrl(place) {
+  const params = new URLSearchParams({
+    lat: String(place.lat),
+    lng: String(place.lng),
+    name: String(place.name || 'Destination'),
+  });
+  if (Number.isFinite(Number(place.ele))) params.set('ele', String(place.ele));
+  return `flyover.html?${params.toString()}`;
+}
+
 async function openPlace(id) {
   const p = findPlace(id); if (!p) return;
   const saved = !!store.saved()[id], done = !!store.done()[id];
@@ -788,6 +799,9 @@ async function openPlace(id) {
       </div>
 
       <div class="openin" role="group" aria-label="Explore this place">
+        <a class="openin-btn flyover-btn" href="${flyoverUrl(p)}">
+          <span class="flyover-mark" aria-hidden="true">3D</span>
+          <span><b>3D Flyover</b><small>Orbit real terrain</small></span></a>
         <a class="openin-btn" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}">
           <img src="https://www.google.com/s2/favicons?domain=maps.google.com&sz=64" alt="" width="30" height="30" onerror="this.style.visibility='hidden'">
           <span><b>Google Maps</b><small>Reviews, photos, hours</small></span></a>
