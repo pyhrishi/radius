@@ -770,6 +770,9 @@ async function openPlace(id) {
         <a class="openin-btn" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${q}">
           <img src="https://www.google.com/s2/favicons?domain=youtube.com&sz=64" alt="" width="30" height="30" onerror="this.style.visibility='hidden'">
           <span><b>YouTube</b><small>Videos &amp; travel guides</small></span></a>
+        <a class="openin-btn" target="_blank" rel="noopener" href="https://www.instagram.com/explore/search/keyword/?q=${q}">
+          <img src="https://www.google.com/s2/favicons?domain=instagram.com&sz=64" alt="" width="30" height="30" onerror="this.style.visibility='hidden'">
+          <span><b>Instagram</b><small>Photos &amp; reels</small></span></a>
       </div>
       <div class="cta">
         <button class="btn wide" data-plan="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M5 6h11l-2 3.5 2 3.5H5"/></svg>Plan a day around it</button>
