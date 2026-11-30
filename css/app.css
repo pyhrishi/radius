@@ -175,7 +175,7 @@ h2.sec { font-family: var(--display); font-weight: 800; font-size: 1.3rem; lette
 .mark[aria-pressed="true"] { color: var(--amber-text); }
 .mark[aria-pressed="true"] svg { fill: var(--amber); stroke: var(--amber); }
 .trust-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
-.t-verified { background: var(--good); } .t-likely { background: var(--warn); } .t-unconfirmed { background: transparent; box-shadow: inset 0 0 0 1.5px var(--faint); }
+.t-verified, .t-corroborated { background: var(--good); } .t-likely { background: var(--warn); } .t-unconfirmed { background: transparent; box-shadow: inset 0 0 0 1.5px var(--faint); }
 
 .more { display: block; width: 100%; min-height: 50px; margin-top: 14px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); font-weight: 700; }
 .empty { text-align: center; color: var(--muted); padding: 44px 12px; max-width: 46ch; margin: 0 auto; }
