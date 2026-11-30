@@ -73,7 +73,7 @@ export async function fetchClimate(origin, offsetFn) {
   const y = new Date().getFullYear();
   const url = `${ARCHIVE}?latitude=${pts.map(p => p.lat.toFixed(2)).join(',')}&longitude=${pts.map(p => p.lng.toFixed(2)).join(',')}` +
     `&start_date=${y - 3}-01-01&end_date=${y - 1}-12-31&daily=temperature_2m_max,precipitation_sum&timezone=auto`;
-  const r = await fetch(url);
+  const r = await fetchWithRetry(url, {}, { timeoutMs: 30000, maxAttempts: 3 });
   if (!r.ok) throw new Error(`climate ${r.status}`);
   return asArr(await r.json()).map((j, i) => ({ ...pts[i], ...monthly(j.daily) }));
 }
