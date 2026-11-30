@@ -5,12 +5,20 @@ import { haversineKm } from './geo.js';
 
 const STOP = new Set(('the of and a an in at on to sri shri st saint temple falls fall waterfall hill hills mount mt peak fort lake dam river ' +
   'reservoir park national sanctuary wildlife bird view viewpoint point trek trail camp heritage site centre center museum ' +
-  'betta durga kere malai konda gudda kote cave caves church view state forest reserve').split(' '));
+  'betta durga kere malai konda gudda kote cave caves church view state forest reserve mandir devasthan devasthana sansthan gudi math mutt').split(' '));
+// Kannada and Marathi place names often fuse the word for hill, fort or lake: Nandidurga = Nandi + durga.
+const SUFFIX = /(durga|droog|drug|betta|gudda|konda|malai|kote|kere|giri|gad|garh)$/;
 
 export function tokens(name) {
   return new Set((name || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
-    .replace(/\(.*?\)/g, ' ').match(/[a-z0-9]+/g)?.filter(t => t.length > 2 && !STOP.has(t)) || []);
+    .replace(/\(.*?\)/g, ' ').match(/[a-z0-9]+/g)?.map(t => (t.length >= 8 && SUFFIX.test(t) ? t.replace(SUFFIX, '') : t)).filter(t => t.length > 2 && !STOP.has(t)) || []);
 }
+
+// What kind of thing a name says it is, so a fort and the lake below it (same root word) stay apart.
+const KIND = [['water', /(kere|lake|tank|dam|reservoir|sagar|sarovar|talav|falls?|waterfall)\b|kere$/], ['hill', /\b(hills?|peak|mount|betta|gudda|konda|malai|giri)\b|(betta|gudda|konda|malai|giri)\b/], ['fort', /\b(fort|kote|gad|garh)\b/], ['hillfort', /durga|droog|drug\b/], ['temple', /\b(temple|mandir|gudi|devasthana?|math|mutt)\b/]];
+const kindOf = name => { const n = (name || '').toLowerCase(); return KIND.find(([, rx]) => rx.test(n))?.[0] || null; };
+const KIND_OK = { hillfort: ['hill', 'fort', 'hillfort'], hill: ['hill', 'hillfort'], fort: ['fort', 'hillfort'], water: ['water'], temple: ['temple'] };
+const kindsAgree = (a, b) => { const x = kindOf(a), y = kindOf(b); return !x || !y || KIND_OK[x].includes(y); };
 
 const jaccard = (a, b) => { let i = 0; for (const t of a) if (b.has(t)) i++; return i / (a.size + b.size - i || 1); };
 const subset = (a, b) => [...a].every(t => b.has(t));
@@ -19,10 +27,11 @@ export function samePlace(a, b) {
   if (a.wikidata && b.wikidata) return a.wikidata === b.wikidata;
   const d = haversineKm(a, b);
   if (d > 8) return false;
+  if (!kindsAgree(a.name, b.name)) return false;
   const ta = tokens(a.name), tb = tokens(b.name);
   if (!ta.size || !tb.size) return d < 0.15 && (a.name || '').toLowerCase() === (b.name || '').toLowerCase();
   const j = jaccard(ta, tb);
-  if (j === 1) return true;                                      // same distinctive words, within 8 km
+  if (j === 1 || [...ta].join('') === [...tb].join('')) return true; // also "Anandsagar" = "Anand Sagar"                                      // same distinctive words, within 8 km
   if (d > 2.5) return false;
   return j >= 0.5 || (d < 1 && (subset(ta, tb) || subset(tb, ta))) || (d < 0.3 && j > 0);
 }

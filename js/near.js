@@ -15,11 +15,13 @@ export async function hourlyAt(p) {
     const u = `https://api.open-meteo.com/v1/forecast?latitude=${p.lat.toFixed(3)}&longitude=${p.lng.toFixed(3)}` +
       '&hourly=temperature_2m,precipitation_probability,weather_code&daily=sunrise,sunset,weather_code,temperature_2m_max,precipitation_probability_max&timezone=auto&forecast_days=7';
     const j = await (await fetchT(u, {}, 12000)).json();
+    const today = new Date().toLocaleDateString('en-CA');
     const days = j.daily.time.map((date, i) => ({
       date, sunrise: j.daily.sunrise[i]?.slice(11), sunset: j.daily.sunset[i]?.slice(11),
       code: j.daily.weather_code[i], tmax: Math.round(j.daily.temperature_2m_max[i]), rp: j.daily.precipitation_probability_max?.[i] ?? null,
       hours: [],
     }));
+    while (days.length > 1 && days[0].date < today) days.shift();
     j.hourly.time.forEach((ts, i) => {
       const d = days.find(x => x.date === ts.slice(0, 10)); if (!d) return;
       d.hours.push({ h: Number(ts.slice(11, 13)), t: Math.round(j.hourly.temperature_2m[i]), rp: j.hourly.precipitation_probability[i] ?? 0, code: j.hourly.weather_code[i] });

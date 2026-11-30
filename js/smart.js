@@ -12,7 +12,7 @@ export const TRIPS = [
 export const tripOf = mins => TRIPS.find(t => (mins ?? 0) <= t.max);
 
 /** What you like, from what you save (1 point) and where you go (2 points). */
-export function taste(saved, done) {
+export function taste(saved, done, skipped = {}) {
   const cat = {}, names = {}, kinds = {};
   let gems = 0, n = 0;
   const add = (p, w, how) => {
@@ -25,6 +25,7 @@ export function taste(saved, done) {
   };
   for (const s of Object.values(saved)) add(s.place, 1, 'saved');
   for (const d of Object.values(done)) add(d.place, 2, 'went');
+  for (const k of Object.values(skipped)) if (k.place) { cat[k.place.primary] = (cat[k.place.primary] || 0) - 0.7; n++; }
   const max = Math.max(1, ...Object.values(cat));
   for (const k in cat) cat[k] /= max;
   return { cat, names, kinds, n, gemShare: n ? gems / n : 0, ready: n >= 2 };

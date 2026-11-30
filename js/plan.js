@@ -166,3 +166,19 @@ export function planDay(origin, anchor, places, opt = {}) {
   const tl = timeline(origin, stops, opt);
   return { ...tl, stops: stops.map(s => s.place) };
 }
+
+/** The best part of the day for a kind of place, in plain words. */
+export function bestHour(p) {
+  return {
+    hills: 'Sunrise: start the climb in the dark, be on top by dawn',
+    wildlife: '6 to 9 am, or the last two hours before dark',
+    water: p.primary === 'water' && /fall|cascade/i.test(p.name) ? 'Late morning, when the sun lights the falls' : 'Early morning or sunset, when the water is calm',
+    spiritual: 'Early morning puja, or evening aarti',
+    history: 'Before 11, ahead of the heat and the crowds',
+    'night-sky': 'After dark, on a night near the new moon',
+    adventure: 'Morning, when it is cool and operators are fresh',
+    farms: 'Morning, when work is going on',
+    crafts: 'Weekday mornings, when workshops are busy',
+    drives: 'Early, before traffic',
+  }[p.primary] || 'Morning';
+}

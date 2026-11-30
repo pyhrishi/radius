@@ -5,7 +5,7 @@ import { estimateMins } from './engine/drive.js';
 import { CATEGORIES } from './engine/config.js';
 import * as store from './store.js';
 import { fetchForecast, fetchClimate, dayFor, dayVerdict, wmo, weekendDates, seasonFit } from './weather.js';
-import { draftTrip, timeline, suggestStops, rainPlan, carryList, stayFor, STAY_STEPS, mapsRoute, planText, clock, fmt } from './plan.js';
+import { draftTrip, timeline, suggestStops, rainPlan, carryList, stayFor, STAY_STEPS, bestHour, mapsRoute, planText, clock, fmt } from './plan.js';
 import { roadLegs } from './route.js';
 import { hourlyAt, rainBetween, dayLine, foodNear } from './near.js';
 import { dialSvg, bandAt, BANDS, bandOf } from './dial.js';
@@ -119,7 +119,7 @@ function applyArea(a) {
   S.places = a.places.map(p => {
     const crowKm = Math.round(haversineKm(S.origin, p) * 10) / 10;
     return { ...p, crowKm, driveMins: estimateMins(crowKm), bearing: Math.round(bearingDeg(S.origin, p)) };
-  }).sort((x, y) => x.crowKm - y.crowKm);
+  }).filter(notSkipped).sort((x, y) => x.crowKm - y.crowKm);
   S.city = a.city;
   decorate();
 }
@@ -137,7 +137,7 @@ async function build(o) {
       signal,
       onUpdate: st => {
         if (signal.aborted) return;
-        S.places = st.places; S.city = st.city; lastErrors = st.errors || [];
+        S.places = st.places.filter(notSkipped); S.city = st.city; lastErrors = st.errors || [];
         S.steps.tiles = st.steps.tiles ? 'done' : st.steps.wikidata ? 'skip' : 'active'; S.steps.wd = st.steps.wikidata ? 'done' : 'active';
         S.steps.osm = st.phase === 'done' ? 'done' : 'active'; S.steps.osmDone = st.steps.osmDone; S.steps.osmTotal = st.steps.osmTotal;
         decorate();
@@ -221,8 +221,9 @@ function filtered() {
 }
 
 // Bump when the area builder finds new kinds of places, so cached areas are scanned again.
-const AREA_V = 2;
-const myTaste = () => taste(store.saved(), store.done());
+const AREA_V = 3;
+const myTaste = () => taste(store.saved(), store.done(), store.skipped());
+const notSkipped = (sk => p => !sk()[p.id])(store.skipped);
 
 function picks() {
   const done = store.done(), week = Math.floor(Date.now() / (7 * 864e5));
@@ -282,6 +283,9 @@ function renderDiscover() {
   S.heroId = top?.id;
   const cols = COLLECTIONS.map(c => ({ ...c, items: S.places.filter(c.f).sort((a, b) => colRank(b) - colRank(a)).slice(0, 12) })).filter(c => c.items.length >= (c.id === 'famous' ? 1 : 3))
     .map(c => c.id === 'famous' && S.city?.name ? { ...c, title: `Famous in ${S.city.name}` } : c);
+  // Rows you are likely to care about come first: famous and in-season stay on top, then by your taste.
+  { const t = myTaste(), w = c => (c.id === 'famous' ? 9 : c.id === 'season' ? 8 : t.ready ? (t.cat[c.see?.cat] || 0) * 2 + (c.id === 'hidden' ? t.gemShare : 0) : 0);
+    cols.sort((x, y) => w(y) - w(x)); }
 
   v.innerHTML = `
   ${top ? heroHtml(top, day, saved) : ''}
@@ -335,6 +339,18 @@ function renderDiscover() {
   observePhotos(v);
 }
 
+/** Why the top pick is the top pick, in one line. */
+function heroWhy(p, day) {
+  const t = myTaste(), bits = [];
+  if (p.verdict?.ok) bits.push(`${p.verdict.word} on ${day.label === 'Today' ? 'today' : day.label}`);
+  if (p.inSeason) bits.push('in season');
+  if (p.landmark) bits.push(`${p.landmark} is known for it`);
+  else if (t.ready && (t.cat[p.primary] || 0) >= 0.5 && t.names[p.primary] && t.names[p.primary] !== p.name) bits.push(`like ${t.names[p.primary]}`);
+  if (!store.done()[p.id]) bits.push('new to you');
+  const s = bits.slice(0, 3).join(', ');
+  return s ? s[0].toUpperCase() + s.slice(1) : '';
+}
+
 function heroHtml(p, day, saved) {
   return `<article class="hero-pick" aria-labelledby="hero-name">
     ${media(p, photo(p, 1100), 600)}
@@ -342,9 +358,11 @@ function heroHtml(p, day, saved) {
     <div class="tags">${p.inSeason ? '<span class="tag season">In season</span>' : ''}${p.verdict ? `<span class="tag">${esc(p.verdict.word)}${p.wx ? `, ${p.wx.tmax}°` : ''}</span>` : ''}</div>
     <div class="hero-body">
       <div class="kicker-row"><p class="kicker">Top pick for ${esc(day.long)}</p>
+        <button class="glass newpick" data-skip="${esc(p.id)}" aria-label="Not for me: hide ${esc(p.name)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
         <button class="glass newpick" data-act="newpick" aria-label="Show a different top pick"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg>Another</button></div>
       <h1 id="hero-name">${esc(p.name)}</h1>
       <p class="hero-meta">${esc(CAT_NAME[p.primary])} · ${fmtMins(p.driveMins)} ${esc(DIRWORD[p.dir] || '')}</p>
+      ${(() => { const w = heroWhy(p, day); return w ? `<p class="hero-why">${esc(w)}</p>` : ''; })()}
       <div class="hero-acts">
         <button class="btn" data-open="${esc(p.id)}">See the place</button>
         <button class="btn glass" data-plan="${esc(p.id)}">Plan a day</button>
@@ -491,14 +509,26 @@ function renderSaved() {
   const day = S.days.find(d => d.date === S.day) || S.days[0];
   const rows = arr => `<ul class="list">${arr.map(p => rowHtml(p, saved, done)).join('')}</ul>`;
 
+  const trips = store.trips();
+  const ready = live.filter(p => p !== next && p.verdict?.ok && (p.inSeason || !p.fits)).slice(0, 4);
   v.innerHTML = `<h1 class="title">Saved</h1>
-    <p class="lede">${all.length} ${all.length === 1 ? 'place' : 'places'}${near.length && far.length ? `, ${near.length} within 300 km of here` : ''}.</p>
+    <p class="lede">${all.length} ${all.length === 1 ? 'place' : 'places'}${near.length && far.length ? `, ${near.length} within 300 km of here` : ''}${trips.length ? `, ${trips.length} planned ${trips.length === 1 ? 'trip' : 'trips'}` : ''}.</p>
+    ${trips.length ? `<section aria-labelledby="trips-h"><h2 class="sec" id="trips-h">Your trips</h2>
+      ${trips.map(t => `<div class="combo">
+        <div class="combo-icons" aria-hidden="true">${t.stops.slice(0, 3).map(s => cuteIcon(s.place?.primary || 'hills', 22, true)).join('')}</div>
+        <div class="combo-body"><b>${esc(t.title)}</b><span>${esc(dayName(t.date))} · ${t.stops.length} ${t.stops.length === 1 ? 'stop' : 'stops'}: ${t.stops.map(s => esc(s.place?.name || '')).join(', ')}</span></div>
+        <div class="combo-acts"><button class="btn quiet" data-opentrip="${esc(t.key)}">Open the plan</button>
+        <button class="ib" data-deltrip="${esc(t.key)}" aria-label="Delete ${esc(t.title)}"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+      </div>`).join('')}</section>` : ''}
 
     ${next ? `<section aria-labelledby="next-h" class="next-up">
       <h2 class="sec" id="next-h">Do this one next</h2>
       ${pickHtml(next, nextWhy(next, day))}
       <div class="row-acts"><button class="btn" data-plan="${esc(next.id)}">Plan ${esc(day.label === 'Today' ? 'today' : day.label)}</button><button class="btn quiet" data-open="${esc(next.id)}">See the place</button></div>
     </section>` : ''}
+
+    ${ready.length ? `<section><h2 class="sec">Also good this weekend</h2><p class="sec-note">Saved places with good weather and the right season.</p>
+      <div class="picks">${ready.map(p => pickHtml(p, nextWhy(p, day))).join('')}</div></section>` : ''}
 
     ${groups.length ? `<section aria-labelledby="grp-h"><h2 class="sec" id="grp-h">Make a day of it</h2>
       <p class="sec-note">Saved places close enough to each other to see in one trip.</p>
@@ -558,6 +588,19 @@ function renderBeen() {
     </div>
     ${top ? `<p class="lede">You lean towards ${esc(CAT_NAME[top].toLowerCase())}. Your farthest trip was ${esc(farthest.name)}.</p>` : ''}
 
+    ${(() => {
+      const back = trips.filter(p => p.best?.length && !p.best.includes(new Date(p.at).getMonth() + 1)).slice(0, 3);
+      return back.length ? `<section><h2 class="sec">Worth going back</h2><p class="sec-note">You went outside their best months.</p><ul class="list">${back.map(p =>
+        `<li class="row"><div class="thumb">${media(p, photo(p, 180), 120)}</div><div class="body"><button class="open" data-open="${esc(p.id)}"><span class="sr">${esc(p.name)}</span></button>
+          <div class="name" aria-hidden="true">${esc(p.name)}</div><div class="info" aria-hidden="true"><span>You went in ${MON[new Date(p.at).getMonth()]}; best ${esc(monthRange(p.best))}</span></div></div></li>`).join('')}</ul></section>` : '';
+    })()}
+    ${(() => {
+      const went = new Set(trips.map(p => p.dir)), dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'].filter(d => !went.has(d));
+      const picks = dirs.map(d => ({ d, p: forYou(S.places.filter(p => p.dir === d && p.crowKm >= 30), t, done, saved, nowMonth, 1)[0] })).filter(x => x.p).slice(0, 4);
+      return picks.length && trips.length >= 2 ? `<section><h2 class="sec">Directions you have not tried</h2><p class="sec-note">No trips ${picks.map(x => esc(DIRWORD[x.d])).join(', ')} of here yet.</p>
+        <div class="picks">${picks.map(x => pickHtml(x.p, `Head ${DIRWORD[x.d]}`)).join('')}</div></section>` : '';
+    })()}
+
     ${next.length ? `<section><h2 class="sec">Where to next</h2><p class="sec-note">New to you, picked from your trips and this month's weather.</p>
       <div class="picks">${next.map(p => pickHtml(p, reasonFor(p, t))).join('')}</div></section>` : ''}
 
@@ -583,7 +626,13 @@ function theme() { const t = document.documentElement.dataset.theme; return t ||
 
 function mapRanked() {
   const t = myTaste();
-  return S.places.filter(passes).map(p => ({ p, s: smartScore(p, t, nowMonth) })).sort((a, b) => b.s - a.s).map(x => x.p);
+  const sv = store.saved(), dn = store.done();
+  let pool = S.mapLayer === 'saved' ? Object.keys(sv).map(findPlace).filter(Boolean)
+    : S.mapLayer === 'been' ? Object.keys(dn).map(findPlace).filter(Boolean)
+    : S.mapSpot ? S.places.filter(p => (S.cat === 'all' || p.cats.includes(S.cat)) && haversineKm(S.mapSpot, p) <= 20)
+    : S.places.filter(passes);
+  pool = pool.filter(p => p.lat != null && (!S.mapLayer || S.cat === 'all' || p.cats?.includes(S.cat)));
+  return pool.map(p => ({ p, s: smartScore(p, t, nowMonth) })).sort((a, b) => b.s - a.s).map(x => x.p);
 }
 
 function renderMap() {
@@ -602,6 +651,8 @@ function renderMap() {
       ${BANDS.map(b => `<button class="chip" data-band="${b.id}" aria-pressed="${S.band === b.id}">${esc(b.label)} <span class="n">${ringCount[b.id]}</span></button>`).join('')}</div>
     <div class="scroller" role="group" aria-label="Kind of place">
       <button class="chip small" data-cat="all" aria-pressed="${S.cat === 'all'}">All kinds</button>
+      ${Object.keys(store.saved()).length ? `<button class="chip small" data-layer="saved" aria-pressed="${S.mapLayer === 'saved'}">${cuteIcon('hills', 18)}Saved <span class="n">${Object.keys(store.saved()).length}</span></button>` : ''}
+      ${Object.keys(store.done()).length ? `<button class="chip small" data-layer="been" aria-pressed="${S.mapLayer === 'been'}">${cuteIcon('drives', 18)}Been <span class="n">${Object.keys(store.done()).length}</span></button>` : ''}
       ${CATEGORIES.filter(c => catCount[c.id]).map(c => `<button class="chip small" data-cat="${c.id}" aria-pressed="${S.cat === c.id}">${catIcon(c.id, 18)}${esc(c.name)}</button>`).join('')}</div>`;
 
   const ranked = mapRanked();
@@ -611,20 +662,23 @@ function renderMap() {
   if (sel && !shown.includes(sel)) shown.unshift(sel);
   const tr = S.band === 'all' ? null : BANDS.find(x => x.id === S.band);
   const recenter = `<span class="map-zoom"><button class="map-recenter" data-act="zoomin" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button><button class="map-recenter" data-act="zoomout" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button></span><button class="map-recenter" data-act="recenter" aria-label="Fit the whole ring on screen"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>`;
-  cards.innerHTML = shown.length ? `<div class="map-head"><p aria-live="polite"><b>${ranked.length} ${ranked.length === 1 ? 'place' : 'places'}</b> ${tr ? esc(tr.label.replace('Under', 'under')) : 'within 300 km'}${S.building ? ', still scanning' : ''}. Best first.</p>${recenter}</div>
+  const what = S.mapLayer === 'saved' ? 'you saved' : S.mapLayer === 'been' ? 'you have been to' : S.mapSpot ? 'within 20 km of the spot you tapped' : tr ? esc(tr.label.replace('Under', 'under')) : 'within 300 km';
+  const clear = S.mapSpot ? '<button class="see" data-act="clearspot">Clear</button>' : '';
+  cards.innerHTML = shown.length ? `<div class="map-head"><p aria-live="polite"><b>${ranked.length} ${ranked.length === 1 ? 'place' : 'places'}</b> ${what}${S.building ? ', still scanning' : ''}. ${S.mapSpot ? '' : 'Tap the map to look around any spot.'} ${clear}</p>${recenter}</div>
     <div class="mcards" id="mcards">${shown.map(p => `<div class="mcard${p.id === S.mapSel ? ' sel' : ''}" data-id="${esc(p.id)}">
       <button class="mcard-open" data-open="${esc(p.id)}"><span class="mthumb">${media(p, photo(p, 200), 120)}</span>
         <span class="mbody"><b>${esc(p.name)}</b><span>${fmtMins(p.driveMins)} ${esc(p.dir)} · ${esc(CAT_NAME[p.primary])}</span>
         ${(() => { const w = reasonFor(p, t); return w ? `<small>${esc(w)}</small>` : ''; })()}</span></button>
       <button class="mcard-pin" data-mapsel="${esc(p.id)}" aria-label="Show ${esc(p.name)} on the map">${catIcon(p.primary, 22)}</button>
     </div>`).join('')}</div>`
-    : `<div class="map-head"><p>Nothing here with these filters. Try Anything or All kinds.</p>${recenter}</div>`;
+    : `<div class="map-head"><p>${S.mapSpot ? 'Nothing within 20 km of that spot.' : 'Nothing here with these filters. Try Anything or All kinds.'} ${clear}</p>${recenter}</div>`;
 
   // the map itself
   const el = $('#map'), style = theme() === 'light' ? 'light_all' : 'dark_all';
   if (!S.map) {
     S.map = L.map(el, { zoomControl: false, attributionControl: false }).setView([S.origin.lat, S.origin.lng], 8);
     L.control.attribution({ position: 'topright', prefix: false }).addTo(S.map);
+    S.map.on('click', e => { S.mapSpot = { lat: e.latlng.lat, lng: e.latlng.lng }; S.mapLayer = null; S.mapSel = null; renderMap(); });
     S.layer = L.layerGroup().addTo(S.map);
     cards.addEventListener('scroll', onCardsScroll, { passive: true, capture: true });
   }
@@ -656,6 +710,7 @@ function renderMap() {
     L.circle(o, { radius: km * 1000, color: on || km === 300 ? col('--amber') : col('--moss'), weight: on ? 2.2 : km === 300 ? 1.4 : 1, dashArray: on || km === 300 ? null : '3 6', fill: false, interactive: false }).addTo(S.layer);
     L.marker([S.origin.lat + km / 111, S.origin.lng], { icon: L.divIcon({ className: 'map-ring', html: `${km} km`, iconSize: [50, 14], iconAnchor: [25, 7] }), interactive: false, keyboard: false }).addTo(S.layer);
   }
+  if (S.mapSpot) L.circle([S.mapSpot.lat, S.mapSpot.lng], { radius: 20000, color: col('--amber'), weight: 2, fillColor: col('--amber'), fillOpacity: .08, interactive: false }).addTo(S.layer);
   L.marker(o, { icon: L.divIcon({ className: 'me-pin', html: '<i></i>', iconSize: [22, 22], iconAnchor: [11, 11] }), interactive: false, keyboard: false, zIndexOffset: 900 }).addTo(S.layer);
   const pinned = new Set(ranked.slice(0, 30).map(p => p.id));
   if (S.mapSel) pinned.add(S.mapSel);
@@ -788,17 +843,16 @@ async function openPlace(id) {
         <h2 id="place-title">${esc(p.name)}</h2></div>
     </div>
     <div class="pad">
-      <div class="facts-row">
-        <div class="fact"><b>${fmtMins(p.driveMins)}</b><span>drive, estimated</span></div>
-        <div class="fact"><b>${Math.round(p.crowKm)} km</b><span>${esc(DIRWORD[p.dir] || p.dir)}, in a straight line</span></div>
-        <div class="fact"><b>${esc(FAME[p.gemLabel] || '')}</b><span>${p.sitelinks ? `on Wikipedia in ${p.sitelinks} language${p.sitelinks > 1 ? 's' : ''}` : 'no Wikipedia article'}</span></div>
+      <div class="glance" role="list" aria-label="At a glance">
+        <div role="listitem"><b>${fmtMins(p.driveMins)}</b><span>drive, ${Math.round(p.crowKm)} km ${esc(DIRWORD[p.dir] || p.dir)}</span></div>
+        <div role="listitem"><b>${fmt(stayFor(p))}</b><span>usual time there</span></div>
+        <div role="listitem"><b>${p.best?.length ? esc(monthRange(p.best)) : '—'}</b><span>best months</span></div>
+        <div role="listitem"><b>${esc(FAME[p.gemLabel] || '')}</b><span>${p.landmark ? `${esc(p.landmark)} is known for it` : p.sitelinks ? `on Wikipedia in ${p.sitelinks} language${p.sitelinks > 1 ? 's' : ''}` : 'no Wikipedia article'}</span></div>
       </div>
+      <p class="besthour">${cuteIcon('night-sky', 18)}<span><b>Best time of day:</b> ${esc(bestHour(p))}</span></p>
       ${p.aliases?.length ? `<p class="small muted" style="margin:12px 0 0">Also called ${p.aliases.slice(0, 3).map(esc).join(', ')}</p>` : ''}
 
-      ${days.length ? `<div class="block"><h3>This weekend there</h3><div class="wk">${days.map(({ d, w }) => {
-        const v = dayVerdict(w, p.primary);
-        return `<div class="cell">${wxIcon(w.code)}<div><b>${esc(d.label)}</b><div class="small muted">${esc(v.word)}, ${w.tmax}°, rain ${w.rainProb ?? '?'}%</div><div class="small muted">Sunrise ${esc(w.sunrise || '?')}, sunset ${esc(w.sunset || '?')}</div></div></div>`; }).join('')}</div></div>` : ''}
-
+      <div class="block" id="pl-wx" aria-busy="true"><h3>Weather there</h3><span class="skel skel-line w90"></span><span class="skel skel-line w70"></span></div>
       ${p.fits ? `<div class="block"><h3>Best time to go</h3>
         <p>${p.best.length ? `Best from ${esc(monthRange(p.best))}.` : ''} ${p.inSeason ? '<strong>This month is one of the best.</strong>' : `${MON[nowMonth]} is ${p.fits[nowMonth] >= .55 ? 'fine' : 'not ideal'}.`}</p>
         <div class="months" role="img" aria-label="${esc(`How good each month is. Best: ${monthRange(p.best)}.`)}">${p.fits.map((f, m) => `<i class="${p.best.includes(m + 1) ? 'best' : ''} ${m === nowMonth ? 'now' : ''}" style="height:${Math.max(10, Math.round(f * 100))}%"></i>`).join('')}</div>
@@ -811,6 +865,11 @@ async function openPlace(id) {
         ${p.ele || p.fee || p.openingHours ? `<p class="small muted">${[p.ele ? `Elevation ${Math.round(p.ele)} m` : '', p.fee ? `Entry fee: ${esc(p.fee)}` : '', p.openingHours ? `Hours on OpenStreetMap: ${esc(p.openingHours)}` : ''].filter(Boolean).join(' · ')}</p>` : ''}
         <p class="small" style="display:flex;gap:8px;align-items:center;margin-top:10px"><span class="trust-dot t-${p.trust}" aria-hidden="true"></span><span class="muted">${esc(p.trustWhy || '')}</span></p>
       </div>
+
+      ${(() => { const pair = S.origin ? suggestStops(tripOrigin(), p, S.places, { done: store.done() }).slice(0, 3) : [];
+        return pair.length ? `<div class="block"><h3>Pair it with</h3><p class="small muted">Close enough to see on the same day.</p><ul class="trip-sug">${pair.map(c => `<li><span class="tthumb sm">${media(c.p, photo(c.p, 120), 80)}</span>
+          <button class="tc-txt linkish" data-open="${esc(c.p.id)}"><b>${esc(c.p.name)}</b><span>${esc(CAT_NAME[c.p.primary])} · ${esc(c.why)}</span></button></li>`).join('')}</ul></div>` : ''; })()}
+      <div class="block" id="pl-food"><h3>Food nearby</h3><span class="skel skel-line w70"></span></div>
 
       <div class="openin" role="group" aria-label="Explore this place">
         <a class="openin-btn" data-glink="maps" target="_blank" rel="noopener" href="${googleMapsUrl(p)}">
@@ -833,14 +892,41 @@ async function openPlace(id) {
         <button class="btn quiet" data-share="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7"/></svg>Share</button>
         <button class="btn quiet" data-save="${esc(p.id)}" aria-pressed="${saved}">${saved ? 'Saved' : 'Save'}</button>
         <button class="btn quiet" data-done="${esc(p.id)}" aria-pressed="${done}">${done ? 'Been there' : 'Mark as been'}</button>
+        <button class="btn quiet" data-skip="${esc(p.id)}">Not for me</button>
       </div>
     </div>`, 'place-title');
+  S.placeDay = S.placeDay && S.placeDay >= new Date().toISOString().slice(0, 10) ? S.placeDay : S.day;
+  hourlyAt(p).then(h => fillPlaceWeather(p, h));
+  foodNear(p).then(f => {
+    const el = document.querySelector('#sheet #pl-food'); if (!el) return;
+    el.innerHTML = `<h3>Food nearby</h3>${f.length ? `<ul class="food">${f.slice(0, 3).map(x => `<li><a target="_blank" rel="noopener" href="${googleMapsUrl({ name: x.name, lat: x.lat, lng: x.lng })}"><b>${esc(x.name)}</b><span>${[x.cuisine, x.veg ? 'vegetarian' : '', `${x.km} km`].filter(Boolean).map(esc).join(' · ')}</span></a></li>`).join('')}</ul>` : '<p class="small muted">No eateries mapped within 3 km. Carry food, or eat in the nearest town.</p>'}`;
+  });
   if (p.enwiki) {
     try {
-      const j = await (await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(p.enwiki.replace(/ /g, '_'))}`)).json();
-      const el = $('#extract'); if (el) { el.innerHTML = `<p>${esc(j.extract || 'Wikipedia has no summary for this place.')}</p>`; el.setAttribute('aria-busy', 'false'); }
+      const u = `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&redirects=1&format=json&origin=*&titles=${encodeURIComponent(p.enwiki)}`;
+      const page = Object.values((await (await fetchT(u, {}, 12000)).json()).query?.pages || {})[0];
+      const paras = (page?.extract || '').split(/\n+/).map(x => x.trim()).filter(x => x.length > 40);
+      const el = $('#extract');
+      if (el) {
+        el.innerHTML = paras.length ? `<p>${esc(paras[0])}</p>${paras.length > 1 ? `<div class="more-text" hidden>${paras.slice(1, 6).map(x => `<p>${esc(x)}</p>`).join('')}</div><button class="see" data-act="moretext">Read more</button>` : ''}
+          <p class="small"><a target="_blank" rel="noopener" href="https://en.wikipedia.org/wiki/${encodeURIComponent(p.enwiki.replace(/ /g, '_'))}">Full article on Wikipedia</a></p>` : '<p>Wikipedia has no summary for this place.</p>';
+        el.setAttribute('aria-busy', 'false');
+      }
     } catch { const el = $('#extract'); if (el) { el.innerHTML = '<p class="muted">The Wikipedia summary did not load. Check your connection.</p>'; el.setAttribute('aria-busy', 'false'); } }
   }
+}
+
+function fillPlaceWeather(p, h) {
+  const el = document.querySelector('#sheet #pl-wx'); if (!el) return;
+  if (!h) { el.innerHTML = '<h3>Weather there</h3><p class="small muted">The forecast did not load. Check your connection.</p>'; el.setAttribute('aria-busy', 'false'); return; }
+  const day = h.days.find(d => d.date === S.placeDay) || h.days.find(d => d.date >= S.placeDay) || h.days[0];
+  el.innerHTML = `<h3>Weather there</h3>
+    <div class="scroller trip-days" role="group" aria-label="Which day">${h.days.map(d => `<button class="chip" data-placeday="${d.date}" aria-pressed="${d.date === day.date}">${cuteWeather(wmo(d.code).icon)}<span>${esc(dayName(d.date))}<small>${d.tmax}° · ${d.rp ?? 0}% rain</small></span></button>`).join('')}</div>
+    <div class="hourly"><p class="hour-line">${esc(dayLine(day))}</p>
+      <div class="hours" aria-hidden="true">${day.hours.filter(x => x.h >= 5 && x.h <= 21).map(x => `<i class="in"><b style="height:${Math.max(4, x.rp)}%"></b><span>${x.h % 3 === 0 ? `${(x.h % 12) || 12}${x.h < 12 ? 'a' : 'p'}` : ''}</span></i>`).join('')}</div>
+      <p class="small muted">Chance of rain each hour. Sunrise ${esc(day.sunrise || '?')}, sunset ${esc(day.sunset || '?')}.</p></div>`;
+  el.setAttribute('aria-busy', 'false');
+  S.placeHourly = { p, h };
 }
 
 // ---------- trip planner ----------
@@ -1067,6 +1153,7 @@ function openSettings() {
       <div class="set-acts">
         <button class="btn quiet" data-act="newpick">Show a different top pick</button>
         <button class="btn quiet" data-act="clearrecent">Clear recent places</button>
+        ${Object.keys(store.skipped()).length ? `<button class="btn quiet" data-act="unskip">Show the ${Object.keys(store.skipped()).length} places I hid</button>` : ''}
         <button class="btn quiet" data-act="hardrefresh">Hard refresh the app</button>
       </div>
       <p class="muted small">Hard refresh downloads the latest version of Radius and scans this area again. Your Saved and Been lists stay.</p></div>
@@ -1106,7 +1193,7 @@ document.addEventListener('click', e => {
     if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every drive time' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
     return;
   }
-  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-opentrip],[data-share],[data-recent],[data-set]');
+  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
   if (d.tab) return setView(d.tab);
@@ -1141,8 +1228,19 @@ document.addEventListener('click', e => {
   }
   if (d.open) return openPlace(d.open);
   if (d.trip) return tripAct(d);
+  if (d.skip) {
+    const p = findPlace(d.skip); if (!p) return;
+    store.toggleSkipped(d.skip, slim([p])[0]);
+    S.places = S.places.filter(x => x.id !== d.skip);
+    if (!$('#sheet').hidden) closeSheet();
+    renderAll(); return announce(`Hidden ${p.name}. Radius will show fewer places like it.`);
+  }
+  if (d.deltrip) { store.deleteTrip(d.deltrip); renderAll(); return announce('Trip deleted'); }
+  if (d.layer) { S.mapLayer = S.mapLayer === d.layer ? null : d.layer; S.mapSel = null; S.mapSpot = null; return renderMap(); }
+  if (d.placeday) { S.placeDay = d.placeday; if (S.placeHourly) fillPlaceWeather(S.placeHourly.p, S.placeHourly.h); return; }
+  if (d.act === 'moretext') { const m = document.querySelector('#sheet .more-text'); if (m) { m.hidden = !m.hidden; t.textContent = m.hidden ? 'Read more' : 'Show less'; } return; }
   if (d.opentrip) return openSavedTrip(d.opentrip);
-  if (d.plan) return openPlan(d.plan, S.day, null);
+  if (d.plan) return openPlan(d.plan, $('#sheet [data-placeday][aria-pressed="true"]')?.dataset.placeday || S.day, null);
   if (d.plangroup) { const ids = d.plangroup.split('|'); return openPlan(ids[0], S.day, new Set(ids.slice(1))); }
   if (d.mapsel) return selectOnMap(d.mapsel, true);
   if (d.share) { const p = findPlace(d.share); return share(p.name, `${p.name}: ${CAT_NAME[p.primary]}, about ${fmtMins(p.driveMins)} away. Found with Radius.`, googleMapsUrl(p)); }
@@ -1159,6 +1257,12 @@ document.addEventListener('click', e => {
   if (d.act === 'zoomin') return S.map?.zoomIn();
   if (d.act === 'zoomout') return S.map?.zoomOut();
   if (d.act === 'newpick') { if (S.heroId) (S.heroSkip ||= new Set()).add(S.heroId); if (S.view !== 'discover') setView('discover'); else renderAll(); closeSheet(); $('#view-discover').scrollTo?.(0, 0); const h = $('#hero-name'); if (h) announce(`New top pick: ${h.textContent}`, false); return; }
+  if (d.act === 'unskip') {
+    for (const id of Object.keys(store.skipped())) store.toggleSkipped(id);
+    closeSheet(); announce('Hidden places are back');
+    return store.getArea(S.key).then(a => { if (a) { applyArea(a); renderAll(); } });
+  }
+  if (d.act === 'clearspot') { S.mapSpot = null; S.mapSel = null; return renderMap(); }
   if (d.act === 'clearrecent') { store.setPref('recent', []); document.querySelectorAll('#sheet .recent-block').forEach(x => x.remove()); return announce('Recent places cleared'); }
   if (d.act === 'hardrefresh') return hardRefresh();
   if (d.act === 'reload') return location.reload();

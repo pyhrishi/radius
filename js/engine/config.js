@@ -15,7 +15,7 @@ export const CATEGORIES = [
   { id: 'history', name: 'Forts & history', rx: /\bfort|castle|ruin|archaeolog|historic|monument|inscription|palace|museum|heritage|stepwell|cave temple|mission/i, q: ['fort', 'heritage site ruins', 'museum'] },
   { id: 'spiritual', name: 'Temples & spiritual', rx: /temple|mandir|devasthan|sansthan|place of worship|monaster|ashram|church|cathedral|mosque|masjid|dargah|basadi|jain|gurdwara|shrine|abbey|pagoda|stupa|gompa|math\b|mutt\b/i, q: ['ancient temple', 'monastery'] },
   { id: 'crafts', name: 'Crafts & culture', rx: /craft|weav|pottery|toy|artisan|gallery|art village|folk|cultural centre|handloom/i, q: ['craft village', 'artisan village'] },
-  { id: 'farms', name: 'Farms, food & villages', rx: /farm|dairy|vineyard|winery|orchard|plantation|coffee estate|tea estate|market|village|agri|organic/i, q: ['farm stay', 'vineyard winery', 'plantation tour'] },
+  { id: 'farms', name: 'Farms, gardens & villages', rx: /farm|dairy|vineyard|winery|orchard|plantation|coffee estate|tea estate|market|village|agri|organic|garden|botanical|\bpark\b|udyan|bagh\b/i, q: ['farm stay', 'vineyard winery', 'plantation tour'] },
   { id: 'adventure', name: 'Adventure', rx: /paraglid|rappel|zip ?line|rafting|bungee|rock climbing|skydiv|camp|theme park|water park|amusement/i, q: ['adventure sports', 'camping site'] },
   { id: 'hills', name: 'Hills & treks', rx: /hill|peak|mount|trek|hike|trail|summit|ridge|cliff|rock|viewpoint|canyon|valley|cave|monolith|betta|durga|malai|konda/i, q: ['trek', 'hiking trail', 'hill viewpoint', 'cave'] },
   { id: 'drives', name: 'Drives & rides', rx: /scenic drive|ghat|pass\b|byway|road trip/i, q: ['scenic drive'] },
