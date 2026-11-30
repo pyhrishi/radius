@@ -721,6 +721,22 @@ function monthRange(ms) {
   return runs.map(([a, b]) => (a === b ? MON[a - 1] : `${MON[a - 1]} to ${MON[b - 1]}`)).join(', ');
 }
 
+// Build an Instagram hashtag from a place name, following Summit Atlas' place-search behaviour.
+const IG_TRAIL_WORDS = new Set(['national','park','parks','reserve','sanctuary','lake','falls','waterfall','beach','island','islands','valley','gorge','temple','fort','palace','museum','base','camp','old','town','city','market','trek','trail','tour','festival','cruise','walk','hike','ride','region','village','caves','cave','gardens','garden','square','bridge','monastery','cathedral','church','castle','mosque','ruins','site','chateau','great','grand','climb','experience','safari','circuit','pass','glacier','route','peak']);
+const IG_LEAD_WORDS = new Set(['the','mount','mt','isla','ile']);
+function instagramTag(name) {
+  const words = String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, 'and')
+    .split(/[\s\-–\/]+/).map(w => w.replace(/[^A-Za-z0-9]/g, '').toLowerCase()).filter(Boolean);
+  const full = words.join('');
+  const trimmed = [...words];
+  while (trimmed.length > 1 && IG_LEAD_WORDS.has(trimmed[0])) trimmed.shift();
+  while (trimmed.length > 1 && IG_TRAIL_WORDS.has(trimmed[trimmed.length - 1])) trimmed.pop();
+  const concise = trimmed.join('');
+  return (full.length >= 4 && full.length <= 30 ? full :
+    concise.length >= 4 && concise.length <= 30 ? concise :
+    full.slice(0, 30)) || 'travel';
+}
+
 async function openPlace(id) {
   const p = findPlace(id); if (!p) return;
   const saved = !!store.saved()[id], done = !!store.done()[id];
@@ -770,10 +786,11 @@ async function openPlace(id) {
         <a class="openin-btn" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${q}">
           <img src="https://www.google.com/s2/favicons?domain=youtube.com&sz=64" alt="" width="30" height="30" onerror="this.style.visibility='hidden'">
           <span><b>YouTube</b><small>Videos &amp; travel guides</small></span></a>
-        <a class="openin-btn" target="_blank" rel="noopener" href="https://www.instagram.com/explore/search/keyword/?q=${q}">
+        <a class="openin-btn" target="_blank" rel="noopener" href="https://www.instagram.com/explore/tags/${instagramTag(p.name)}/">
           <img src="https://www.google.com/s2/favicons?domain=instagram.com&sz=64" alt="" width="30" height="30" onerror="this.style.visibility='hidden'">
-          <span><b>Instagram</b><small>Photos &amp; reels</small></span></a>
+          <span><b>Instagram</b><small>Search place hashtag</small></span></a>
       </div>
+      <p class="small muted" style="margin:8px 0 0;text-align:center"><a target="_blank" rel="noopener" href="https://www.google.com/search?q=${encodeURIComponent('site:instagram.com "' + p.name + '"')}">Search Instagram posts and reels</a></p>
       <div class="cta">
         <button class="btn wide" data-plan="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M5 6h11l-2 3.5 2 3.5H5"/></svg>Plan a day around it</button>
         <a class="btn quiet" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8z"/></svg>Directions</a>
