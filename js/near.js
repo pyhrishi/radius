@@ -61,7 +61,7 @@ export async function foodNear(p) {
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return [];
   const k = cell({ lat, lng }), hit = foodMem.get(k);
   if (hit && Date.now() - hit.at < 5 * 60e3) return hit.v;
-  const around = 'around:10000,' + lat.toFixed(5) + ',' + lng.toFixed(5);
+  const around = 'around:5000,' + lat.toFixed(5) + ',' + lng.toFixed(5);
   const q = '[out:json][timeout:25];(nwr(' + around + ')["amenity"~"^(restaurant|cafe|fast_food|food_court|ice_cream|biergarten)$"]["name"];);out center tags;';
   const bases = ['https://overpass.kumi.systems/api/interpreter','https://overpass-api.de/api/interpreter','https://overpass.private.coffee/api/interpreter'];
   const failures = [];
@@ -79,7 +79,7 @@ export async function foodNear(p) {
         const id = e.type + '/' + e.id; if (seen.has(id)) return null; seen.add(id);
         const km = haversineKm({ lat, lng }, { lat: elLat, lng: elLng });
         const chain = /domino|mcdonald|kfc|subway|pizza hut|burger king|starbucks|cafe coffee day|ccd/i.test(t.name);
-        const score = (t.cuisine ? .3 : 0) + (t.opening_hours ? .2 : 0) + (t.wikidata ? .3 : 0) + (chain ? -.4 : 0) + (1 - km / 10) * .4 + (t.amenity === 'restaurant' ? .1 : 0);
+        const score = (t.cuisine ? .3 : 0) + (t.opening_hours ? .2 : 0) + (t.wikidata ? .3 : 0) + (chain ? -.4 : 0) + (1 - km / 5) * .4 + (t.amenity === 'restaurant' ? .1 : 0);
         return { name: t['name:en'] || t.name, cuisine: (t.cuisine || '').split(';').slice(0, 2).join(', ').replace(/_/g, ' '), km: Math.round(km * 10) / 10, lat: elLat, lng: elLng, veg: t['diet:vegetarian'] === 'only' || t['diet:vegetarian'] === 'yes', score };
       }).filter(Boolean).sort((a, b) => b.score - a.score || a.km - b.km).slice(0, 20);
       foodMem.set(k, { at: Date.now(), v: out }); return out;
