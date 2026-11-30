@@ -52,7 +52,8 @@ function pump() {
     if (cache[p.id] !== undefined) { resolve(cache[p.id]); continue; }
     running++;
     const url = `https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=geosearch&ggscoord=${p.lat}|${p.lng}&ggsradius=1500&ggsnamespace=6&ggslimit=12&prop=imageinfo&iiprop=url|mime&iiurlwidth=900`;
-    fetchT(url, {}, 15000).then(r => r.json()).then(j => {
+    fetchWithRetry(url, {}, { fetchImpl: (u, init) => fetchT(u, init, 15000), timeoutMs: 17000, maxAttempts: 2 })
+      .then(r => { if (!r.ok) throw new Error(`Commons photos ${r.status}`); return r.json(); }).then(j => {
       const want = tokens(p.name);
       const files = Object.values(j.query?.pages || {}).filter(f => /image\/(jpeg|png|webp)/.test(f.imageinfo?.[0]?.mime || ''));
       const hit = files.find(f => { const t = tokens(f.title.replace(/^File:/, '').replace(/\.[a-z]+$/i, '')); return [...want].some(w => t.has(w)); });
