@@ -15,7 +15,7 @@ const candidate = (overrides = {}) => ({
 });
 
 test('tokens remove accents, punctuation, brackets and generic place words', () => {
-  assert.deepEqual([...tokens('Café Dūrgā (Old)')].sort(), ['cafe', 'durga', 'old']);
+  assert.deepEqual([...tokens('Café Mālā (South)')].sort(), ['cafe', 'mala']);
   assert.deepEqual([...tokens('The Silver Falls')], ['silver']);
 });
 
@@ -91,6 +91,7 @@ test('mergeCandidates safely summarises a user-only candidate', () => {
 
 test('categorise keeps the most specific primary category and includes evidence from descriptions', () => {
   assert.equal(categorise({ name: 'Mysore Palace' }).primary, 'history');
+  assert.equal(categorise({ name: 'Silver Falls' }).primary, 'water');
   const result = categorise({ name: 'Kere', desc: 'A waterfall near an ancient temple' });
   assert.equal(result.primary, 'water');
   assert.ok(result.cats.includes('spiritual'));
