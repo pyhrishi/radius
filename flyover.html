@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101619">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>3D Flyover · Radius</title>
+<meta name="description" content="Explore real terrain in a 3D satellite flyover.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.6.2/dist/maplibre-gl.css">
+<link rel="stylesheet" href="css/flyover.css">
+</head>
+<body>
+<main class="flyover" id="flyover">
+  <div id="map" role="application" aria-label="Interactive 3D satellite terrain flyover"></div>
+  <header class="topbar">
+    <a class="back" href="./" id="back" aria-label="Back to Radius">← <span>Radius</span></a>
+    <div class="place">
+      <span class="eyebrow">3D TERRAIN EXPLORER</span>
+      <h1 id="place-name">Loading place…</h1>
+      <p id="place-meta">Satellite imagery · real elevation</p>
+    </div>
+    <a class="earth-link" id="earth-link" target="_blank" rel="noopener">Google Earth ↗</a>
+  </header>
+  <div class="map-status" id="map-status" role="status">Preparing the terrain…</div>
+  <section class="flight-panel" aria-label="Flyover controls">
+    <div class="flight-copy">
+      <span class="eyebrow">THE LANDSCAPE</span>
+      <strong id="flight-state">Arriving at your destination</strong>
+      <span id="coordinates"></span>
+    </div>
+    <div class="controls">
+      <button class="control primary" id="play" type="button" disabled>Pause orbit</button>
+      <button class="control" id="replay" type="button" disabled>Fly in</button>
+      <button class="control" id="relief" type="button" disabled>Relief 1.35×</button>
+      <button class="control" id="north" type="button" disabled>Face north</button>
+    </div>
+    <p class="disclaimer">Terrain and satellite tiles load from public providers. An internet connection is required; coverage and detail vary by location.</p>
+  </section>
+  <div class="credit">Imagery: Esri, Vantor, Earthstar Geographics, GIS User Community · Elevation: AWS Open Data / Mapzen</div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.6.2/dist/maplibre-gl.js"></script>
+<script type="module" src="js/flyover.js"></script>
+</body>
+</html>
