@@ -1,0 +1,14 @@
+name: Check URLs
+on:
+  workflow_dispatch:
+    inputs:
+      urls: { required: true, description: 'space-separated' }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          for u in ${{ inputs.urls }}; do
+            curl -s -o /tmp/t -w "%{http_code} %{content_type} %{size_download} " -A "Mozilla/5.0 (iPhone)" -e "https://pyhrishi.github.io/radius/" "$u"; echo "$u"
+            file /tmp/t | cut -c1-120; head -c 200 /tmp/t | strings | head -3
+          done
