@@ -847,7 +847,7 @@ async function openPlace(id) {
         <div role="listitem"><b>${fmtMins(p.driveMins)}</b><span>drive, ${Math.round(p.crowKm)} km ${esc(DIRWORD[p.dir] || p.dir)}</span></div>
         <div role="listitem"><b>${fmt(stayFor(p))}</b><span>usual time there</span></div>
         <div role="listitem"><b>${p.best?.length ? esc(monthRange(p.best)) : '—'}</b><span>best months</span></div>
-        <div role="listitem"><b>${esc(FAME[p.gemLabel] || '')}</b><span>${p.landmark ? `${esc(p.landmark)} is known for it` : p.sitelinks ? `on Wikipedia in ${p.sitelinks} language${p.sitelinks > 1 ? 's' : ''}` : 'no Wikipedia article'}</span></div>
+        <div role="listitem"><b>${esc(FAME[p.gemLabel] || '')}</b><span>${p.landmark ? `${esc(p.landmark)} is known for it` : 'A place to explore'}</span></div>
       </div>
       <p class="besthour">${cuteIcon('night-sky', 18)}<span><b>Best time of day:</b> ${esc(bestHour(p))}</span></p>
       ${p.aliases?.length ? `<p class="small muted" style="margin:12px 0 0">Also called ${p.aliases.slice(0, 3).map(esc).join(', ')}</p>` : ''}
@@ -859,7 +859,7 @@ async function openPlace(id) {
         <div class="mlabels" aria-hidden="true">${MON.map((m, i) => `<span class="${i === nowMonth ? 'now' : ''}">${m[0]}</span>`).join('')}</div>
         <p class="small muted" style="margin-top:10px">${p.isFall ? 'Waterfalls run strongest in and just after the wettest months. ' : ''}Worked out from the last 3 years of local rain and heat: a rule of thumb, not a promise.</p></div>` : ''}
 
-      <div class="block"><h3>About</h3>
+      <div class="block about-block"><div class="about-heading"><h3>About</h3>${p.enwiki ? `<a class="wiki-mark" target="_blank" rel="noopener" href="https://en.wikipedia.org/wiki/${encodeURIComponent(p.enwiki.replace(/ /g, '_'))}" aria-label="Read this place on Wikipedia" title="Read on Wikipedia"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 11h4l3.2 10L16 9l3.8 12L23 11h4M8 11l4.2 10M20 21 24 11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>` : ''}</div>
         <div id="extract" aria-busy="${!!p.enwiki}">${p.enwiki ? '<span class="sr">Loading the Wikipedia summary</span><span class="skel skel-line w100" aria-hidden="true"></span><span class="skel skel-line w90" aria-hidden="true"></span><span class="skel skel-line w70" aria-hidden="true"></span>' : ''}</div>
         ${p.desc ? `<p class="muted">${esc(p.desc)}</p>` : ''}
         ${p.ele || p.fee || p.openingHours ? `<p class="small muted">${[p.ele ? `Elevation ${Math.round(p.ele)} m` : '', p.fee ? `Entry fee: ${esc(p.fee)}` : '', p.openingHours ? `Hours on OpenStreetMap: ${esc(p.openingHours)}` : ''].filter(Boolean).join(' · ')}</p>` : ''}
@@ -873,16 +873,16 @@ async function openPlace(id) {
 
       <div class="openin" role="group" aria-label="Explore this place">
         <a class="openin-btn" data-glink="maps" target="_blank" rel="noopener" href="${googleMapsUrl(p)}">
-          <img src="https://www.google.com/s2/favicons?domain=maps.google.com&sz=64" alt="" width="30" height="30" onerror="this.style.visibility='hidden'">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3.5c-5.7 0-10.3 4.6-10.3 10.3 0 7.4 10.3 14.7 10.3 14.7s10.3-7.3 10.3-14.7C26.3 8.1 21.7 3.5 16 3.5Z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="13.8" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
           <span><b>Google Maps</b><small>Reviews, photos, hours</small></span></a>
         <a class="openin-btn" data-glink="earth" target="_blank" rel="noopener" href="${googleEarthUrl(p)}">
-          <img src="https://www.google.com/s2/favicons?domain=earth.google.com&sz=64" alt="" width="30" height="30" onerror="this.style.visibility='hidden'">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3.8 16h24.4M16 3.5c3.5 3.5 5.2 7.7 5.2 12.5S19.5 25 16 28.5C12.5 25 10.8 20.8 10.8 16S12.5 7 16 3.5Z" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
           <span><b>Google Earth</b><small>Explore in 3D</small></span></a>
         <a class="openin-btn" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${q}">
-          <img src="https://www.google.com/s2/favicons?domain=youtube.com&sz=64" alt="" width="30" height="30" onerror="this.style.visibility='hidden'">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="3.5" y="7" width="25" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m13 11.5 8 4.5-8 4.5z" fill="currentColor"/></svg>
           <span><b>YouTube</b><small>Videos &amp; travel guides</small></span></a>
         <a class="openin-btn" target="_blank" rel="noopener" href="https://www.instagram.com/explore/tags/${instagramTag(p.name)}/">
-          <img src="https://www.google.com/s2/favicons?domain=instagram.com&sz=64" alt="" width="30" height="30" onerror="this.style.visibility='hidden'">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="4" width="24" height="24" rx="7" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="16" r="5.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="23.3" cy="8.9" r="1.4" fill="currentColor"/></svg>
           <span><b>Instagram</b><small>Search place hashtag</small></span></a>
       </div>
       <p class="small muted" style="margin:8px 0 0;text-align:center"><a target="_blank" rel="noopener" href="https://www.google.com/search?q=${encodeURIComponent('site:instagram.com "' + p.name + '"')}">Search Instagram posts and reels</a></p>
@@ -909,7 +909,7 @@ async function openPlace(id) {
       const el = $('#extract');
       if (el) {
         el.innerHTML = paras.length ? `<p>${esc(paras[0])}</p>${paras.length > 1 ? `<div class="more-text" hidden>${paras.slice(1, 6).map(x => `<p>${esc(x)}</p>`).join('')}</div><button class="see" data-act="moretext">Read more</button>` : ''}
-          <p class="small"><a target="_blank" rel="noopener" href="https://en.wikipedia.org/wiki/${encodeURIComponent(p.enwiki.replace(/ /g, '_'))}">Full article on Wikipedia</a></p>` : '<p>Wikipedia has no summary for this place.</p>';
+          ` : '<p>Wikipedia has no summary for this place.</p>';
         el.setAttribute('aria-busy', 'false');
       }
     } catch { const el = $('#extract'); if (el) { el.innerHTML = '<p class="muted">The Wikipedia summary did not load. Check your connection.</p>'; el.setAttribute('aria-busy', 'false'); } }
