@@ -386,6 +386,8 @@ html[data-motion="reduce"] .spinner { animation: spin 2.4s linear infinite !impo
 .openin-btn b { display: block; font-weight: 700; line-height: 1.2; font-size: .88rem; }
 .openin-btn small { display: block; color: var(--muted); font-size: .7rem; line-height: 1.25; margin-top: 3px; }
 .openin-btn:hover { border-color: var(--muted); }
+.flyover-btn { border-color: color-mix(in srgb, var(--amber) 45%, var(--line)); }
+.flyover-mark { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--amber); color: var(--amber-ink); font-size: 12px; font-weight: 900; letter-spacing: -.05em; box-shadow: 0 4px 12px rgba(242,165,65,.2); }
 
 /* ---------- map tab ---------- */
 .map-top { position: absolute; top: 0; left: 0; right: 0; z-index: 500; padding: 8px 0 14px; background: linear-gradient(180deg, var(--bg) 55%, transparent); pointer-events: none; }
