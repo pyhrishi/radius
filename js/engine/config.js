@@ -1,9 +1,10 @@
 // Every tunable in one place. The band and categories match the Radius concept doc.
 
 export const BAND = {
-  minKmFromUser: 20,        // the nearest 20 km is "the city"
-  maxDriveMins: 270,        // 4.5 hours' drive
-  maxCrowKm: 220,           // search radius; anything further can't be inside 4.5 h by road
+  minKmFromUser: 0,         // everything from where you stand...
+  maxCrowKm: 300,           // ...out to 300 km in a straight line
+  maxDriveMins: Infinity,   // no drive-time cut-off; drive time is shown, not used to filter
+  skipHomeCity: false,      // the city you're in counts too
 };
 
 // Radius categories, most specific first. `q` = Google Text Search queries for the category.

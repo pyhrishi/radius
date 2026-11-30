@@ -1,7 +1,7 @@
 {
   "name": "Radius",
   "short_name": "Radius",
-  "description": "Things worth a day out, 20 km to 4.5 hours from wherever you are.",
+  "description": "Things worth doing within 300 km of wherever you are.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

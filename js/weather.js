@@ -68,7 +68,7 @@ export function weekendDates(now = new Date()) {
 
 // ---------- climate ----------
 export async function fetchClimate(origin, offsetFn) {
-  const pts = [origin, offsetFn(origin, 110, 0), offsetFn(origin, 110, 90), offsetFn(origin, 110, 180), offsetFn(origin, 110, 270)];
+  const pts = [origin, offsetFn(origin, 150, 0), offsetFn(origin, 150, 90), offsetFn(origin, 150, 180), offsetFn(origin, 150, 270)];
   const y = new Date().getFullYear();
   const url = `${ARCHIVE}?latitude=${pts.map(p => p.lat.toFixed(2)).join(',')}&longitude=${pts.map(p => p.lng.toFixed(2)).join(',')}` +
     `&start_date=${y - 3}-01-01&end_date=${y - 1}-12-31&daily=temperature_2m_max,precipitation_sum&timezone=auto`;

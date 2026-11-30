@@ -1,4 +1,4 @@
-// Radius: things worth a day out, 20 km to 4.5 hours from wherever you are.
+// Radius: things worth doing within 300 km of wherever you are.
 import { buildAreaLive, CAT_NAME } from './area.js';
 import { areaKey, haversineKm, bearingDeg, offset } from './engine/geo.js';
 import { estimateMins } from './engine/drive.js';
@@ -105,7 +105,7 @@ async function reverseName(o) {
 function setWhere(label, sub) { S.label = label; S.sub = sub; renderWhere(); }
 function renderWhere() {
   $('#whereLabel').textContent = S.label;
-  $('#whereSub').textContent = S.sub || (S.city ? `Skipping ${S.city.name} · tap to change` : 'From 20 km to 4.5 h away · tap to change');
+  $('#whereSub').textContent = S.sub || 'Everything within 300 km · tap to change';
 }
 
 async function setOrigin(o, label) {
@@ -130,7 +130,7 @@ function applyArea(a) {
   S.places = a.places.map(p => {
     const crowKm = Math.round(haversineKm(S.origin, p) * 10) / 10;
     return { ...p, crowKm, driveMins: estimateMins(crowKm), bearing: Math.round(bearingDeg(S.origin, p)) };
-  }).sort((x, y) => x.driveMins - y.driveMins);
+  }).sort((x, y) => x.crowKm - y.crowKm);
   S.city = a.city;
   decorate();
 }
@@ -170,7 +170,7 @@ async function build(o) {
     S.scanError = lastErrors.length ? 'The map services did not answer. This usually means a weak connection or that the free service is busy.' : 'No places came back for this area.';
     store.deleteArea(S.key); renderAll(); return;
   }
-  announce(`Found ${S.places.length} places within a day's drive`, false);
+  announce(`Found ${S.places.length} places within 300 km`, false);
   wikipediaImages(S.places, fetchT).then(() => renderAll());
   await loadSky(true);
   renderAll();
@@ -219,11 +219,12 @@ function renderAll() {
   if (S.view === 'been') renderBeen();
 }
 
-const passes = p => (S.cat === 'all' || p.cats.includes(S.cat)) && (S.band === 'all' || bandOf(p.driveMins) === S.band)
+const passes = p => (S.cat === 'all' || p.cats.includes(S.cat)) && (S.band === 'all' || bandOf(p.crowKm) === S.band)
   && (!S.lesser || p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known') && (!S.inSeason || p.inSeason) && (!S.dry || p.verdict?.ok);
 const trustRank = p => ({ verified: 2, likely: 1 }[p.trust] || 0);
 function filtered() {
   let ps = S.places.filter(passes);
+  if (S.sort === 'near') ps = [...ps].sort((a, b) => a.crowKm - b.crowKm);
   if (S.sort === 'gems') ps = [...ps].sort((a, b) => a.fame - b.fame || trustRank(b) - trustRank(a) || a.driveMins - b.driveMins);
   if (S.sort === 'famous') ps = [...ps].sort((a, b) => b.fame - a.fame || (b.sitelinks || 0) - (a.sitelinks || 0));
   if (S.sort === 'season') ps = [...ps].sort((a, b) => (b.fits?.[nowMonth] ?? 0) - (a.fits?.[nowMonth] ?? 0) || a.driveMins - b.driveMins);
@@ -253,7 +254,9 @@ const COLLECTIONS = [
   { id: 'water', title: 'Lakes, dams and rivers', f: p => p.primary === 'water' && !/fall|cascade/i.test(p.name), see: { cat: 'water' } },
   { id: 'spiritual', title: 'Temples and shrines', f: p => p.primary === 'spiritual', see: { cat: 'spiritual' } },
   { id: 'wildlife', title: 'Wildlife and birds', f: p => p.primary === 'wildlife', see: { cat: 'wildlife' } },
-  { id: 'near', title: 'Under 90 minutes', note: 'For a half day', f: p => p.driveMins <= 90, see: { sort: 'near' } },
+  { id: 'close', title: 'Close by', note: 'Under 25 km, for an evening or a free morning', f: p => p.crowKm < 25, see: { band: '1' } },
+  { id: 'near', title: 'Within 90 minutes', note: 'For a half day', f: p => p.driveMins <= 90, see: { sort: 'near' } },
+  { id: 'weekend', title: 'Worth a night away', note: 'Over 200 km: go for the weekend', f: p => p.crowKm >= 200 && p.trust !== 'unconfirmed', see: { band: '4' } },
 ];
 const hasPhoto = p => !!photo(p, 200);
 const colRank = p => (hasPhoto(p) ? 2 : 0) + trustRank(p) * 0.5 + (p.fits ? p.fits[nowMonth] : 0.5) + (p.verdict?.ok ? 0.3 : 0);
@@ -262,7 +265,7 @@ function renderDiscover() {
   const v = $('#view-discover');
   const keepScroll = v.scrollTop;
   if (!S.origin && S.locating) { v.innerHTML = locatingHtml(); return; }
-  if (!S.origin) { v.innerHTML = emptyHtml('Where do you start from?', 'Radius shows what is worth a day out around a place: where you are now, or anywhere you are about to visit.', true); return; }
+  if (!S.origin) { v.innerHTML = emptyHtml('Where do you start from?', 'Radius shows what is worth doing within 300 km of a place: where you are now, or anywhere you are about to visit.', true); return; }
   if (!S.places.length) {
     v.innerHTML = S.building ? scanHtml()
       : S.scanError ? errorHtml('Could not scan this area', S.scanError, 'retry', 'Try again')
@@ -271,7 +274,7 @@ function renderDiscover() {
   }
   const done = store.done(), saved = store.saved();
   const counts = {}; for (const p of S.places) for (const c of p.cats) counts[c] = (counts[c] || 0) + 1;
-  const bandCount = Object.fromEntries(BANDS.map(b => [b.id, S.places.filter(p => bandOf(p.driveMins) === b.id).length]));
+  const bandCount = Object.fromEntries(BANDS.map(b => [b.id, S.places.filter(p => bandOf(p.crowKm) === b.id).length]));
   const list = filtered(), pk = picks();
   const day = S.days.find(d => d.date === S.day) || S.days[0];
   const animate = S.firstPaint && !reduced(); S.firstPaint = false;
@@ -298,8 +301,8 @@ function renderDiscover() {
     <div class="shelf">${c.items.map(p => cardHtml(p)).join('')}</div></section>`).join('')}
 
   <section class="radius-card" aria-labelledby="dial-h">
-    <h2 class="sec" id="dial-h"><span id="countNum">${S.places.length}</span> places within 4.5 hours</h2>
-    <p class="sec-note">Around ${esc(where)}. Each dot is a place, by direction and drive time. Tap a ring to filter the list.</p>
+    <h2 class="sec" id="dial-h"><span id="countNum">${S.places.length}</span> places within 300 km</h2>
+    <p class="sec-note">Around ${esc(where)}. Each dot is a place, by direction and distance. Tap a ring to filter the list.</p>
     <div class="dial">${dialSvg({ places: S.places, band: S.band === 'all' ? null : S.band, cityName: esc(S.city?.name || ''), doneIds: done, animate })}</div>
     <div class="bands" role="group" aria-label="Filter by drive time">${BANDS.map(b =>
       `<button class="band" data-band="${b.id}" aria-pressed="${S.band === b.id}"><b>${bandCount[b.id]}</b><span>${b.label}</span></button>`).join('')}</div>
@@ -400,9 +403,9 @@ function scanHtml() {
   return `<section class="scan" aria-labelledby="scan-h" aria-busy="true">
     <div class="dial scanning" aria-hidden="true">${dialSvg({ places: [], band: null, cityName: '', doneIds: {}, animate: false, scanning: true })}</div>
     <h1 class="scan-title" id="scan-h">Looking around ${esc(where)}</h1>
-    <p class="lede">The first scan of an area takes 1 to 2 minutes. After that it opens instantly.</p>
+    <p class="lede">Everything within 300 km. The first scan of an area takes under a minute; after that it opens instantly.</p>
     <ol class="steps">
-      ${step(st.city || 'active', 'Finding the city you are in', 'So Radius can skip it')}
+      ${step(st.city || 'active', 'Finding the city you are in', 'To name the area')}
       ${step(st.wd || 'active', 'Reading Wikidata', 'Well-known places, photos and Wikipedia links')}
       ${step(st.osm || 'wait', 'Scanning OpenStreetMap', st.osmTotal ? `Ring by ring, nearest first: ${st.osmDone} of ${st.osmTotal} sections` : 'Peaks, falls, forts and reserves, ring by ring')}
       ${step(st.sky || 'wait', 'Checking weather and seasons', 'The weekend forecast and 3 years of local climate')}
@@ -477,7 +480,6 @@ const liven = p => {
 };
 
 // ---------- map ----------
-function invertMins(target) { let lo = 0, hi = 400; for (let i = 0; i < 30; i++) { const m = (lo + hi) / 2; if (estimateMins(m) < target) lo = m; else hi = m; } return lo; }
 function theme() { const t = document.documentElement.dataset.theme; return t || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); }
 
 function renderMap() {
@@ -500,9 +502,8 @@ function renderMap() {
   S.layer.clearLayers();
   const css = getComputedStyle(document.documentElement), col = n => css.getPropertyValue(n).trim();
   const o = [S.origin.lat, S.origin.lng];
-  for (const [mins, label] of [[60, '1 h'], [120, '2 h'], [180, '3 h'], [270, '4.5 h']]) {
-    const km = invertMins(mins);
-    L.circle(o, { radius: km * 1000, color: mins === 270 ? col('--amber') : col('--moss'), weight: mins === 270 ? 1.6 : 1, dashArray: mins === 270 ? null : '3 6', fill: false, interactive: false }).addTo(S.layer);
+  for (const [km, label] of [[50, '50 km'], [100, '100 km'], [200, '200 km'], [300, '300 km']]) {
+    L.circle(o, { radius: km * 1000, color: km === 300 ? col('--amber') : col('--moss'), weight: km === 300 ? 1.6 : 1, dashArray: km === 300 ? null : '3 6', fill: false, interactive: false }).addTo(S.layer);
     L.marker([S.origin.lat + km / 111, S.origin.lng], { icon: L.divIcon({ className: 'map-ring', html: label, iconSize: [40, 14], iconAnchor: [20, 7] }), interactive: false, keyboard: false }).addTo(S.layer);
   }
   L.circleMarker(o, { radius: 7, color: col('--amber'), weight: 3, fillColor: col('--bg'), fillOpacity: 1, interactive: false }).addTo(S.layer);
@@ -513,7 +514,7 @@ function renderMap() {
       .bindTooltip(esc(p.name), { direction: 'top', offset: [0, -6] })
       .on('click', () => openPlace(p.id)).addTo(S.layer);
   }
-  if (!S.mapFitted) { S.map.fitBounds(L.latLng(o).toBounds(invertMins(270) * 2000)); S.mapFitted = true; }
+  if (!S.mapFitted) { S.map.fitBounds(L.latLng(o).toBounds(600000)); S.mapFitted = true; }
   const counts = {}; for (const p of S.places) counts[p.primary] = (counts[p.primary] || 0) + 1;
   $('#legend').innerHTML = `<div class="scroller" role="group" aria-label="Category">${[['all', 'All'], ...CATEGORIES.filter(c => counts[c.id]).map(c => [c.id, c.name])].map(([id, n]) =>
     `<button class="chip" data-cat="${id}" aria-pressed="${S.cat === id}">${id !== 'all' ? catIcon(id) : ''}${esc(n)}</button>`).join('')}</div>`;
@@ -627,7 +628,7 @@ function openPlan(id, date = S.day) {
   const extra = plan.stops.length - 1;
   openSheet(`<div class="pad">
     <h2 class="sheet-title" id="plan-title">A day at ${esc(a.name)}</h2>
-    <p class="lede">${extra ? `With ${extra} more ${extra > 1 ? 'stops' : 'stop'} nearby on the way back.` : 'Nothing else is close enough to add, so it is a simple there and back.'}</p>
+    <p class="lede">${a.driveMins > 210 ? `About ${fmtMins(a.driveMins)} each way, so this works better with a night nearby. ` : ''}${extra ? `With ${extra} more ${extra > 1 ? 'stops' : 'stop'} nearby on the way back.` : 'Nothing else is close enough to add, so it is a simple there and back.'}</p>
     ${S.fc ? `<div class="seg" role="group" aria-label="Which day">${S.days.map(x => { const w = dayFor(S.fc, a, x.date); return `<button data-planday="${x.date}" aria-pressed="${x.date === date}">${esc(x.label)}${w ? `, ${esc(dayVerdict(w, a.primary).word.toLowerCase())}` : ''}</button>`; }).join('')}</div>` : ''}
     <ol class="timeline" aria-label="Plan for ${esc(d?.long || 'the day')}">${plan.steps.map(s => `<li class="${s.kind}"><time>${clock(s.t)}</time><span class="pin" aria-hidden="true"></span><div><b>${esc(s.title)}</b><span>${esc(s.detail || '')}</span></div></li>`).join('')}</ol>
     <div class="cta">

@@ -1,4 +1,5 @@
-// The Radius band: at least 20 km from you, outside the core of the city you're in, within 4.5 h by road.
+// The Radius band: 0 to 300 km from you in a straight line (set in config.js). The older 20 km / city-core / 4.5 h
+// rules are still here, switched off by config, in case the band changes again.
 
 import { haversineKm } from './geo.js';
 import { BAND, NON_OUTING_TYPES } from './config.js';
@@ -35,9 +36,9 @@ export function isOuting(place) {
 
 export function inBand(place, origin, city, driveMins) {
   const crow = haversineKm(origin, place);
-  if (crow < BAND.minKmFromUser) return { ok: false, why: 'inside 20 km' };
-  if (city && haversineKm(city, place) < city.coreKm) return { ok: false, why: `inside ${city.name}` };
-  if (driveMins != null && driveMins > BAND.maxDriveMins) return { ok: false, why: 'over 4.5 h' };
+  if (crow < BAND.minKmFromUser) return { ok: false, why: `inside ${BAND.minKmFromUser} km` };
+  if (BAND.skipHomeCity && city && haversineKm(city, place) < city.coreKm) return { ok: false, why: `inside ${city.name}` };
+  if (driveMins != null && driveMins > BAND.maxDriveMins) return { ok: false, why: 'too long a drive' };
   if (crow > BAND.maxCrowKm) return { ok: false, why: 'too far' };
   return { ok: true, crow };
 }

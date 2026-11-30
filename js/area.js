@@ -1,4 +1,5 @@
 // The free, keyless version of the Radius engine, running in the browser.
+// Range: 0 to 300 km from you in a straight line (engine/config.js).
 // Speed: every source starts at once. Wikidata (one query) usually answers in seconds and fills the screen;
 // OpenStreetMap is asked in ~15 bounding-box sections, two at a time (the public server's fair-use limit),
 // with a lean tag set and a timeout per request, so a slow section never holds up the rest.
@@ -29,7 +30,7 @@ function bbox(cell) {
   const e = offset(cell.center, cell.radiusKm, 90).lng, w = offset(cell.center, cell.radiusKm, 270).lng;
   return `${s.toFixed(4)},${w.toFixed(4)},${n.toFixed(4)},${e.toFixed(4)}`;
 }
-const leanQuery = cell => `[out:json][timeout:40][bbox:${bbox(cell)}];
+const leanQuery = cell => `[out:json][timeout:60][bbox:${bbox(cell)}];
 (
   nwr["natural"~"^(peak|waterfall|cave_entrance|hot_spring|cliff|gorge|beach)$"]["name"];
   nwr["waterway"="waterfall"]["name"];
@@ -44,7 +45,7 @@ out center tags qt;`;
 async function overpassSection(cell, attempt = 0) {
   const url = OVERPASS[attempt % OVERPASS.length];
   try {
-    const res = await fetchT(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(leanQuery(cell)) }, 45000);
+    const res = await fetchT(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(leanQuery(cell)) }, 65000);
     if (res.ok) return (await res.json()).elements || [];
     if (attempt < 2 && (res.status === 429 || res.status >= 500)) { await new Promise(r => setTimeout(r, 1500 * (attempt + 1))); return overpassSection(cell, attempt + 1); }
   } catch { if (attempt < 2) return overpassSection(cell, attempt + 1); }
@@ -66,7 +67,7 @@ function finish(merged, origin, city) {
     const t = trust(p); p.trust = t.trust; p.trustWhy = t.why;
     p.id = p.wikidata || p.refs[0].src + ':' + p.refs[0].id;
   }
-  places = places.filter(p => p.driveMins <= BAND.maxDriveMins || (drop('over 4.5 h'), false));
+  places = places.filter(p => p.driveMins <= BAND.maxDriveMins || (drop('too long a drive'), false));
   gemScores(places);
   // Without ratings, "gem" here means "not famous": label from fame only.
   for (const p of places) p.gemLabel = p.fame >= 0.9 ? 'classic' : p.fame >= 0.6 ? 'known' : p.sitelinks > 0 ? 'lesser-known' : 'hidden';
@@ -81,8 +82,8 @@ function finish(merged, origin, city) {
 export async function buildAreaLive(origin, opt) {
   const errors = [], cand = [];
   let city = null, cityDone = false, wdDone = false, osmDone = 0;
-  const inner = Math.max(5, BAND.minKmFromUser - 5);
-  const cells = annulusCells(origin, inner, BAND.maxCrowKm, 110).sort((a, b) => a.ring - b.ring);
+  const inner = BAND.minKmFromUser > 0 ? Math.max(5, BAND.minKmFromUser - 5) : 0;
+  const cells = annulusCells(origin, inner, BAND.maxCrowKm, 150).sort((a, b) => a.ring - b.ring);
   const total = cells.length + 2;
   const emit = phase => {
     if (opt.signal?.aborted) return [];
