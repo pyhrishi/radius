@@ -8,6 +8,7 @@ import { fetchForecast, fetchClimate, dayFor, dayVerdict, wmo, weekendDates, sea
 import { planDay, mapsRoute, planText, clock } from './plan.js';
 import { dialSvg, bandAt, BANDS, bandOf } from './dial.js';
 import { fetchT } from './area.js';
+import { cuteIcon, cuteWeather } from './icons.js';
 import { wikipediaImages, commonsPhoto, cachedPhoto } from './photos.js';
 
 const $ = s => document.querySelector(s);
@@ -30,7 +31,7 @@ const ICON = {
   'night-sky': '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
   drives: '<path d="M5 17h14l-1.5-6h-11zM7 17v2M17 17v2M8 11l1.5-4h5L16 11"/>',
 };
-const catIcon = (c, size = 18) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" style="stroke:var(--c-${c})" aria-hidden="true">${ICON[c] || ICON.hills}</svg>`;
+const catIcon = (c, size = 20) => cuteIcon(c, size);
 const WX = {
   sun: '<circle class="sun" cx="12" cy="12" r="4.5"/><path class="sun" d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
   partsun: '<circle class="sun" cx="9" cy="9" r="3.5"/><path class="sun" d="M9 2.5v1.5M2.5 9H4M4.4 4.4l1 1M13.6 4.4l-1 1"/><path d="M8 19h9a3.5 3.5 0 0 0 0-7 5 5 0 0 0-9.5 1.5A2.8 2.8 0 0 0 8 19z"/>',
@@ -40,7 +41,7 @@ const WX = {
   storm: '<path d="M7 13h10a4 4 0 0 0 0-8 5.5 5.5 0 0 0-10.6 1.5A3.3 3.3 0 0 0 7 13zM12 14l-2 4h3l-2 4"/>',
   snow: '<path d="M7 13h10a4 4 0 0 0 0-8 5.5 5.5 0 0 0-10.6 1.5A3.3 3.3 0 0 0 7 13zM9 17h.01M12 19h.01M15 17h.01M12 15h.01"/>',
 };
-const wxIcon = code => `<svg class="wx" viewBox="0 0 24 24" aria-hidden="true">${WX[wmo(code).icon]}</svg>`;
+const wxIcon = code => cuteWeather(wmo(code).icon);
 const photo = (p, w = 500) => (p.image ? p.image.replace(/^http:/, 'https:') + `?width=${w}` : cachedPhoto(p.id) || null);
 
 /** Contour artwork for places without a photo: wobbly rings seeded by the place, in its category colour. */
@@ -353,6 +354,7 @@ function heroHtml(p, day, saved) {
 function cardHtml(p) {
   return `<button class="ccard" data-open="${esc(p.id)}" aria-label="${esc(`${p.name}, ${CAT_NAME[p.primary]}, ${fmtMins(p.driveMins)} ${DIRWORD[p.dir] || ''}`)}">
     ${media(p, photo(p, 420), 240)}<div class="shade"></div>
+    ${photo(p, 420) ? '' : `<span class="cc-ico">${cuteIcon(p.primary, 22, true)}</span>`}
     ${p.inSeason ? '<span class="dotseason" aria-hidden="true"></span>' : ''}
     <span class="cc-body" aria-hidden="true"><b>${esc(p.name)}</b><span>${fmtMins(p.driveMins)} ${esc(p.dir)}</span></span>
   </button>`;
@@ -372,9 +374,9 @@ function observePhotos(root) {
         if (!url || !document.contains(el) || el.querySelector('img')) return;
         el.classList.remove('loaded');
         const img = new Image(); img.alt = ''; img.decoding = 'async';
-        img.onload = () => el.classList.add('loaded'); img.onerror = () => { el.classList.add('loaded'); img.remove(); };
+        img.onload = () => { el.classList.add('loaded'); el.parentElement?.querySelectorAll('.ico, .cc-ico').forEach(n => n.remove()); };
+        img.onerror = () => { el.classList.add('loaded'); img.remove(); };
         img.src = url; el.appendChild(img);
-        el.parentElement?.querySelector('.ico')?.remove();
       });
     }
   }, { rootMargin: '200px' });
@@ -433,7 +435,7 @@ function rowHtml(p, saved, done) {
   const ph = photo(p, 180);
   const fame = FAME[p.gemLabel];
   return `<li class="row">
-    <div class="thumb">${media(p, ph, 120)}${ph ? '' : `<svg class="ico" viewBox="0 0 24 24" style="stroke:var(--c-${p.primary})" aria-hidden="true">${ICON[p.primary] || ICON.hills}</svg>`}</div>
+    <div class="thumb">${media(p, ph, 120)}${ph ? '' : `<span class="ico">${cuteIcon(p.primary, 34, true)}</span>`}</div>
     <div class="body">
       <button class="open" data-open="${esc(p.id)}"><span class="sr">${esc(p.name)}, ${esc(CAT_NAME[p.primary])}, ${fmtMins(p.driveMins)} ${esc(DIRWORD[p.dir] || '')}. ${esc(trustWord(p.trust))}.</span></button>
       <div class="name" aria-hidden="true">${esc(p.name)}</div>
@@ -595,6 +597,14 @@ async function openPlace(id) {
         <p class="small" style="display:flex;gap:8px;align-items:center;margin-top:10px"><span class="trust-dot t-${p.trust}" aria-hidden="true"></span><span class="muted">${esc(p.trustWhy || '')}</span></p>
       </div>
 
+      <div class="openin" role="group" aria-label="Open this place in">
+        <a class="openin-btn" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}">
+          <img src="https://www.google.com/s2/favicons?domain=maps.google.com&sz=64" alt="" width="30" height="30" onerror="this.style.visibility='hidden'">
+          <span><b>Google Maps</b><small>Reviews, photos, hours</small></span></a>
+        <a class="openin-btn" target="_blank" rel="noopener" href="https://earth.google.com/web/@${p.lat},${p.lng},600a,2800d,35y,0h,60t,0r">
+          <img src="https://www.google.com/s2/favicons?domain=earth.google.com&sz=64" alt="" width="30" height="30" onerror="this.style.visibility='hidden'">
+          <span><b>Google Earth</b><small>See it in 3D</small></span></a>
+      </div>
       <div class="cta">
         <button class="btn wide" data-plan="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M5 6h11l-2 3.5 2 3.5H5"/></svg>Plan a day around it</button>
         <a class="btn quiet" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8z"/></svg>Directions</a>
@@ -605,7 +615,6 @@ async function openPlace(id) {
       <div class="block"><h3>See more</h3><div class="links">
         <a class="chip" target="_blank" rel="noopener" href="https://www.instagram.com/explore/tags/${encodeURIComponent(tag)}/">Instagram</a>
         <a class="chip" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${q}">YouTube</a>
-        <a class="chip" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${q}">Google Maps reviews</a>
         ${p.enwiki ? `<a class="chip" target="_blank" rel="noopener" href="https://en.wikipedia.org/wiki/${encodeURIComponent(p.enwiki.replace(/ /g, '_'))}">Wikipedia</a>` : ''}
         ${p.osmUrl ? `<a class="chip" target="_blank" rel="noopener" href="${esc(p.osmUrl)}">OpenStreetMap</a>` : ''}
       </div></div>
