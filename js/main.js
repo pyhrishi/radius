@@ -760,13 +760,16 @@ async function openPlace(id) {
         <p class="small" style="display:flex;gap:8px;align-items:center;margin-top:10px"><span class="trust-dot t-${p.trust}" aria-hidden="true"></span><span class="muted">${esc(p.trustWhy || '')}</span></p>
       </div>
 
-      <div class="openin" role="group" aria-label="Open this place in">
+      <div class="openin" role="group" aria-label="Explore this place">
         <a class="openin-btn" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}">
           <img src="https://www.google.com/s2/favicons?domain=maps.google.com&sz=64" alt="" width="30" height="30" onerror="this.style.visibility='hidden'">
           <span><b>Google Maps</b><small>Reviews, photos, hours</small></span></a>
         <a class="openin-btn" target="_blank" rel="noopener" href="https://earth.google.com/web/@${p.lat},${p.lng},600a,2800d,35y,0h,60t,0r">
           <img src="https://www.google.com/s2/favicons?domain=earth.google.com&sz=64" alt="" width="30" height="30" onerror="this.style.visibility='hidden'">
-          <span><b>Google Earth</b><small>See it in 3D</small></span></a>
+          <span><b>Google Earth</b><small>Explore in 3D</small></span></a>
+        <a class="openin-btn" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${q}">
+          <img src="https://www.google.com/s2/favicons?domain=youtube.com&sz=64" alt="" width="30" height="30" onerror="this.style.visibility='hidden'">
+          <span><b>YouTube</b><small>Videos &amp; travel guides</small></span></a>
       </div>
       <div class="cta">
         <button class="btn wide" data-plan="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M5 6h11l-2 3.5 2 3.5H5"/></svg>Plan a day around it</button>
@@ -775,12 +778,6 @@ async function openPlace(id) {
         <button class="btn quiet" data-save="${esc(p.id)}" aria-pressed="${saved}">${saved ? 'Saved' : 'Save'}</button>
         <button class="btn quiet" data-done="${esc(p.id)}" aria-pressed="${done}">${done ? 'Been there' : 'Mark as been'}</button>
       </div>
-      <div class="block"><h3>See more</h3><div class="links">
-        <a class="chip" target="_blank" rel="noopener" href="https://www.instagram.com/explore/tags/${encodeURIComponent(tag)}/">Instagram</a>
-        <a class="chip" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${q}">YouTube</a>
-        ${p.enwiki ? `<a class="chip" target="_blank" rel="noopener" href="https://en.wikipedia.org/wiki/${encodeURIComponent(p.enwiki.replace(/ /g, '_'))}">Wikipedia</a>` : ''}
-        ${p.osmUrl ? `<a class="chip" target="_blank" rel="noopener" href="${esc(p.osmUrl)}">OpenStreetMap</a>` : ''}
-      </div></div>
     </div>`, 'place-title');
   if (p.enwiki) {
     try {
