@@ -1,4 +1,5 @@
 // Weather and season from Open-Meteo (free, no key, global).
+import { fetchWithRetry } from './engine/provider.js';
 //  forecast: next 10 days per cluster of places (places snapped to a ~0.5 degree grid, so ~20-40 points per area)
 //  climate:  3 years of daily ERA5 reanalysis at 5 points (centre + 4 at ~110 km), averaged by month
 // Season fit is a rule per category on top of the climate, e.g. waterfalls peak in and just after the wettest
@@ -17,7 +18,7 @@ export async function fetchForecast(places) {
     const part = cells.slice(i, i + 25).map(c => c.split(',').map(Number));
     const url = `${FORECAST}?latitude=${part.map(c => c[0]).join(',')}&longitude=${part.map(c => c[1]).join(',')}` +
       '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset&timezone=auto&forecast_days=10';
-    const r = await fetch(url);
+    const r = await fetchWithRetry(url, {}, { timeoutMs: 20000, maxAttempts: 3 });
     if (!r.ok) throw new Error(`forecast ${r.status}`);
     asArr(await r.json()).forEach((j, k) => out.set(cells[i + k], j.daily));
   }
