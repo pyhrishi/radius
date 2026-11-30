@@ -11,7 +11,11 @@ console.log(`== Wikidata within ${km} km ==`);
 for (const b of wd.results.bindings) console.log(b.i.value.split('/').pop(), '|', b.l?.value, '|', b.cls?.value, '| links', b.links.value);
 const d = Number(km) / 111, box = `${lat - d},${lng - d},${+lat + d},${+lng + d}`;
 const oq = `[out:json][timeout:90][bbox:${box}];(nwr["amenity"="place_of_worship"]["name"];nwr["leisure"]["name"];nwr["tourism"]["name"];nwr["natural"="water"]["name"];nwr["historic"]["name"];);out center tags;`;
-const os = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', headers: { 'User-Agent': UA, 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(oq) }).then(r => r.json());
+let os;
+for (const url of ['https://overpass.kumi.systems/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter']) {
+  try { os = await fetch(url, { method: 'POST', headers: { 'User-Agent': UA, 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(oq) }).then(r => r.json()); break; }
+  catch (e) { console.log('overpass failed at', url, e.message); }
+}
 console.log(`== OSM within ${km} km: ${os.elements.length} named features ==`);
 const re = rx ? new RegExp(rx, 'i') : null;
 for (const e of os.elements) {
