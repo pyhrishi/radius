@@ -13,6 +13,8 @@ import { categorise, gemScores, trust } from './engine/score.js';
 
 const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
 const DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+// OpenStreetMap has many places whose "name" is just their kind ("Viewpoint", "Waterfall"): not findable, so not shown.
+const GENERIC = /^(the )?(view ?point|view|waterfalls?|falls|temple|lake|dam|peak|hill|hills|fort|ruins?|cave|church|mosque|reservoir|park|attraction|picnic (spot|site|area)|sun(set|rise) point|camp ?site|campsite|museum|shrine|monument|tank|pond|rock|cliff|spring|beach|summit|top|tower|statue|garden|unnamed|no name|[0-9 .-]+)$/i;
 export const CAT_NAME = Object.fromEntries(CATEGORIES.map(c => [c.id, c.name]));
 
 // Overpass is shared and rate-limited: one request at a time, retry once on the mirror.
@@ -35,11 +37,14 @@ function finish(merged, origin, city) {
   const dropped = {};
   const drop = w => { dropped[w] = (dropped[w] || 0) + 1; };
   let places = merged.filter(p => isOuting(p) || (drop('not an outing'), false));
+  places = places.filter(p => !GENERIC.test(p.name.trim()) || (drop('no real name'), false));
+  places = places.filter(p => p.name.length >= 3 || (drop('no real name'), false));
   places = places.filter(p => { const b = inBand(p, origin, city, null); if (!b.ok) drop(b.why); return b.ok; });
   for (const p of places) {
     p.crowKm = Math.round(haversineKm(origin, p) * 10) / 10;
     p.driveMins = estimateMins(p.crowKm);
-    p.dir = DIRS[Math.round(bearingDeg(origin, p) / 45) % 8];
+    p.bearing = Math.round(bearingDeg(origin, p));
+    p.dir = DIRS[Math.round(p.bearing / 45) % 8];
     Object.assign(p, categorise(p));
     const t = trust(p); p.trust = t.trust; p.trustWhy = t.why;
     p.id = (p.wikidata || p.refs[0].src + ':' + p.refs[0].id);

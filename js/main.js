@@ -1,54 +1,97 @@
 // Radius: things worth a day out, 20 km to 4.5 hours from wherever you are.
 import { buildAreaLive, CAT_NAME } from './area.js';
-import { areaKey, haversineKm } from './engine/geo.js';
+import { areaKey, haversineKm, bearingDeg, offset } from './engine/geo.js';
 import { estimateMins } from './engine/drive.js';
 import { CATEGORIES } from './engine/config.js';
 import * as store from './store.js';
+import { fetchForecast, fetchClimate, dayFor, dayVerdict, wmo, weekendDates, seasonFit } from './weather.js';
+import { planDay, mapsRoute, planText, clock } from './plan.js';
+import { dialSvg, bandAt, BANDS, bandOf } from './dial.js';
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const fmtMins = m => (m < 60 ? `${m} min` : `${Math.floor(m / 60)}h${m % 60 ? ' ' + String(m % 60).padStart(2, '0') : ''}`);
-const BANDS = [['all', 'Any time'], ['2', 'Under 2 h'], ['3', '2 to 3 h'], ['4', '3 to 4.5 h']];
-const inBandFilter = (p, b) => b === 'all' || (b === '2' ? p.driveMins < 120 : b === '3' ? p.driveMins >= 120 && p.driveMins < 180 : p.driveMins >= 180);
-const SORTS = [['near', 'Nearest'], ['gems', 'Least known'], ['famous', 'Best known']];
+const fmtMins = m => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ' ' + String(m % 60).padStart(2, '0') : ''}`);
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const DIRWORD = { N: 'north', NE: 'north-east', E: 'east', SE: 'south-east', S: 'south', SW: 'south-west', W: 'west', NW: 'north-west' };
+const FAME = { hidden: 'Hidden', 'lesser-known': 'Lesser known', known: 'Known', classic: 'Classic' };
+const nowMonth = new Date().getMonth();
 
 const ICON = {
   water: '<path d="M12 3c3 4 6 7.5 6 11a6 6 0 0 1-12 0c0-3.5 3-7 6-11z"/>',
   hills: '<path d="M3 19l6-10 4 6 2-3 6 7z"/>',
   history: '<path d="M4 20V9l3-2 3 2V6l2-2 2 2v3l3-2 3 2v11zM10 20v-4h4v4"/>',
   spiritual: '<path d="M12 3l2 4h-4zM7 21V11l5-4 5 4v10zM10 21v-5h4v5"/>',
-  wildlife: '<path d="M5 13c0-4 3-7 7-7s7 3 7 7-3 6-7 6-7-2-7-6zM9 11h.01M15 11h.01M10 15c1 1 3 1 4 0"/>',
+  wildlife: '<path d="M3 11.5c2.5-.3 4.3.6 5.5 2.5 1-3.5 4-6 8-6l2 .5 2.5-1-1 2.6c.5 4-2.6 7.4-7 7.4H8l-3 2v-3.5c-1.3-1-2-2.6-2-4.5z"/><path d="M16 9.5h.01"/>',
   crafts: '<path d="M14 4l6 6-9 9H5v-6zM12 6l6 6"/>',
   farms: '<path d="M12 21V9M12 9c0-3 2-5 5-5 0 3-2 5-5 5zM12 13c0-3-2-5-5-5 0 3 2 5 5 5z"/>',
   adventure: '<path d="M4 20l8-16 8 16zM12 4v6"/>',
   'night-sky': '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
   drives: '<path d="M5 17h14l-1.5-6h-11zM7 17v2M17 17v2M8 11l1.5-4h5L16 11"/>',
 };
-const icon = (cat, color) => `<svg viewBox="0 0 24 24" style="stroke:${color}">${ICON[cat] || ICON.hills}</svg>`;
-const catColor = c => `var(--c-${c})`;
-const photo = (p, w = 500) => p.image ? p.image.replace(/^http:/, 'https:') + `?width=${w}` : null;
+const catIcon = (c, size = 18) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" style="stroke:var(--c-${c})" aria-hidden="true">${ICON[c] || ICON.hills}</svg>`;
+const WX = {
+  sun: '<circle class="sun" cx="12" cy="12" r="4.5"/><path class="sun" d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+  partsun: '<circle class="sun" cx="9" cy="9" r="3.5"/><path class="sun" d="M9 2.5v1.5M2.5 9H4M4.4 4.4l1 1M13.6 4.4l-1 1"/><path d="M8 19h9a3.5 3.5 0 0 0 0-7 5 5 0 0 0-9.5 1.5A2.8 2.8 0 0 0 8 19z"/>',
+  cloud: '<path d="M7 18h10a4 4 0 0 0 0-8 5.5 5.5 0 0 0-10.6 1.5A3.3 3.3 0 0 0 7 18z"/>',
+  fog: '<path d="M4 10h16M6 14h12M4 18h16M8 6h8"/>',
+  rain: '<path d="M7 14h10a4 4 0 0 0 0-8 5.5 5.5 0 0 0-10.6 1.5A3.3 3.3 0 0 0 7 14zM8 17l-1 3M12 17l-1 3M16 17l-1 3"/>',
+  storm: '<path d="M7 13h10a4 4 0 0 0 0-8 5.5 5.5 0 0 0-10.6 1.5A3.3 3.3 0 0 0 7 13zM12 14l-2 4h3l-2 4"/>',
+  snow: '<path d="M7 13h10a4 4 0 0 0 0-8 5.5 5.5 0 0 0-10.6 1.5A3.3 3.3 0 0 0 7 13zM9 17h.01M12 19h.01M15 17h.01M12 15h.01"/>',
+};
+const wxIcon = code => `<svg class="wx" viewBox="0 0 24 24" aria-hidden="true">${WX[wmo(code).icon]}</svg>`;
+const photo = (p, w = 500) => (p.image ? p.image.replace(/^http:/, 'https:') + `?width=${w}` : null);
+
+/** Contour artwork for places without a photo: wobbly rings seeded by the place, in its category colour. */
+function contourArt(p, size = 400) {
+  let h = 2166136261; for (const ch of p.id || p.name) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+  const rnd = () => ((h = Math.imul(h ^ (h >>> 15), 2246822507) >>> 0) / 4294967296);
+  const cx = size * (0.35 + rnd() * 0.3), cy = size * (0.3 + rnd() * 0.3);
+  let paths = '';
+  for (let k = 1; k <= 9; k++) {
+    const r = k * size * 0.085, pts = [];
+    const ph = rnd() * 6.28, amp = 0.08 + rnd() * 0.06;
+    for (let a = 0; a <= 24; a++) { const t = (a / 24) * Math.PI * 2; const rr = r * (1 + amp * Math.sin(3 * t + ph) + amp * 0.6 * Math.cos(5 * t + ph * 1.7)); pts.push(`${(cx + rr * Math.cos(t)).toFixed(1)},${(cy + rr * Math.sin(t)).toFixed(1)}`); }
+    paths += `<polygon points="${pts.join(' ')}" fill="none" stroke="var(--c-${p.primary})" stroke-opacity="${(0.55 - k * 0.04).toFixed(2)}" stroke-width="1.2"/>`;
+  }
+  return `<svg class="art" viewBox="0 0 ${size} ${size}" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="${size}" height="${size}" fill="var(--raised)"/>${paths}</svg>`;
+}
 
 const S = {
-  origin: null, label: '', sub: '', mode: 'gps', places: [], city: null, building: false, phase: '', key: null,
-  view: 'discover', cat: 'all', band: 'all', hiddenOnly: false, sort: 'near', shown: 40, abort: null, map: null,
+  origin: null, label: '', mode: 'gps', places: [], city: null, building: false, key: null, firstPaint: true,
+  view: 'discover', cat: 'all', band: 'all', lesser: false, inSeason: false, dry: false, sort: 'near', shown: 30,
+  fc: null, climate: null, days: weekendDates(), day: null, map: null, results: null, lastFocus: null,
 };
+S.day = S.days[0].date;
+
+// ---------- feedback ----------
+let toastTimer;
+function announce(msg, toast = true) {
+  $('#live').textContent = msg;
+  if (!toast) return;
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 2200);
+}
+function setStatus(pct, text) {
+  const s = $('#status');
+  if (text == null) { s.hidden = true; return; }
+  s.hidden = false; $('#meter').style.setProperty('--p', pct + '%'); $('#statusText').textContent = text;
+}
 
 // ---------- location ----------
-async function locate() {
-  setWhere('Finding you…', 'Allow location to see what is around you');
-  if (!('geolocation' in navigator)) return askPlace();
-  navigator.geolocation.getCurrentPosition(async pos => {
+function locate() {
+  S.mode = 'gps';
+  setWhere('Finding you', 'Allow location to see what is around you');
+  if (!('geolocation' in navigator)) return askPlace('This browser cannot share your location. Pick a place instead.');
+  navigator.geolocation.getCurrentPosition(pos => {
     const o = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-    S.mode = 'gps';
-    setOrigin(o, 'Near you', '');
-    reverseName(o).then(n => { if (n && S.mode === 'gps') { S.label = `Near you · ${n}`; renderWhere(); } });
-  }, () => askPlace('Location is off. Pick a place instead.'), { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
+    setOrigin(o, 'Near you');
+    reverseName(o).then(n => { if (n && S.mode === 'gps') { S.placeName = n; S.label = `Near ${n}`; renderWhere(); } });
+  }, () => askPlace('Location is off for Radius. Turn it on in your phone settings, or pick a place instead.'), { timeout: 15000, maximumAge: 600000 });
 }
 
 async function reverseName(o) {
   try {
-    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&lat=${o.lat}&lon=${o.lng}&accept-language=en`);
-    const j = await r.json();
+    const j = await (await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&lat=${o.lat}&lon=${o.lng}&accept-language=en`)).json();
     const a = j.address || {};
     return a.city || a.town || a.county || a.state_district || a.state || j.name || '';
   } catch { return ''; }
@@ -57,18 +100,19 @@ async function reverseName(o) {
 function setWhere(label, sub) { S.label = label; S.sub = sub; renderWhere(); }
 function renderWhere() {
   $('#whereLabel').textContent = S.label;
-  $('#whereSub').textContent = S.sub || (S.city ? `Skipping ${S.city.name} · 20 km to 4.5 h away` : '20 km to 4.5 h away');
+  $('#whereSub').textContent = S.sub || (S.city ? `Skipping ${S.city.name} · tap to change` : 'From 20 km to 4.5 h away · tap to change');
 }
 
-async function setOrigin(o, label, sub) {
-  S.origin = o; S.label = label; S.sub = sub; renderWhere();
+async function setOrigin(o, label) {
+  S.origin = o; S.sub = ''; S.label = label; renderWhere();
   S.abort?.abort();
-  S.key = areaKey(o);
+  S.key = areaKey(o); S.fc = null; S.climate = null; S.firstPaint = true; S.mapFitted = false;
   store.setPref('last', { origin: o, label, mode: S.mode });
   const cached = await store.getArea(S.key);
   if (cached && Date.now() - cached.savedAt < 30 * 864e5) {
     applyArea(cached);
     renderAll();
+    loadSky();
     if (cached.partial) build(o);
     return;
   }
@@ -77,45 +121,74 @@ async function setOrigin(o, label, sub) {
 }
 
 function applyArea(a) {
-  // drive times are from the cached origin; recompute from where you actually are
-  S.places = a.places.map(p => ({ ...p, crowKm: Math.round(haversineKm(S.origin, p) * 10) / 10 }))
-    .map(p => ({ ...p, driveMins: estimateMins(p.crowKm) })).sort((x, y) => x.driveMins - y.driveMins);
+  S.places = a.places.map(p => {
+    const crowKm = Math.round(haversineKm(S.origin, p) * 10) / 10;
+    return { ...p, crowKm, driveMins: estimateMins(crowKm), bearing: Math.round(bearingDeg(S.origin, p)) };
+  }).sort((x, y) => x.driveMins - y.driveMins);
   S.city = a.city;
+  decorate();
 }
 
 async function build(o) {
   S.building = true; S.abort = new AbortController();
-  const signal = S.abort.signal;
-  showProgress(0, 'Asking Wikidata…');
+  const signal = S.abort.signal, where = S.placeName || S.label.replace(/^(Near|Around) /, '');
+  setStatus(3, `Scanning around ${where}. First places in a few seconds, the full scan takes 1 to 2 minutes.`);
   renderAll();
-  let lastRender = 0;
+  let lastRender = 0, skyStarted = false;
   try {
     await buildAreaLive(o, {
       signal,
       onUpdate: st => {
         if (signal.aborted) return;
         S.places = st.places; S.city = st.city;
+        decorate();
         const pct = Math.round((st.done / st.total) * 100);
-        showProgress(pct, st.phase === 'done' ? '' : `Scanning OpenStreetMap · ${pct}%`);
+        if (st.phase !== 'done') setStatus(pct, `${st.places.length} places so far · scanning OpenStreetMap, ${pct}%`);
         renderWhere();
+        if (!skyStarted && st.places.length) { skyStarted = true; loadSky(); }
         const now = Date.now();
-        if (st.phase !== 'osm' || now - lastRender > 1500) { lastRender = now; renderAll(); }
+        if (st.phase !== 'osm' || now - lastRender > 2500) { lastRender = now; renderAll(); }
         store.putArea(S.key, { places: slim(st.places), city: st.city, origin: o, savedAt: Date.now(), partial: st.phase !== 'done' });
       },
     });
   } catch (e) { console.error(e); }
-  if (!signal.aborted) { S.building = false; hideProgress(); renderAll(); }
+  if (signal.aborted) return;
+  S.building = false; setStatus(0, null);
+  announce(`Found ${S.places.length} places within a day's drive`, false);
+  await loadSky(true);
+  renderAll();
 }
 
 const slim = ps => ps.map(p => ({
-  id: p.id, name: p.name, aliases: p.aliases, lat: p.lat, lng: p.lng, dir: p.dir, crowKm: p.crowKm, driveMins: p.driveMins,
-  primary: p.primary, cats: p.cats, fame: p.fame, gemLabel: p.gemLabel, trust: p.trust, trustWhy: p.trustWhy, sitelinks: p.sitelinks,
-  wikidata: p.wikidata, enwiki: p.enwiki, image: p.image, desc: p.desc, ele: p.ele, fee: p.fee, openingHours: p.openingHours,
-  osmUrl: p.osmUrl, sources: p.sources,
+  id: p.id, name: p.name, aliases: p.aliases, lat: p.lat, lng: p.lng, dir: p.dir, bearing: p.bearing, crowKm: p.crowKm, driveMins: p.driveMins,
+  primary: p.primary, cats: p.cats, types: (p.types || []).slice(0, 6), fame: p.fame, gemLabel: p.gemLabel, trust: p.trust, trustWhy: p.trustWhy, sitelinks: p.sitelinks,
+  wikidata: p.wikidata, enwiki: p.enwiki, image: p.image, desc: p.desc, ele: p.ele, fee: p.fee, openingHours: p.openingHours, osmUrl: p.osmUrl, sources: p.sources,
 }));
 
-function showProgress(pct, text) { $('#progress').hidden = false; $('#bar').style.setProperty('--p', pct + '%'); $('#progressText').textContent = text; }
-function hideProgress() { $('#progress').hidden = true; }
+// ---------- weather & season ----------
+async function loadSky(refresh = false) {
+  const key = S.key;
+  try {
+    if (!S.climate) {
+      const cached = store.getPref('climate:' + key);
+      S.climate = cached || await fetchClimate(S.origin, offset);
+      if (!cached) store.setPref('climate:' + key, S.climate);
+    }
+    if (!S.fc || refresh) S.fc = await fetchForecast([S.origin, ...S.places]);
+  } catch (e) { console.warn('weather', e); }
+  if (key !== S.key) return;
+  decorate(); renderAll();
+}
+
+function decorate() {
+  for (const p of S.places) {
+    const s = seasonFit(p, S.climate);
+    p.fits = s?.fit || null; p.best = s?.best || []; p.isFall = s?.isFall;
+    p.inSeason = !!s && s.fit[nowMonth] >= 0.8;
+    p.wx = dayFor(S.fc, p, S.day);
+    p.verdict = dayVerdict(p.wx, p.primary);
+  }
+}
 
 // ---------- views ----------
 function renderAll() {
@@ -125,23 +198,24 @@ function renderAll() {
   if (S.view === 'been') renderBeen();
 }
 
+const passes = p => (S.cat === 'all' || p.cats.includes(S.cat)) && (S.band === 'all' || bandOf(p.driveMins) === S.band)
+  && (!S.lesser || p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known') && (!S.inSeason || p.inSeason) && (!S.dry || p.verdict?.ok);
+const trustRank = p => ({ verified: 2, likely: 1 }[p.trust] || 0);
 function filtered() {
-  let ps = S.places.filter(p => (S.cat === 'all' || p.cats.includes(S.cat)) && inBandFilter(p, S.band) && (!S.hiddenOnly || p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known'));
+  let ps = S.places.filter(passes);
   if (S.sort === 'gems') ps = [...ps].sort((a, b) => a.fame - b.fame || trustRank(b) - trustRank(a) || a.driveMins - b.driveMins);
   if (S.sort === 'famous') ps = [...ps].sort((a, b) => b.fame - a.fame || (b.sitelinks || 0) - (a.sitelinks || 0));
+  if (S.sort === 'season') ps = [...ps].sort((a, b) => (b.fits?.[nowMonth] ?? 0) - (a.fits?.[nowMonth] ?? 0) || a.driveMins - b.driveMins);
   return ps;
 }
-const trustRank = p => ({ verified: 2, likely: 1 }[p.trust] || 0);
 
-/** Weekend picks: varied categories and directions, reasonably sure, not done, changes each week. */
 function picks() {
-  const done = store.done();
-  const week = Math.floor(Date.now() / (7 * 864e5));
-  const pool = S.places.filter(p => p.trust !== 'unconfirmed' && !done[p.id] && (p.image || p.sitelinks > 0) && p.gemLabel !== 'classic');
-  const score = p => { let h = 0; for (const c of p.id + week) h = (h * 31 + c.charCodeAt(0)) >>> 0; return (h % 1000) / 1000 + (p.image ? 0.4 : 0) + (1 - p.fame) * 0.3; };
-  const sorted = [...pool].sort((a, b) => score(b) - score(a));
+  const done = store.done(), week = Math.floor(Date.now() / (7 * 864e5));
+  const jitter = id => { let h = 0; for (const c of id + week) h = (h * 31 + c.charCodeAt(0)) >>> 0; return (h % 1000) / 1000; };
+  const score = p => (p.fits ? p.fits[nowMonth] * 0.35 : 0.15) + (p.verdict ? (p.verdict.ok ? 0.3 : -0.3) : 0) + (p.image ? 0.2 : 0) + (1 - (p.fame ?? 0.5)) * 0.15 + jitter(p.id) * 0.12;
+  const pool = S.places.filter(p => p.trust !== 'unconfirmed' && !done[p.id] && p.gemLabel !== 'classic' && (p.image || p.sitelinks > 0)).sort((a, b) => score(b) - score(a));
   const out = [], cats = {}, dirs = {};
-  for (const p of sorted) {
+  for (const p of pool) {
     if (out.length >= 8) break;
     if ((cats[p.primary] || 0) >= 2 || (dirs[p.dir] || 0) >= 2) continue;
     out.push(p); cats[p.primary] = (cats[p.primary] || 0) + 1; dirs[p.dir] = (dirs[p.dir] || 0) + 1;
@@ -151,213 +225,428 @@ function picks() {
 
 function renderDiscover() {
   const v = $('#view-discover');
-  if (!S.origin) { v.innerHTML = emptyHtml('Where are you?', 'Radius needs a starting point: your location, or any place you\'re about to visit.', true); return; }
+  const keepScroll = v.scrollTop;
+  if (!S.origin) { v.innerHTML = emptyHtml('Where do you start from?', 'Radius shows what is worth a day out around a place: where you are now, or anywhere you are about to visit.', true); return; }
   if (!S.places.length) {
-    v.innerHTML = emptyHtml(S.building ? 'Looking around…' : 'Nothing found yet', S.building ? 'Reading Wikidata and OpenStreetMap for everything within a day\'s drive. The first places show up in a few seconds; the full scan takes a minute or two.' : 'No places came back for this area. Check your connection and pull to refresh, or pick another place.', !S.building);
+    v.innerHTML = S.building
+      ? `<div class="dial" aria-hidden="true" style="margin-top:20px">${dialSvg({ places: [], band: null, cityName: '', doneIds: {}, animate: !reduced() })}</div><p class="lede" style="text-align:center">Reading Wikidata and OpenStreetMap for everything within a day's drive.</p>`
+      : emptyHtml('Nothing found here yet', 'No places came back for this area. Check your connection, then pick the place again.', true);
     return;
   }
+  const done = store.done(), saved = store.saved();
   const counts = {}; for (const p of S.places) for (const c of p.cats) counts[c] = (counts[c] || 0) + 1;
-  const list = filtered();
-  const pk = picks();
-  const saved = store.saved(), done = store.done();
-  const hidden = S.places.filter(p => p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known').length;
+  const bandCount = Object.fromEntries(BANDS.map(b => [b.id, S.places.filter(p => bandOf(p.driveMins) === b.id).length]));
+  const list = filtered(), pk = picks();
+  const day = S.days.find(d => d.date === S.day) || S.days[0];
+  const animate = S.firstPaint && !reduced(); S.firstPaint = false;
+  const lesser = S.places.filter(p => p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known').length;
+  const where = S.placeName || S.label.replace(/^(Near|Around) /, '');
+
   v.innerHTML = `
-    <h1 class="big">${S.places.length} places within a day's drive</h1>
-    <p class="lede">${hidden} of them have little or no Wikipedia presence. Drive times are estimates from where you are.</p>
-    ${pk.length ? `<h2 class="sec">Picks for this weekend <small>new every week</small></h2>
-    <div class="picks">${pk.map(p => `
-      <button class="pick" data-open="${esc(p.id)}">
-        <div class="ph" style="${photo(p, 700) ? `background-image:url('${esc(photo(p, 700))}')` : `background:radial-gradient(circle at 70% 30%, ${catColor(p.primary)}, #1c1d20 70%)`}"></div>
-        <div class="shade"></div>
-        <div class="meta"><div class="t">${esc(p.name)}</div>
-          <div class="s"><span>${esc(CAT_NAME[p.primary])}</span><span class="mono">${fmtMins(p.driveMins)} ${esc(p.dir)}</span></div></div>
-      </button>`).join('')}</div>` : ''}
-    <h2 class="sec">Everything <small>${list.length} shown</small></h2>
+  <section aria-labelledby="dial-h">
+    <h1 class="dial-count" id="dial-h">${S.places.length}<small>places from 20 km to 4.5 hours around ${esc(where)}. Each dot is one, placed by direction and drive time. ${lesser} of them are barely on Wikipedia.</small></h1>
+    <div class="dial">${dialSvg({ places: S.places, band: S.band === 'all' ? null : S.band, cityName: esc(S.city?.name || ''), doneIds: done, animate })}</div>
+    <div class="bands" role="group" aria-label="Filter by drive time">${BANDS.map(b =>
+      `<button class="band" data-band="${b.id}" aria-pressed="${S.band === b.id}"><b>${bandCount[b.id]}</b><span>${b.label}</span></button>`).join('')}</div>
+  </section>
+
+  ${S.fc ? `<section aria-labelledby="wk-h"><h2 class="sec" id="wk-h">This weekend</h2>
+    <p class="sec-note">Weather where the places are, not where you are. Pick a day to plan around it.</p>
+    <div class="weekend" role="group" aria-label="Choose a day">${S.days.map(d => {
+      const w = dayFor(S.fc, S.origin, d.date);
+      const good = S.places.filter(p => dayVerdict(dayFor(S.fc, p, d.date), p.primary)?.ok).length;
+      return `<button class="day" data-day="${d.date}" aria-pressed="${d.date === S.day}">${w ? wxIcon(w.code) : ''}<span class="d">${esc(d.label)}</span>
+        <span class="w">${w ? `${esc(wmo(w.code).label)}, ${w.tmax}° / ${w.tmin}°` : 'No forecast yet'}</span><span class="k">${good} places look good</span></button>`; }).join('')}</div></section>` : ''}
+
+  ${pk.length ? `<section aria-labelledby="pk-h"><h2 class="sec" id="pk-h">Picks for ${esc(day.long)}</h2>
+    <p class="sec-note">Chosen for the season, the forecast and how little known they are. New picks every week.</p>
+    <div class="picks">${pk.map(p => pickHtml(p)).join('')}</div></section>` : ''}
+
+  <section aria-labelledby="all-h"><h2 class="sec" id="all-h">Everything</h2>
     <div class="filters">
-      <div class="chips">${[['all', 'All', S.places.length], ...CATEGORIES.filter(c => counts[c.id]).map(c => [c.id, c.name, counts[c.id]])].map(([id, n, k]) =>
-        `<button class="chip ${S.cat === id ? 'on' : ''}" data-cat="${id}">${id !== 'all' ? `<span class="dot" style="background:${catColor(id)}"></span>` : ''}${esc(n)} <span class="n">${k}</span></button>`).join('')}</div>
-      <div class="chips">${BANDS.map(([id, n]) => `<button class="chip ${S.band === id ? 'on' : ''}" data-band="${id}">${n}</button>`).join('')}
-        <button class="chip ${S.hiddenOnly ? 'on' : ''}" data-hidden="1">Lesser known only</button></div>
-      <div class="chips">${SORTS.map(([id, n]) => `<button class="chip ${S.sort === id ? 'on' : ''}" data-sort="${id}">${n}</button>`).join('')}</div>
+      <div class="scroller" role="group" aria-label="Category">${[['all', 'All', S.places.length], ...CATEGORIES.filter(c => counts[c.id]).map(c => [c.id, c.name, counts[c.id]])].map(([id, n, k]) =>
+        `<button class="chip" data-cat="${id}" aria-pressed="${S.cat === id}">${id !== 'all' ? catIcon(id) : ''}${esc(n)} <span class="n">${k}</span></button>`).join('')}</div>
+      <div class="scroller" role="group" aria-label="Show only">
+        <button class="chip" data-toggle="lesser" aria-pressed="${S.lesser}">Lesser known</button>
+        ${S.climate ? `<button class="chip" data-toggle="inSeason" aria-pressed="${S.inSeason}">In season now</button>` : ''}
+        ${S.fc ? `<button class="chip" data-toggle="dry" aria-pressed="${S.dry}">Good weather ${esc(day.label === 'Today' || day.label === 'Tomorrow' ? day.label.toLowerCase() : 'on ' + day.label)}</button>` : ''}
+        ${S.band !== 'all' ? `<button class="chip" data-band="${S.band}" aria-pressed="true">${esc(BANDS.find(b => b.id === S.band).label)} ✕</button>` : ''}
+      </div>
     </div>
-    <div class="list" style="margin-top:12px">${list.slice(0, S.shown).map(p => cardHtml(p, saved, done)).join('') || '<p class="empty">Nothing matches these filters.</p>'}</div>
-    ${list.length > S.shown ? `<button class="more" data-more="1">Show ${Math.min(40, list.length - S.shown)} more</button>` : ''}
-    <p class="note">Places come from OpenStreetMap and Wikidata. Green dot: in both, or widely documented. Yellow: likely. Grey: only one source, so check it before you go. Google ratings and AI notes arrive in a later version.</p>`;
+    <div class="sortrow"><span>${list.length} ${list.length === 1 ? 'place' : 'places'}</span>
+      <label><span class="sr">Sort by</span><select class="select" data-sort="1">
+        ${[['near', 'Nearest first'], ['season', 'Best this month'], ['gems', 'Least known first'], ['famous', 'Best known first']].map(([k, n]) => `<option value="${k}" ${S.sort === k ? 'selected' : ''}>${n}</option>`).join('')}
+      </select></label></div>
+    <ul class="list">${list.slice(0, S.shown).map(p => rowHtml(p, saved, done)).join('') || '<li class="empty">Nothing matches these filters. Clear one to see more.</li>'}</ul>
+    ${list.length > S.shown ? `<button class="more" data-more="1">Show ${Math.min(30, list.length - S.shown)} more</button>` : ''}
+  </section>
+  <p class="note">Places come from OpenStreetMap and Wikidata; weather from Open-Meteo. Drive times are estimates. A green dot means two sources agree, yellow means likely, an empty ring means one source only, so check before you go.</p>`;
+  v.scrollTop = keepScroll;
 }
 
-function cardHtml(p, saved, done) {
-  const ph = photo(p, 160);
-  const fame = p.gemLabel === 'hidden' ? '<span class="badge hidden-gem">Hidden</span>' : p.gemLabel === 'lesser-known' ? '<span class="badge hidden-gem">Lesser known</span>' : p.gemLabel === 'classic' ? '<span class="badge">Classic</span>' : '';
-  return `<div class="card" data-open="${esc(p.id)}" role="button" tabindex="0">
-    <div class="thumb" style="${ph ? `background-image:url('${esc(ph)}')` : ''}">${ph ? '' : icon(p.primary, catColor(p.primary))}</div>
-    <div class="body"><div class="name">${esc(p.name)}</div>
-      <div class="info"><span class="tdot t-${p.trust}" title="${esc(p.trust)}"></span><span>${esc(CAT_NAME[p.primary])}</span><span class="mono">· ${fmtMins(p.driveMins)} ${esc(p.dir)}</span>${done[p.id] ? '<span class="badge">Been</span>' : fame}</div></div>
-    <button class="mark ${saved[p.id] ? 'on' : ''}" data-save="${esc(p.id)}" aria-label="${saved[p.id] ? 'Remove from saved' : 'Save'}"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg></button>
-  </div>`;
+function pickHtml(p) {
+  const ph = photo(p, 700);
+  return `<button class="pick" data-open="${esc(p.id)}" aria-label="${esc(`${p.name}, ${CAT_NAME[p.primary]}, ${fmtMins(p.driveMins)} ${DIRWORD[p.dir] || ''}${p.inSeason ? ', in season' : ''}${p.verdict ? ', ' + p.verdict.word : ''}`)}">
+    ${ph ? `<div class="ph" style="background-image:url('${esc(ph)}')"></div>` : contourArt(p)}
+    <div class="shade"></div>
+    <div class="tags">${p.inSeason ? '<span class="tag season">In season</span>' : ''}${p.verdict ? `<span class="tag">${esc(p.verdict.word)}${p.wx ? `, ${p.wx.tmax}°` : ''}</span>` : ''}</div>
+    <div class="meta"><div class="t">${esc(p.name)}</div><div class="s">${esc(CAT_NAME[p.primary])} · ${fmtMins(p.driveMins)} ${esc(DIRWORD[p.dir] || '')}</div></div>
+  </button>`;
 }
+
+function rowHtml(p, saved, done) {
+  const ph = photo(p, 180);
+  const fame = FAME[p.gemLabel];
+  return `<li class="row">
+    <div class="thumb" style="${ph ? `background-image:url('${esc(ph)}')` : ''}">${ph ? '' : contourArt(p, 120) + `<svg class="ico" viewBox="0 0 24 24" style="stroke:var(--c-${p.primary})" aria-hidden="true">${ICON[p.primary] || ICON.hills}</svg>`}</div>
+    <div class="body">
+      <button class="open" data-open="${esc(p.id)}"><span class="sr">${esc(p.name)}, ${esc(CAT_NAME[p.primary])}, ${fmtMins(p.driveMins)} ${esc(DIRWORD[p.dir] || '')}. ${esc(trustWord(p.trust))}.</span></button>
+      <div class="name" aria-hidden="true">${esc(p.name)}</div>
+      <div class="info" aria-hidden="true"><span class="drive">${fmtMins(p.driveMins)} ${esc(p.dir)}</span><span>${esc(CAT_NAME[p.primary])}</span>
+        <span class="trust-dot t-${p.trust}"></span>
+        ${done[p.id] ? '<span class="flag season">Been</span>' : ''}
+        ${p.inSeason ? '<span class="flag season">In season</span>' : ''}
+        ${p.verdict ? `<span class="flag ${p.verdict.level}"><i></i>${esc(p.verdict.word)}</span>` : ''}
+        ${fame === 'Hidden' || fame === 'Lesser known' ? `<span>${fame}</span>` : ''}</div>
+    </div>
+    <button class="mark" data-save="${esc(p.id)}" aria-pressed="${!!saved[p.id]}" aria-label="Save ${esc(p.name)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12v17l-6-4-6 4z"/></svg></button>
+  </li>`;
+}
+const trustWord = t => ({ verified: 'Two sources agree', likely: 'Likely', unconfirmed: 'One source only, check before going' }[t] || '');
 
 function emptyHtml(title, text, withActions) {
-  return `<div class="empty"><div class="big-ico">${icon('hills', 'var(--accent)')}</div><h1 class="big" style="font-size:22px">${esc(title)}</h1><p>${esc(text)}</p>
-    ${withActions ? `<p style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap"><button class="btn" data-act="locate">Use my location</button><button class="btn ghost" data-act="search">Pick a place</button></p>` : ''}</div>`;
+  return `<div class="empty"><svg viewBox="0 0 24 24" width="56" height="56" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="var(--moss)" stroke-dasharray="1.5 3"/><circle cx="12" cy="12" r="6" fill="none" stroke="var(--amber)" stroke-width="1.6"/><circle cx="12" cy="12" r="2" fill="var(--amber)"/></svg>
+    <h2>${esc(title)}</h2><p>${esc(text)}</p>
+    ${withActions ? '<div class="acts"><button class="btn" data-act="locate">Use my location</button><button class="btn quiet" data-act="search">Pick a place</button></div>' : ''}</div>`;
 }
 
 function renderSaved() {
   const saved = Object.values(store.saved()).sort((a, b) => b.savedAt - a.savedAt);
-  const done = store.done();
-  $('#view-saved').innerHTML = `<h1 class="big">Saved</h1><p class="lede">Places you want to go, from every area you've looked at.</p>
-    ${saved.length ? `<div class="list">${saved.map(s => cardHtml(withDrive(s.place), store.saved(), done)).join('')}</div>` : emptyHtml('Nothing saved yet', 'Tap the bookmark on any place to keep it here.', false)}`;
+  const near = saved.filter(s => S.origin && haversineKm(S.origin, s.place) < 230), far = saved.filter(s => !near.includes(s));
+  const rows = arr => `<ul class="list">${arr.map(s => rowHtml(liven(s.place), store.saved(), store.done())).join('')}</ul>`;
+  $('#view-saved').innerHTML = `<h1 class="title">Saved</h1>
+    ${saved.length ? `${near.length ? `<h2 class="sec">Within reach from here</h2>${rows(near)}` : ''}${far.length ? `<h2 class="sec">Elsewhere</h2><p class="sec-note">Saved from other areas. They move up when you're near them.</p>${rows(far)}` : ''}`
+      : emptyHtml('Nothing saved yet', 'Tap the bookmark on any place to keep it here. Saved places from every area you look at stay on this phone.', false)}`;
 }
 function renderBeen() {
   const done = Object.values(store.done()).sort((a, b) => b.at - a.at);
-  $('#view-been').innerHTML = `<h1 class="big">Been there</h1><p class="lede">${done.length ? `${done.length} place${done.length > 1 ? 's' : ''} so far.` : 'Mark a place as Been after a trip and it lands here.'}</p>
-    ${done.length ? `<div class="list">${done.map(d => cardHtml(withDrive(d.place), store.saved(), store.done()).replace('</div></div>', `</div><div class="info">${new Date(d.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</div></div>`)).join('')}</div>` : ''}`;
+  const cats = {}; for (const d of done) cats[d.place.primary] = (cats[d.place.primary] || 0) + 1;
+  $('#view-been').innerHTML = `<h1 class="title">Been there</h1>
+    ${done.length ? `<p class="lede">${done.length} ${done.length === 1 ? 'place' : 'places'} so far: ${Object.entries(cats).sort((a, b) => b[1] - a[1]).map(([c, n]) => `${n} ${esc(CAT_NAME[c].toLowerCase())}`).join(', ')}.</p>
+      <ul class="list">${done.map(d => rowHtml(liven(d.place), store.saved(), store.done()).replace('<div class="info" aria-hidden="true">', `<div class="info" aria-hidden="true"><span>${new Date(d.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</span>`)).join('')}</ul>`
+      : emptyHtml('No trips yet', 'After a day out, open the place and tap Mark as been. Your trips collect here, across every place you go.', false)}`;
 }
-const withDrive = p => (S.origin ? { ...p, driveMins: estimateMins(haversineKm(S.origin, p)), dir: p.dir } : p);
+const liven = p => {
+  const live = S.places.find(x => x.id === p.id);
+  if (live) return live;
+  if (!S.origin) return p;
+  const crowKm = haversineKm(S.origin, p);
+  return { ...p, crowKm, driveMins: estimateMins(crowKm), bearing: bearingDeg(S.origin, p) };
+};
 
 // ---------- map ----------
 function invertMins(target) { let lo = 0, hi = 400; for (let i = 0; i < 30; i++) { const m = (lo + hi) / 2; if (estimateMins(m) < target) lo = m; else hi = m; } return lo; }
+function theme() { const t = document.documentElement.dataset.theme; return t || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); }
 
 function renderMap() {
   if (!window.L || !S.origin) return;
+  const style = theme() === 'light' ? 'light_all' : 'dark_all';
   if (!S.map) {
-    S.map = L.map('map', { zoomControl: false, attributionControl: true }).setView([S.origin.lat, S.origin.lng], 8);
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-      subdomains: 'abcd', maxZoom: 18, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/attributions">CARTO</a>',
-    }).addTo(S.map);
+    S.map = L.map('map', { zoomControl: false }).setView([S.origin.lat, S.origin.lng], 8);
     S.layer = L.layerGroup().addTo(S.map);
   }
-  setTimeout(() => S.map.invalidateSize(), 50);
+  if (S.tileStyle !== style) {
+    S.tiles?.remove();
+    S.tiles = L.tileLayer(`https://{s}.basemaps.cartocdn.com/${style}/{z}/{x}/{y}{r}.png`, { subdomains: 'abcd', maxZoom: 18, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/attributions">CARTO</a>' }).addTo(S.map);
+    S.tileStyle = style;
+  }
+  setTimeout(() => S.map.invalidateSize(), 60);
   S.layer.clearLayers();
+  const css = getComputedStyle(document.documentElement), col = n => css.getPropertyValue(n).trim();
   const o = [S.origin.lat, S.origin.lng];
   for (const [mins, label] of [[60, '1 h'], [120, '2 h'], [180, '3 h'], [270, '4.5 h']]) {
     const km = invertMins(mins);
-    L.circle(o, { radius: km * 1000, color: mins === 270 ? '#ff8a3d' : '#5a5b62', weight: 1, dashArray: mins === 270 ? null : '4 6', fill: false, interactive: false }).addTo(S.layer);
-    L.marker([S.origin.lat + km / 111, S.origin.lng], { icon: L.divIcon({ className: 'ring-label', html: label + ' (est.)', iconSize: [70, 14], iconAnchor: [35, 7] }), interactive: false }).addTo(S.layer);
+    L.circle(o, { radius: km * 1000, color: mins === 270 ? col('--amber') : col('--moss'), weight: mins === 270 ? 1.6 : 1, dashArray: mins === 270 ? null : '3 6', fill: false, interactive: false }).addTo(S.layer);
+    L.marker([S.origin.lat + km / 111, S.origin.lng], { icon: L.divIcon({ className: 'map-ring', html: label, iconSize: [40, 14], iconAnchor: [20, 7] }), interactive: false, keyboard: false }).addTo(S.layer);
   }
-  L.circle(o, { radius: 20000, color: '#3a3b40', weight: 1, fillColor: '#000', fillOpacity: .25, interactive: false }).addTo(S.layer);
-  L.circleMarker(o, { radius: 7, color: '#ff8a3d', weight: 3, fillColor: '#141416', fillOpacity: 1 }).addTo(S.layer);
+  L.circleMarker(o, { radius: 7, color: col('--amber'), weight: 3, fillColor: col('--bg'), fillOpacity: 1, interactive: false }).addTo(S.layer);
   const done = store.done();
-  const css = getComputedStyle(document.documentElement);
-  for (const p of S.places.filter(p => S.cat === 'all' || p.cats.includes(S.cat))) {
-    const col = css.getPropertyValue(`--c-${p.primary}`).trim() || '#999';
-    L.circleMarker([p.lat, p.lng], { radius: done[p.id] ? 6 : 4.5, color: done[p.id] ? '#ff8a3d' : col, weight: done[p.id] ? 2 : 1, fillColor: col, fillOpacity: p.trust === 'unconfirmed' ? .35 : .9 })
+  for (const p of S.places.filter(passes)) {
+    const c = col(`--c-${p.primary}`) || '#999';
+    L.circleMarker([p.lat, p.lng], { radius: done[p.id] ? 7 : 5.5, color: done[p.id] ? col('--amber') : col('--bg'), weight: done[p.id] ? 2.5 : 1, fillColor: c, fillOpacity: p.trust === 'unconfirmed' ? .45 : .95 })
+      .bindTooltip(esc(p.name), { direction: 'top', offset: [0, -6] })
       .on('click', () => openPlace(p.id)).addTo(S.layer);
   }
   if (!S.mapFitted) { S.map.fitBounds(L.latLng(o).toBounds(invertMins(270) * 2000)); S.mapFitted = true; }
   const counts = {}; for (const p of S.places) counts[p.primary] = (counts[p.primary] || 0) + 1;
-  $('#legend').innerHTML = [['all', 'All'], ...CATEGORIES.filter(c => counts[c.id]).map(c => [c.id, c.name])].map(([id, n]) =>
-    `<button class="chip ${S.cat === id ? 'on' : ''}" data-cat="${id}">${id !== 'all' ? `<span class="dot" style="background:${catColor(id)}"></span>` : ''}${esc(n)}</button>`).join('');
+  $('#legend').innerHTML = `<div class="scroller" role="group" aria-label="Category">${[['all', 'All'], ...CATEGORIES.filter(c => counts[c.id]).map(c => [c.id, c.name])].map(([id, n]) =>
+    `<button class="chip" data-cat="${id}" aria-pressed="${S.cat === id}">${id !== 'all' ? catIcon(id) : ''}${esc(n)}</button>`).join('')}</div>`;
 }
 
-// ---------- place sheet ----------
+// ---------- sheets (dialogs) ----------
+function openSheet(html, labelId) {
+  const sh = $('#sheet');
+  if (sh.hidden) S.lastFocus = document.activeElement;
+  sh.innerHTML = `<button class="close" data-act="close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>${html}`;
+  if (labelId) sh.setAttribute('aria-labelledby', labelId); else sh.removeAttribute('aria-labelledby');
+  sh.hidden = false; $('#sheetBack').hidden = false; sh.scrollTop = 0;
+  $('#app').inert = true;
+  const target = labelId ? document.getElementById(labelId) : sh.querySelector('.close');
+  if (target) { target.setAttribute('tabindex', '-1'); target.focus({ preventScroll: true }); }
+}
+function closeSheet() {
+  if ($('#sheet').hidden) return;
+  $('#sheet').hidden = true; $('#sheetBack').hidden = true;
+  $('#app').inert = false;
+  if (S.lastFocus && document.contains(S.lastFocus)) S.lastFocus.focus({ preventScroll: true });
+}
+
 function findPlace(id) {
-  return S.places.find(p => p.id === id) || store.saved()[id]?.place || store.done()[id]?.place;
+  const live = S.places.find(p => p.id === id);
+  if (live) return live;
+  const p = store.saved()[id]?.place || store.done()[id]?.place;
+  if (!p) return null;
+  const q = liven(p); const s = seasonFit(q, S.climate);
+  return { ...q, fits: s?.fit, best: s?.best || [], isFall: s?.isFall, inSeason: !!s && s.fit[nowMonth] >= .8 };
+}
+
+function monthRange(ms) {
+  if (!ms?.length) return '';
+  if (ms.length === 12) return 'any month';
+  const runs = []; let start = ms[0], prev = ms[0];
+  for (const m of [...ms.slice(1), null]) { if (m === prev + 1) { prev = m; continue; } runs.push([start, prev]); start = prev = m; }
+  if (runs.length > 1 && runs[0][0] === 1 && runs.at(-1)[1] === 12) { const last = runs.pop(); runs[0] = [last[0], runs[0][1]]; }
+  return runs.map(([a, b]) => (a === b ? MON[a - 1] : `${MON[a - 1]} to ${MON[b - 1]}`)).join(', ');
 }
 
 async function openPlace(id) {
-  const p0 = findPlace(id); if (!p0) return;
-  const p = withDriveIfNeeded(p0);
+  const p = findPlace(id); if (!p) return;
   const saved = !!store.saved()[id], done = !!store.done()[id];
-  const q = encodeURIComponent(p.name);
-  const ph = photo(p, 900);
+  const q = encodeURIComponent(p.name), ph = photo(p, 1000);
   const tag = p.name.toLowerCase().replace(/[^a-z0-9]/g, '');
-  openSheet(`<div class="grab"></div>
-    ${ph ? `<div class="hero" style="background-image:url('${esc(ph)}')"><a class="credit" href="https://commons.wikimedia.org/wiki/File:${esc(decodeURIComponent(p.image.split('/').pop()))}" target="_blank" rel="noopener">Wikimedia Commons</a></div>` : ''}
+  const days = S.fc ? S.days.map(d => ({ d, w: dayFor(S.fc, p, d.date) })).filter(x => x.w) : [];
+  openSheet(`
+    <div class="hero${ph ? '' : ' noimg'}" style="${ph ? `background-image:url('${esc(ph)}')` : ''}">
+      ${ph ? '' : contourArt(p, 600)}
+      ${ph ? `<a class="credit" href="https://commons.wikimedia.org/wiki/File:${esc(decodeURIComponent(p.image.split('/').pop()))}" target="_blank" rel="noopener">Photo: Wikimedia Commons</a>` : ''}
+      <div class="shade"></div>
+      <div class="ttl"><div class="kicker">${catIcon(p.primary)}<span>${esc(CAT_NAME[p.primary])}${p.cats.length > 1 ? `, ${p.cats.slice(1, 3).map(c => esc(CAT_NAME[c].toLowerCase())).join(', ')}` : ''}</span></div>
+        <h2 id="place-title">${esc(p.name)}</h2></div>
+    </div>
     <div class="pad">
-      <div class="cat"><span class="dot" style="width:9px;height:9px;border-radius:50%;background:${catColor(p.primary)}"></span>${esc(CAT_NAME[p.primary])}${p.cats.length > 1 ? ' · ' + p.cats.slice(1, 3).map(c => esc(CAT_NAME[c])).join(', ') : ''}</div>
-      <h3>${esc(p.name)}</h3>
-      ${p.aliases?.length ? `<div class="facts">Also called ${p.aliases.slice(0, 3).map(esc).join(', ')}</div>` : ''}
-      <div class="stats">
-        <div class="stat"><b class="mono">${fmtMins(p.driveMins)}</b><span>drive (est.)</span></div>
-        <div class="stat"><b class="mono">${Math.round(p.crowKm)} km</b><span>${esc(p.dir)} as the crow flies</span></div>
-        <div class="stat"><b>${p.gemLabel === 'hidden' ? 'Hidden' : p.gemLabel === 'lesser-known' ? 'Lesser known' : p.gemLabel === 'known' ? 'Known' : 'Classic'}</b><span>${p.sitelinks ? `Wikipedia in ${p.sitelinks} language${p.sitelinks > 1 ? 's' : ''}` : 'no Wikipedia article'}</span></div>
+      <div class="facts-row">
+        <div class="fact"><b>${fmtMins(p.driveMins)}</b><span>drive, estimated</span></div>
+        <div class="fact"><b>${Math.round(p.crowKm)} km</b><span>${esc(DIRWORD[p.dir] || p.dir)}, in a straight line</span></div>
+        <div class="fact"><b>${esc(FAME[p.gemLabel] || '')}</b><span>${p.sitelinks ? `on Wikipedia in ${p.sitelinks} language${p.sitelinks > 1 ? 's' : ''}` : 'no Wikipedia article'}</span></div>
       </div>
-      <p class="extract" id="extract">${p.enwiki ? 'Loading the Wikipedia summary…' : ''}</p>
-      ${p.desc ? `<div class="facts">${esc(p.desc)}</div>` : ''}
-      ${p.ele || p.fee || p.openingHours ? `<div class="facts">${[p.ele ? `Elevation ${Math.round(p.ele)} m` : '', p.fee ? `Fee: ${esc(p.fee)}` : '', p.openingHours ? `Hours (OpenStreetMap): ${esc(p.openingHours)}` : ''].filter(Boolean).join(' · ')}</div>` : ''}
-      <div class="trustline"><span class="tdot t-${p.trust}"></span>${esc(p.trustWhy || '')}</div>
-      <div class="actions">
-        <button class="btn ${saved ? '' : 'ghost'}" data-save="${esc(p.id)}" data-insheet="1">${saved ? 'Saved' : 'Save'}</button>
-        <button class="btn ${done ? '' : 'ghost'}" data-done="${esc(p.id)}">${done ? 'Been ✓' : 'Mark as been'}</button>
+      ${p.aliases?.length ? `<p class="small muted" style="margin:12px 0 0">Also called ${p.aliases.slice(0, 3).map(esc).join(', ')}</p>` : ''}
+
+      ${days.length ? `<div class="block"><h3>This weekend there</h3><div class="wk">${days.map(({ d, w }) => {
+        const v = dayVerdict(w, p.primary);
+        return `<div class="cell">${wxIcon(w.code)}<div><b>${esc(d.label)}</b><div class="small muted">${esc(v.word)}, ${w.tmax}°, rain ${w.rainProb ?? '?'}%</div><div class="small muted">Sunrise ${esc(w.sunrise || '?')}, sunset ${esc(w.sunset || '?')}</div></div></div>`; }).join('')}</div></div>` : ''}
+
+      ${p.fits ? `<div class="block"><h3>Best time to go</h3>
+        <p>${p.best.length ? `Best from ${esc(monthRange(p.best))}.` : ''} ${p.inSeason ? '<strong>This month is one of the best.</strong>' : `${MON[nowMonth]} is ${p.fits[nowMonth] >= .55 ? 'fine' : 'not ideal'}.`}</p>
+        <div class="months" role="img" aria-label="${esc(`How good each month is. Best: ${monthRange(p.best)}.`)}">${p.fits.map((f, m) => `<i class="${p.best.includes(m + 1) ? 'best' : ''} ${m === nowMonth ? 'now' : ''}" style="height:${Math.max(10, Math.round(f * 100))}%"></i>`).join('')}</div>
+        <div class="mlabels" aria-hidden="true">${MON.map((m, i) => `<span class="${i === nowMonth ? 'now' : ''}">${m[0]}</span>`).join('')}</div>
+        <p class="small muted" style="margin-top:10px">${p.isFall ? 'Waterfalls run strongest in and just after the wettest months. ' : ''}Worked out from the last 3 years of local rain and heat: a rule of thumb, not a promise.</p></div>` : ''}
+
+      <div class="block"><h3>About</h3>
+        <p id="extract">${p.enwiki ? '<span class="muted">Loading the Wikipedia summary</span>' : ''}</p>
+        ${p.desc ? `<p class="muted">${esc(p.desc)}</p>` : ''}
+        ${p.ele || p.fee || p.openingHours ? `<p class="small muted">${[p.ele ? `Elevation ${Math.round(p.ele)} m` : '', p.fee ? `Entry fee: ${esc(p.fee)}` : '', p.openingHours ? `Hours on OpenStreetMap: ${esc(p.openingHours)}` : ''].filter(Boolean).join(' · ')}</p>` : ''}
+        <p class="small" style="display:flex;gap:8px;align-items:center;margin-top:10px"><span class="trust-dot t-${p.trust}" aria-hidden="true"></span><span class="muted">${esc(p.trustWhy || '')}</span></p>
       </div>
-      <a class="btn" style="width:100%;text-decoration:none" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}">Directions</a>
-      <div class="links">
-        <a class="chip" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${q}">Google Maps</a>
+
+      <div class="cta">
+        <button class="btn wide" data-plan="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M5 6h11l-2 3.5 2 3.5H5"/></svg>Plan a day around it</button>
+        <a class="btn quiet" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8z"/></svg>Directions</a>
+        <button class="btn quiet" data-share="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7"/></svg>Share</button>
+        <button class="btn quiet" data-save="${esc(p.id)}" aria-pressed="${saved}">${saved ? 'Saved' : 'Save'}</button>
+        <button class="btn quiet" data-done="${esc(p.id)}" aria-pressed="${done}">${done ? 'Been there' : 'Mark as been'}</button>
+      </div>
+      <div class="block"><h3>See more</h3><div class="links">
         <a class="chip" target="_blank" rel="noopener" href="https://www.instagram.com/explore/tags/${encodeURIComponent(tag)}/">Instagram</a>
         <a class="chip" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${q}">YouTube</a>
+        <a class="chip" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${q}">Google Maps reviews</a>
         ${p.enwiki ? `<a class="chip" target="_blank" rel="noopener" href="https://en.wikipedia.org/wiki/${encodeURIComponent(p.enwiki.replace(/ /g, '_'))}">Wikipedia</a>` : ''}
         ${p.osmUrl ? `<a class="chip" target="_blank" rel="noopener" href="${esc(p.osmUrl)}">OpenStreetMap</a>` : ''}
-      </div>
-    </div>`);
+      </div></div>
+    </div>`, 'place-title');
   if (p.enwiki) {
     try {
-      const r = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(p.enwiki.replace(/ /g, '_'))}`);
-      const j = await r.json();
-      const el = $('#extract'); if (el) el.textContent = j.extract || '';
-    } catch { const el = $('#extract'); if (el) el.textContent = ''; }
+      const j = await (await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(p.enwiki.replace(/ /g, '_'))}`)).json();
+      const el = $('#extract'); if (el) el.textContent = j.extract || 'Wikipedia has no summary for this place.';
+    } catch { const el = $('#extract'); if (el) el.textContent = 'The Wikipedia summary did not load. Check your connection.'; }
   }
 }
-const withDriveIfNeeded = p => (S.origin ? { ...p, crowKm: haversineKm(S.origin, p), driveMins: estimateMins(haversineKm(S.origin, p)) } : p);
 
-function openSheet(html) { $('#sheet').innerHTML = '<button class="close" data-act="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>' + html; $('#sheet').hidden = false; $('#sheetBack').hidden = false; $('#sheet').scrollTop = 0; }
-function closeSheet() { $('#sheet').hidden = true; $('#sheetBack').hidden = true; }
+// ---------- plan a day ----------
+function openPlan(id, date = S.day) {
+  const a = findPlace(id); if (!a) return;
+  const sky = S.fc ? dayFor(S.fc, a, date) : null;
+  const plan = planDay({ ...S.origin, label: S.mode === 'gps' ? 'home' : S.label.replace(/^Around /, '') }, a, S.places, { sunrise: sky?.sunrise, sunset: sky?.sunset, done: store.done() });
+  S.plan = { plan, id, date };
+  const d = S.days.find(x => x.date === date);
+  const extra = plan.stops.length - 1;
+  openSheet(`<div class="pad">
+    <h2 class="sheet-title" id="plan-title">A day at ${esc(a.name)}</h2>
+    <p class="lede">${extra ? `With ${extra} more ${extra > 1 ? 'stops' : 'stop'} nearby on the way back.` : 'Nothing else is close enough to add, so it is a simple there and back.'}</p>
+    ${S.fc ? `<div class="seg" role="group" aria-label="Which day">${S.days.map(x => { const w = dayFor(S.fc, a, x.date); return `<button data-planday="${x.date}" aria-pressed="${x.date === date}">${esc(x.label)}${w ? `, ${esc(dayVerdict(w, a.primary).word.toLowerCase())}` : ''}</button>`; }).join('')}</div>` : ''}
+    <ol class="timeline" aria-label="Plan for ${esc(d?.long || 'the day')}">${plan.steps.map(s => `<li class="${s.kind}"><time>${clock(s.t)}</time><span class="pin" aria-hidden="true"></span><div><b>${esc(s.title)}</b><span>${esc(s.detail || '')}</span></div></li>`).join('')}</ol>
+    <div class="cta">
+      <a class="btn wide" target="_blank" rel="noopener" href="${esc(mapsRoute(S.origin, plan.stops))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8z"/></svg>Open the route in Google Maps</a>
+      <button class="btn quiet wide" data-act="shareplan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7"/></svg>Send the plan</button>
+    </div>
+    <p class="note">Times use estimated drive times${sky ? " and that day's sunrise and sunset" : ''}. Check opening hours before you set off.</p>
+  </div>`, 'plan-title');
+}
 
-// ---------- plan for a place ----------
+// ---------- share ----------
+async function share(title, text, url) {
+  try {
+    if (navigator.share) { await navigator.share({ title, text, url }); return; }
+    await navigator.clipboard.writeText([text, url].filter(Boolean).join('\n'));
+    announce('Copied, ready to paste');
+  } catch (e) { if (e?.name !== 'AbortError') announce('Sharing is not available here'); }
+}
+
+// ---------- choose where from ----------
 function askPlace(msg) {
-  openSheet(`<div class="grab"></div><div class="search">
-    <h3 style="font-family:Fraunces,serif;font-size:22px;margin:6px 0 4px">Where from?</h3>
+  const recent = store.getPref('recent') || [];
+  openSheet(`<div class="pad search">
+    <h2 class="sheet-title" id="where-title">Where from?</h2>
     <p class="lede">${esc(msg || 'Use where you are now, or plan ahead for any place in the world.')}</p>
-    <button class="btn" style="width:100%;margin-bottom:12px" data-act="locate">Use my location</button>
-    <input id="q" type="search" placeholder="A city, town or hotel…" autocomplete="off" enterkeyhint="search">
-    <div id="results"></div></div>`);
-  setTimeout(() => $('#q')?.focus(), 100);
+    <button class="btn" style="width:100%" data-act="locate"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Use my location</button>
+    <label class="field" style="display:block"><span>Or search for a place</span>
+      <input id="q" type="search" placeholder="A city, town or hotel" autocomplete="off" enterkeyhint="search" aria-describedby="results-note"></label>
+    <p class="sr" id="results-note">Results appear below as you type.</p>
+    <div id="results" role="list"></div>
+    ${recent.length ? `<h3 class="sec" style="font-size:1.05rem">Recent</h3>${recent.map((r, i) => `<button class="result" data-recent="${i}">${esc(r.label)}</button>`).join('')}` : ''}
+  </div>`, 'where-title');
 }
 
 let searchTimer;
-async function search(q) {
+function search(q) {
   clearTimeout(searchTimer);
   if (q.trim().length < 3) { $('#results').innerHTML = ''; return; }
   searchTimer = setTimeout(async () => {
     try {
-      const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=en&q=${encodeURIComponent(q)}`);
-      const res = await r.json();
-      $('#results').innerHTML = res.map((x, i) => `<button class="result" data-pick="${i}">${esc(x.name || x.display_name.split(',')[0])}<small>${esc(x.display_name)}</small></button>`).join('') || '<p class="lede">No match.</p>';
+      const res = await (await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=en&q=${encodeURIComponent(q)}`)).json();
       S.results = res;
-    } catch { $('#results').innerHTML = '<p class="lede">Search is unavailable right now.</p>'; }
+      $('#results').innerHTML = res.map((x, i) => `<div role="listitem"><button class="result" data-pick="${i}">${esc(x.name || x.display_name.split(',')[0])}<small>${esc(x.display_name)}</small></button></div>`).join('') || '<p class="lede">No place by that name. Try a nearby town.</p>';
+      announce(`${res.length} results`, false);
+    } catch { $('#results').innerHTML = '<p class="lede">Search is not reachable right now. Check your connection.</p>'; }
   }, 450);
 }
 
+function goTo(lat, lng, name) {
+  closeSheet(); S.mode = 'place'; S.placeName = name;
+  const recent = (store.getPref('recent') || []).filter(r => r.label !== `Around ${name}`);
+  recent.unshift({ label: `Around ${name}`, lat, lng, name }); store.setPref('recent', recent.slice(0, 5));
+  setOrigin({ lat, lng }, `Around ${name}`);
+}
+
+// ---------- settings ----------
+function openSettings() {
+  const s = store.getPref('display') || {};
+  const seg = (key, label, opts, cur) => `<div class="seg" role="group" aria-label="${label}">${opts.map(([v, n]) => `<button data-set="${key}:${v}" aria-pressed="${(cur || opts[0][0]) === v}">${n}</button>`).join('')}</div>`;
+  openSheet(`<div class="pad">
+    <h2 class="sheet-title" id="set-title">Display</h2>
+    <div class="field"><span>Appearance</span>${seg('theme', 'Appearance', [['auto', 'Match phone'], ['dark', 'Dark'], ['light', 'Light']], s.theme)}</div>
+    <div class="field"><span>Text size</span>${seg('text', 'Text size', [['standard', 'Standard'], ['large', 'Large'], ['largest', 'Largest']], s.text)}</div>
+    <div class="field"><span>Motion</span>${seg('motion', 'Motion', [['auto', 'Match phone'], ['reduce', 'Reduce']], s.motion)}</div>
+    <div class="block" style="margin-top:18px"><h3>Saved areas</h3><p class="muted small">Areas you have looked at stay on this phone for 30 days so they open instantly. Clearing them makes the next visit scan again; your Saved and Been lists stay.</p>
+      <button class="btn quiet" data-act="clear">Clear saved areas</button></div>
+    <div class="block"><h3>Where the data comes from</h3><p class="muted small">Places: OpenStreetMap contributors and Wikidata. Photos: Wikimedia Commons. Summaries: Wikipedia. Weather and climate: Open-Meteo. Place search: Nominatim. Map: CARTO. Your location stays on this phone.</p></div>
+  </div>`, 'set-title');
+}
+function applyDisplay() {
+  const s = store.getPref('display') || {}, el = document.documentElement;
+  if (s.theme && s.theme !== 'auto') el.dataset.theme = s.theme; else delete el.dataset.theme;
+  if (s.text && s.text !== 'standard') el.dataset.text = s.text; else delete el.dataset.text;
+  if (s.motion === 'reduce') el.dataset.motion = 'reduce'; else delete el.dataset.motion;
+}
+const reduced = () => document.documentElement.dataset.motion === 'reduce' || matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 // ---------- events ----------
+function setView(v) {
+  S.view = v;
+  document.querySelectorAll('.tab').forEach(b => { if (b.dataset.tab === v) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  document.querySelectorAll('.view').forEach(x => { x.hidden = x.dataset.view !== v; });
+  renderAll();
+}
+
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-tab],[data-cat],[data-band],[data-hidden],[data-sort],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick]');
+  const svg = e.target.closest('.dial-svg');
+  if (svg) {
+    const b = bandAt(svg, e.clientX, e.clientY);
+    if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every drive time' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
+    return;
+  }
+  const t = e.target.closest('[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-planday],[data-share],[data-recent],[data-set]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
-  if (d.tab) { S.view = d.tab; document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.tab === d.tab)); document.querySelectorAll('.view').forEach(v => { v.hidden = v.dataset.view !== d.tab; }); renderAll(); return; }
-  if (d.cat) { S.cat = d.cat; S.shown = 40; renderAll(); return; }
-  if (d.band) { S.band = d.band; S.shown = 40; renderAll(); return; }
-  if (d.hidden) { S.hiddenOnly = !S.hiddenOnly; S.shown = 40; renderAll(); return; }
-  if (d.sort) { S.sort = d.sort; S.shown = 40; renderAll(); return; }
-  if (d.more) { S.shown += 40; renderAll(); return; }
-  if (d.save) { e.stopPropagation(); const p = findPlace(d.save); if (p) store.toggleSaved(p.id, slim([p])[0]); renderAll(); if (d.insheet) openPlace(d.save); return; }
-  if (d.done) { const p = findPlace(d.done); if (p) store.toggleDone(p.id, slim([p])[0]); renderAll(); openPlace(d.done); return; }
-  if (d.open) { openPlace(d.open); return; }
-  if (d.act === 'close') { closeSheet(); return; }
-  if (d.act === 'locate') { closeSheet(); locate(); return; }
-  if (d.act === 'search') { askPlace(); return; }
-  if (d.pick) {
-    const x = S.results?.[Number(d.pick)]; if (!x) return;
-    closeSheet(); S.mode = 'place'; S.mapFitted = false;
-    setOrigin({ lat: Number(x.lat), lng: Number(x.lon) }, `Around ${x.name || x.display_name.split(',')[0]}`, '');
+  if (d.tab) return setView(d.tab);
+  if (d.cat) { S.cat = d.cat; S.shown = 30; return renderAll(); }
+  if (d.band) { S.band = S.band === d.band ? 'all' : d.band; S.shown = 30; return renderAll(); }
+  if (d.toggle) { S[d.toggle] = !S[d.toggle]; S.shown = 30; return renderAll(); }
+  if (d.more) { S.shown += 30; return renderAll(); }
+  if (d.day) { S.day = d.day; decorate(); return renderAll(); }
+  if (d.save) {
+    e.stopPropagation();
+    const p = findPlace(d.save); if (!p) return;
+    store.toggleSaved(p.id, slim([p])[0]);
+    const on = !!store.saved()[p.id];
+    announce(on ? `Saved ${p.name}` : `Removed ${p.name} from Saved`);
+    if ($('#sheet').contains(t)) { t.setAttribute('aria-pressed', on); t.textContent = on ? 'Saved' : 'Save'; }
+    return renderAll();
+  }
+  if (d.done) {
+    const p = findPlace(d.done); if (!p) return;
+    store.toggleDone(p.id, slim([p])[0]);
+    const on = !!store.done()[p.id];
+    announce(on ? `Marked ${p.name} as been` : `Unmarked ${p.name}`);
+    t.setAttribute('aria-pressed', on); t.textContent = on ? 'Been there' : 'Mark as been';
+    return renderAll();
+  }
+  if (d.open) return openPlace(d.open);
+  if (d.plan) return openPlan(d.plan);
+  if (d.planday) return openPlan(S.plan.id, d.planday);
+  if (d.share) { const p = findPlace(d.share); return share(p.name, `${p.name}: ${CAT_NAME[p.primary]}, about ${fmtMins(p.driveMins)} away. Found with Radius.`, `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`); }
+  if (d.recent) { const r = (store.getPref('recent') || [])[Number(d.recent)]; if (r) goTo(r.lat, r.lng, r.name); return; }
+  if (d.pick) { const x = S.results?.[Number(d.pick)]; if (x) goTo(Number(x.lat), Number(x.lon), x.name || x.display_name.split(',')[0]); return; }
+  if (d.set) {
+    const [k, v] = d.set.split(':'); const s = store.getPref('display') || {}; s[k] = v; store.setPref('display', s); applyDisplay();
+    t.parentElement.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === t));
+    if (k === 'theme') S.tileStyle = null;
+    return renderAll();
+  }
+  if (d.act === 'close') return closeSheet();
+  if (d.act === 'locate') { closeSheet(); S.placeName = null; return locate(); }
+  if (d.act === 'search') return askPlace();
+  if (d.act === 'settings') return openSettings();
+  if (d.act === 'shareplan' && S.plan) { const day = S.days.find(x => x.date === S.plan.date); return share('Day out', planText(S.plan.plan, day?.long), mapsRoute(S.origin, S.plan.plan.stops)); }
+  if (d.act === 'clear') { store.clearAreas().then(() => announce('Saved areas cleared')); }
+});
+document.addEventListener('change', e => { if (e.target.dataset.sort) { S.sort = e.target.value; S.shown = 30; renderAll(); } });
+document.addEventListener('input', e => { if (e.target.id === 'q') search(e.target.value); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeSheet();
+  if (e.key === 'Tab' && !$('#sheet').hidden) { // keep focus inside the open sheet
+    const f = [...$('#sheet').querySelectorAll('button, a[href], input, select')].filter(x => !x.disabled && x.offsetParent !== null);
+    if (!f.length) return;
+    if (e.shiftKey && (document.activeElement === f[0] || !$('#sheet').contains(document.activeElement))) { e.preventDefault(); f.at(-1).focus(); }
+    else if (!e.shiftKey && document.activeElement === f.at(-1)) { e.preventDefault(); f[0].focus(); }
   }
 });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); if (e.key === 'Enter' && e.target.closest?.('.card')) e.target.click(); });
-document.addEventListener('input', e => { if (e.target.id === 'q') search(e.target.value); });
 $('#where').addEventListener('click', () => askPlace());
+matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => { S.tileStyle = null; renderAll(); });
 
 // ---------- start ----------
 (async () => {
   const last = store.getPref('last');
-  if (last?.mode === 'place') { S.mode = 'place'; setOrigin(last.origin, last.label, ''); }
+  if (last?.mode === 'place') { S.mode = 'place'; S.placeName = last.label.replace(/^Around /, ''); setOrigin(last.origin, last.label); }
   else locate();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
