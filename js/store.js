@@ -43,3 +43,7 @@ export async function clearAreas() {
   const d = await db(); if (!d) return;
   return new Promise(res => { const tx = d.transaction('areas', 'readwrite'); tx.objectStore('areas').clear(); tx.oncomplete = res; tx.onerror = res; });
 }
+export async function deleteArea(key) {
+  const d = await db(); if (!d) return;
+  return new Promise(res => { const tx = d.transaction('areas', 'readwrite'); tx.objectStore('areas').delete(key); tx.oncomplete = res; tx.onerror = res; });
+}

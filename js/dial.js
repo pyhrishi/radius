@@ -12,7 +12,7 @@ export const bandOf = mins => BANDS.find(b => mins >= b.min && mins < b.max)?.id
 const C = 180, R = 158, MAX = 270;
 const rOf = mins => 26 + (Math.min(mins, MAX) / MAX) * (R - 26);
 
-export function dialSvg({ places, band, cityName, doneIds, animate }) {
+export function dialSvg({ places, band, cityName, doneIds, animate, scanning }) {
   const ring = (mins, cls) => `<circle class="${cls}" cx="${C}" cy="${C}" r="${rOf(mins).toFixed(1)}"/>`;
   const contours = [30, 90, 150, 210, 240].map(m => ring(m, 'contour')).join('');
   const sel = BANDS.find(b => b.id === band);
@@ -40,6 +40,7 @@ export function dialSvg({ places, band, cityName, doneIds, animate }) {
     <path class="tick" d="M${C} ${C - R - 2}v-8"/><text class="north" x="${C}" y="${C - R - 14}" text-anchor="middle">N</text>
     ${labels}
     ${dots}
+    ${scanning ? `<g class="sweep"><path d="M${C} ${C}L${C} ${C - R}A${R} ${R} 0 0 1 ${(C + R * Math.sin(Math.PI / 6)).toFixed(1)} ${(C - R * Math.cos(Math.PI / 6)).toFixed(1)}Z" class="sweep-fill"/><path d="M${C} ${C}L${C} ${C - R}" class="sweep-line"/></g>` : ''}
     <circle class="you-halo" cx="${C}" cy="${C}" r="9"/><circle class="you" cx="${C}" cy="${C}" r="4.5"/>
     ${cityName ? `<text class="city-label" x="${C}" y="${C + 22}" text-anchor="middle">${cityName}</text>` : ''}
   </svg>`;

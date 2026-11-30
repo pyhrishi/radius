@@ -60,6 +60,7 @@ const S = {
   origin: null, label: '', mode: 'gps', places: [], city: null, building: false, key: null, firstPaint: true,
   view: 'discover', cat: 'all', band: 'all', lesser: false, inSeason: false, dry: false, sort: 'near', shown: 30,
   fc: null, climate: null, days: weekendDates(), day: null, map: null, results: null, lastFocus: null,
+  locating: false, steps: null, skyState: 'idle', scanError: null,
 };
 S.day = S.days[0].date;
 
@@ -79,14 +80,16 @@ function setStatus(pct, text) {
 
 // ---------- location ----------
 function locate() {
-  S.mode = 'gps';
-  setWhere('Finding you', 'Allow location to see what is around you');
-  if (!('geolocation' in navigator)) return askPlace('This browser cannot share your location. Pick a place instead.');
+  S.mode = 'gps'; S.locating = true;
+  setWhere('Finding you', 'Allow location when your phone asks');
+  renderAll();
+  if (!('geolocation' in navigator)) { S.locating = false; renderAll(); return askPlace('This browser cannot share your location. Pick a place instead.'); }
   navigator.geolocation.getCurrentPosition(pos => {
+    S.locating = false;
     const o = { lat: pos.coords.latitude, lng: pos.coords.longitude };
     setOrigin(o, 'Near you');
     reverseName(o).then(n => { if (n && S.mode === 'gps') { S.placeName = n; S.label = `Near ${n}`; renderWhere(); } });
-  }, () => askPlace('Location is off for Radius. Turn it on in your phone settings, or pick a place instead.'), { timeout: 15000, maximumAge: 600000 });
+  }, () => { S.locating = false; setWhere('Location is off', 'Pick a place to start from'); renderAll(); askPlace('Location is off for Radius. Turn it on in your phone settings, or pick a place instead.'); }, { timeout: 15000, maximumAge: 600000 });
 }
 
 async function reverseName(o) {
@@ -130,9 +133,11 @@ function applyArea(a) {
 }
 
 async function build(o) {
-  S.building = true; S.abort = new AbortController();
+  S.building = true; S.abort = new AbortController(); S.scanError = null;
+  S.steps = { city: 'active', wd: 'active', osm: 'wait', osmDone: 0, osmTotal: 0, sky: 'wait' };
   const signal = S.abort.signal, where = S.placeName || S.label.replace(/^(Near|Around) /, '');
-  setStatus(3, `Scanning around ${where}. First places in a few seconds, the full scan takes 1 to 2 minutes.`);
+  let lastErrors = [];
+  setStatus(0, null); // the scan screen explains progress until the first places arrive
   renderAll();
   let lastRender = 0, skyStarted = false;
   try {
@@ -140,20 +145,27 @@ async function build(o) {
       signal,
       onUpdate: st => {
         if (signal.aborted) return;
-        S.places = st.places; S.city = st.city;
+        S.places = st.places; S.city = st.city; lastErrors = st.errors || [];
+        S.steps.city = 'done'; S.steps.wd = 'done';
+        S.steps.osm = st.phase === 'done' ? 'done' : 'active'; S.steps.osmDone = Math.max(0, st.done - 2); S.steps.osmTotal = st.total - 2;
         decorate();
         const pct = Math.round((st.done / st.total) * 100);
-        if (st.phase !== 'done') setStatus(pct, `${st.places.length} places so far · scanning OpenStreetMap, ${pct}%`);
+        if (st.phase !== 'done' && st.places.length) setStatus(pct, `${st.places.length} places so far · still scanning, ${pct}%`);
+        const cn = document.getElementById('countNum'); if (cn) cn.textContent = st.places.length;
         renderWhere();
         if (!skyStarted && st.places.length) { skyStarted = true; loadSky(); }
         const now = Date.now();
-        if (st.phase !== 'osm' || now - lastRender > 2500) { lastRender = now; renderAll(); }
+        if (st.phase !== 'osm' || now - lastRender > 1500) { lastRender = now; renderAll(); }
         store.putArea(S.key, { places: slim(st.places), city: st.city, origin: o, savedAt: Date.now(), partial: st.phase !== 'done' });
       },
     });
   } catch (e) { console.error(e); }
   if (signal.aborted) return;
   S.building = false; setStatus(0, null);
+  if (!S.places.length) {
+    S.scanError = lastErrors.length ? 'The map services did not answer. This usually means a weak connection or that the free service is busy.' : 'No places came back for this area.';
+    store.deleteArea(S.key); renderAll(); return;
+  }
   announce(`Found ${S.places.length} places within a day's drive`, false);
   await loadSky(true);
   renderAll();
@@ -168,6 +180,8 @@ const slim = ps => ps.map(p => ({
 // ---------- weather & season ----------
 async function loadSky(refresh = false) {
   const key = S.key;
+  if (S.steps) S.steps.sky = 'active';
+  S.skyState = 'loading'; if (!S.fc) renderAll();
   try {
     if (!S.climate) {
       const cached = store.getPref('climate:' + key);
@@ -175,7 +189,9 @@ async function loadSky(refresh = false) {
       if (!cached) store.setPref('climate:' + key, S.climate);
     }
     if (!S.fc || refresh) S.fc = await fetchForecast([S.origin, ...S.places]);
-  } catch (e) { console.warn('weather', e); }
+    S.skyState = 'done';
+  } catch (e) { console.warn('weather', e); S.skyState = 'error'; }
+  if (S.steps) S.steps.sky = S.skyState === 'error' ? 'error' : 'done';
   if (key !== S.key) return;
   decorate(); renderAll();
 }
@@ -226,11 +242,12 @@ function picks() {
 function renderDiscover() {
   const v = $('#view-discover');
   const keepScroll = v.scrollTop;
+  if (!S.origin && S.locating) { v.innerHTML = locatingHtml(); return; }
   if (!S.origin) { v.innerHTML = emptyHtml('Where do you start from?', 'Radius shows what is worth a day out around a place: where you are now, or anywhere you are about to visit.', true); return; }
   if (!S.places.length) {
-    v.innerHTML = S.building
-      ? `<div class="dial" aria-hidden="true" style="margin-top:20px">${dialSvg({ places: [], band: null, cityName: '', doneIds: {}, animate: !reduced() })}</div><p class="lede" style="text-align:center">Reading Wikidata and OpenStreetMap for everything within a day's drive.</p>`
-      : emptyHtml('Nothing found here yet', 'No places came back for this area. Check your connection, then pick the place again.', true);
+    v.innerHTML = S.building ? scanHtml()
+      : S.scanError ? errorHtml('Could not scan this area', S.scanError, 'retry', 'Try again')
+      : emptyHtml('Nothing found here yet', 'No places came back for this area. Check your connection, then try again.', true);
     return;
   }
   const done = store.done(), saved = store.saved();
@@ -244,12 +261,15 @@ function renderDiscover() {
 
   v.innerHTML = `
   <section aria-labelledby="dial-h">
-    <h1 class="dial-count" id="dial-h">${S.places.length}<small>places from 20 km to 4.5 hours around ${esc(where)}. Each dot is one, placed by direction and drive time. ${lesser} of them are barely on Wikipedia.</small></h1>
+    <h1 class="dial-count" id="dial-h"><span id="countNum">${S.places.length}</span><small>places from 20 km to 4.5 hours around ${esc(where)}. Each dot is one, placed by direction and drive time. ${lesser} of them are barely on Wikipedia.</small></h1>
     <div class="dial">${dialSvg({ places: S.places, band: S.band === 'all' ? null : S.band, cityName: esc(S.city?.name || ''), doneIds: done, animate })}</div>
     <div class="bands" role="group" aria-label="Filter by drive time">${BANDS.map(b =>
       `<button class="band" data-band="${b.id}" aria-pressed="${S.band === b.id}"><b>${bandCount[b.id]}</b><span>${b.label}</span></button>`).join('')}</div>
   </section>
 
+  ${!S.fc && S.skyState === 'loading' ? `<section aria-labelledby="wk-h" aria-busy="true"><h2 class="sec" id="wk-h">This weekend</h2><p class="sec-note">Getting the forecast for where the places are</p>
+    <div class="weekend">${S.days.map(() => '<div class="day skel-card"><span class="skel skel-icon"></span><span class="skel skel-line w60"></span><span class="skel skel-line w80"></span><span class="skel skel-line w40"></span></div>').join('')}</div></section>` : ''}
+  ${!S.fc && S.skyState === 'error' ? `<section aria-labelledby="wk-h"><h2 class="sec" id="wk-h">This weekend</h2><div class="inline-error"><p>The weather service did not answer, so picks ignore the forecast for now.</p><button class="btn quiet" data-act="retrysky">Try the forecast again</button></div></section>` : ''}
   ${S.fc ? `<section aria-labelledby="wk-h"><h2 class="sec" id="wk-h">This weekend</h2>
     <p class="sec-note">Weather where the places are, not where you are. Pick a day to plan around it.</p>
     <div class="weekend" role="group" aria-label="Choose a day">${S.days.map(d => {
@@ -279,15 +299,53 @@ function renderDiscover() {
       </select></label></div>
     <ul class="list">${list.slice(0, S.shown).map(p => rowHtml(p, saved, done)).join('') || '<li class="empty">Nothing matches these filters. Clear one to see more.</li>'}</ul>
     ${list.length > S.shown ? `<button class="more" data-more="1">Show ${Math.min(30, list.length - S.shown)} more</button>` : ''}
+    ${S.building ? `<div class="still" role="status"><span class="spinner" aria-hidden="true"></span>Still scanning: more places will appear here</div>${skelRows(2)}` : ''}
   </section>
   <p class="note">Places come from OpenStreetMap and Wikidata; weather from Open-Meteo. Drive times are estimates. A green dot means two sources agree, yellow means likely, an empty ring means one source only, so check before you go.</p>`;
   v.scrollTop = keepScroll;
 }
 
+/** Photo with a shimmer until it loads; the contour art underneath shows if it fails. */
+function media(p, url, size) {
+  return `<div class="media${url ? '' : ' loaded'}">${contourArt(p, size)}${url ? `<img src="${esc(url)}" alt="" loading="lazy" decoding="async" onload="this.parentNode.classList.add('loaded')" onerror="this.parentNode.classList.add('loaded');this.remove()">` : ''}</div>`;
+}
+const skelRows = n => `<ul class="list" aria-hidden="true">${Array.from({ length: n }, () => '<li class="row skel-row"><span class="skel skel-thumb"></span><span><span class="skel skel-line w80"></span><span class="skel skel-line w50"></span></span><span></span></li>').join('')}</ul>`;
+
+function locatingHtml() {
+  return `<div class="locating" role="status" aria-live="polite">
+    <div class="pulse" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
+    <h1 class="scan-title">Finding where you are</h1>
+    <p class="lede">Allow location when your phone asks. Radius uses it only to measure distances, and it stays on this phone.</p>
+    <button class="btn quiet" data-act="search">Pick a place instead</button></div>`;
+}
+
+function scanHtml() {
+  const st = S.steps || {}, where = S.placeName || S.label.replace(/^(Near|Around) /, '');
+  const step = (state, label, detail) => `<li class="step ${state}"><span class="step-mark" aria-hidden="true">${state === 'done' ? '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' : state === 'active' ? '<span class="spinner"></span>' : '<i></i>'}</span>
+    <span><b>${label}</b>${detail ? `<span>${detail}</span>` : ''}</span><span class="sr">${state === 'done' ? 'done' : state === 'active' ? 'in progress' : 'waiting'}</span></li>`;
+  return `<section class="scan" aria-labelledby="scan-h" aria-busy="true">
+    <div class="dial scanning" aria-hidden="true">${dialSvg({ places: [], band: null, cityName: '', doneIds: {}, animate: false, scanning: true })}</div>
+    <h1 class="scan-title" id="scan-h">Looking around ${esc(where)}</h1>
+    <p class="lede">The first scan of an area takes 1 to 2 minutes. After that it opens instantly.</p>
+    <ol class="steps">
+      ${step(st.city || 'active', 'Finding the city you are in', 'So Radius can skip it')}
+      ${step(st.wd || 'active', 'Reading Wikidata', 'Well-known places, photos and Wikipedia links')}
+      ${step(st.osm || 'wait', 'Scanning OpenStreetMap', st.osmTotal ? `Ring by ring, nearest first: ${st.osmDone} of ${st.osmTotal} sections` : 'Peaks, falls, forts and reserves, ring by ring')}
+      ${step(st.sky || 'wait', 'Checking weather and seasons', 'The weekend forecast and 3 years of local climate')}
+    </ol>
+    ${skelRows(3)}
+  </section>`;
+}
+
+function errorHtml(title, text, act, label) {
+  return `<div class="empty" role="alert"><svg viewBox="0 0 24 24" width="56" height="56" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="var(--moss)" stroke-dasharray="1.5 3"/><path d="M12 7v6M12 16.5v.5" stroke="var(--amber)" stroke-width="2" stroke-linecap="round"/></svg>
+    <h2>${esc(title)}</h2><p>${esc(text)}</p><div class="acts"><button class="btn" data-act="${act}">${esc(label)}</button><button class="btn quiet" data-act="search">Pick another place</button></div></div>`;
+}
+
 function pickHtml(p) {
   const ph = photo(p, 700);
   return `<button class="pick" data-open="${esc(p.id)}" aria-label="${esc(`${p.name}, ${CAT_NAME[p.primary]}, ${fmtMins(p.driveMins)} ${DIRWORD[p.dir] || ''}${p.inSeason ? ', in season' : ''}${p.verdict ? ', ' + p.verdict.word : ''}`)}">
-    ${ph ? `<div class="ph" style="background-image:url('${esc(ph)}')"></div>` : contourArt(p)}
+    ${media(p, ph, 400)}
     <div class="shade"></div>
     <div class="tags">${p.inSeason ? '<span class="tag season">In season</span>' : ''}${p.verdict ? `<span class="tag">${esc(p.verdict.word)}${p.wx ? `, ${p.wx.tmax}°` : ''}</span>` : ''}</div>
     <div class="meta"><div class="t">${esc(p.name)}</div><div class="s">${esc(CAT_NAME[p.primary])} · ${fmtMins(p.driveMins)} ${esc(DIRWORD[p.dir] || '')}</div></div>
@@ -298,7 +356,7 @@ function rowHtml(p, saved, done) {
   const ph = photo(p, 180);
   const fame = FAME[p.gemLabel];
   return `<li class="row">
-    <div class="thumb" style="${ph ? `background-image:url('${esc(ph)}')` : ''}">${ph ? '' : contourArt(p, 120) + `<svg class="ico" viewBox="0 0 24 24" style="stroke:var(--c-${p.primary})" aria-hidden="true">${ICON[p.primary] || ICON.hills}</svg>`}</div>
+    <div class="thumb">${media(p, ph, 120)}${ph ? '' : `<svg class="ico" viewBox="0 0 24 24" style="stroke:var(--c-${p.primary})" aria-hidden="true">${ICON[p.primary] || ICON.hills}</svg>`}</div>
     <div class="body">
       <button class="open" data-open="${esc(p.id)}"><span class="sr">${esc(p.name)}, ${esc(CAT_NAME[p.primary])}, ${fmtMins(p.driveMins)} ${esc(DIRWORD[p.dir] || '')}. ${esc(trustWord(p.trust))}.</span></button>
       <div class="name" aria-hidden="true">${esc(p.name)}</div>
@@ -357,7 +415,11 @@ function renderMap() {
   }
   if (S.tileStyle !== style) {
     S.tiles?.remove();
+    $('#mapLoading').hidden = false;
     S.tiles = L.tileLayer(`https://{s}.basemaps.cartocdn.com/${style}/{z}/{x}/{y}{r}.png`, { subdomains: 'abcd', maxZoom: 18, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/attributions">CARTO</a>' }).addTo(S.map);
+    S.tiles.on('load', () => { $('#mapLoading').hidden = true; });
+    S.tiles.on('loading', () => { $('#mapLoading').hidden = false; });
+    setTimeout(() => { $('#mapLoading').hidden = true; }, 12000);
     S.tileStyle = style;
   }
   setTimeout(() => S.map.invalidateSize(), 60);
@@ -426,8 +488,8 @@ async function openPlace(id) {
   const tag = p.name.toLowerCase().replace(/[^a-z0-9]/g, '');
   const days = S.fc ? S.days.map(d => ({ d, w: dayFor(S.fc, p, d.date) })).filter(x => x.w) : [];
   openSheet(`
-    <div class="hero${ph ? '' : ' noimg'}" style="${ph ? `background-image:url('${esc(ph)}')` : ''}">
-      ${ph ? '' : contourArt(p, 600)}
+    <div class="hero${ph ? '' : ' noimg'}">
+      ${media(p, ph, 600)}
       ${ph ? `<a class="credit" href="https://commons.wikimedia.org/wiki/File:${esc(decodeURIComponent(p.image.split('/').pop()))}" target="_blank" rel="noopener">Photo: Wikimedia Commons</a>` : ''}
       <div class="shade"></div>
       <div class="ttl"><div class="kicker">${catIcon(p.primary)}<span>${esc(CAT_NAME[p.primary])}${p.cats.length > 1 ? `, ${p.cats.slice(1, 3).map(c => esc(CAT_NAME[c].toLowerCase())).join(', ')}` : ''}</span></div>
@@ -452,7 +514,7 @@ async function openPlace(id) {
         <p class="small muted" style="margin-top:10px">${p.isFall ? 'Waterfalls run strongest in and just after the wettest months. ' : ''}Worked out from the last 3 years of local rain and heat: a rule of thumb, not a promise.</p></div>` : ''}
 
       <div class="block"><h3>About</h3>
-        <p id="extract">${p.enwiki ? '<span class="muted">Loading the Wikipedia summary</span>' : ''}</p>
+        <div id="extract" aria-busy="${!!p.enwiki}">${p.enwiki ? '<span class="sr">Loading the Wikipedia summary</span><span class="skel skel-line w100" aria-hidden="true"></span><span class="skel skel-line w90" aria-hidden="true"></span><span class="skel skel-line w70" aria-hidden="true"></span>' : ''}</div>
         ${p.desc ? `<p class="muted">${esc(p.desc)}</p>` : ''}
         ${p.ele || p.fee || p.openingHours ? `<p class="small muted">${[p.ele ? `Elevation ${Math.round(p.ele)} m` : '', p.fee ? `Entry fee: ${esc(p.fee)}` : '', p.openingHours ? `Hours on OpenStreetMap: ${esc(p.openingHours)}` : ''].filter(Boolean).join(' · ')}</p>` : ''}
         <p class="small" style="display:flex;gap:8px;align-items:center;margin-top:10px"><span class="trust-dot t-${p.trust}" aria-hidden="true"></span><span class="muted">${esc(p.trustWhy || '')}</span></p>
@@ -476,8 +538,8 @@ async function openPlace(id) {
   if (p.enwiki) {
     try {
       const j = await (await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(p.enwiki.replace(/ /g, '_'))}`)).json();
-      const el = $('#extract'); if (el) el.textContent = j.extract || 'Wikipedia has no summary for this place.';
-    } catch { const el = $('#extract'); if (el) el.textContent = 'The Wikipedia summary did not load. Check your connection.'; }
+      const el = $('#extract'); if (el) { el.innerHTML = `<p>${esc(j.extract || 'Wikipedia has no summary for this place.')}</p>`; el.setAttribute('aria-busy', 'false'); }
+    } catch { const el = $('#extract'); if (el) { el.innerHTML = '<p class="muted">The Wikipedia summary did not load. Check your connection.</p>'; el.setAttribute('aria-busy', 'false'); } }
   }
 }
 
@@ -522,6 +584,7 @@ function askPlace(msg) {
       <input id="q" type="search" placeholder="A city, town or hotel" autocomplete="off" enterkeyhint="search" aria-describedby="results-note"></label>
     <p class="sr" id="results-note">Results appear below as you type.</p>
     <div id="results" role="list"></div>
+    ${S.origin && !S.building ? `<button class="result" data-act="rescan"><b>Scan this area again</b><small>Fetch the latest places for ${esc(S.label.replace(/^(Near|Around) /, ''))}</small></button>` : ''}
     ${recent.length ? `<h3 class="sec" style="font-size:1.05rem">Recent</h3>${recent.map((r, i) => `<button class="result" data-recent="${i}">${esc(r.label)}</button>`).join('')}` : ''}
   </div>`, 'where-title');
 }
@@ -530,6 +593,7 @@ let searchTimer;
 function search(q) {
   clearTimeout(searchTimer);
   if (q.trim().length < 3) { $('#results').innerHTML = ''; return; }
+  $('#results').innerHTML = '<div class="searching" role="status"><span class="spinner" aria-hidden="true"></span>Searching</div>';
   searchTimer = setTimeout(async () => {
     try {
       const res = await (await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=en&q=${encodeURIComponent(q)}`)).json();
@@ -627,6 +691,8 @@ document.addEventListener('click', e => {
   if (d.act === 'search') return askPlace();
   if (d.act === 'settings') return openSettings();
   if (d.act === 'shareplan' && S.plan) { const day = S.days.find(x => x.date === S.plan.date); return share('Day out', planText(S.plan.plan, day?.long), mapsRoute(S.origin, S.plan.plan.stops)); }
+  if (d.act === 'retry' || d.act === 'rescan') { closeSheet(); S.scanError = null; store.deleteArea(S.key).then(() => { S.places = []; build(S.origin); }); return; }
+  if (d.act === 'retrysky') { S.skyState = 'idle'; return loadSky(true); }
   if (d.act === 'clear') { store.clearAreas().then(() => announce('Saved areas cleared')); }
 });
 document.addEventListener('change', e => { if (e.target.dataset.sort) { S.sort = e.target.value; S.shown = 30; renderAll(); } });
