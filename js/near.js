@@ -55,21 +55,23 @@ export function dayLine(day) {
   return line;
 }
 
-/** Named places to eat within 5 km. Uses GET to avoid cross-origin POST preflight failures on mobile browsers. */
+/** Named food places around a destination. Public Overpass endpoints can be slow, so use a generous timeout and independent mirrors. */
 export async function foodNear(p) {
   const lat = Number(p?.lat), lng = Number(p?.lng);
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return [];
   const k = cell({ lat, lng }), hit = foodMem.get(k);
-  if (hit && Date.now() - hit.at < 10 * 60e3) return hit.v;
-  const q = '[out:json][timeout:20];(nwr(around:5000,' + lat.toFixed(5) + ',' + lng.toFixed(5) + ')["amenity"~"^(restaurant|cafe|fast_food|food_court|ice_cream)$"]["name"];);out center tags 80;';
-  const bases = ['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter','https://overpass.private.coffee/api/interpreter'];
+  if (hit && Date.now() - hit.at < 5 * 60e3) return hit.v;
+  const around = 'around:10000,' + lat.toFixed(5) + ',' + lng.toFixed(5);
+  const q = '[out:json][timeout:25];(nwr(' + around + ')["amenity"~"^(restaurant|cafe|fast_food|food_court|ice_cream|biergarten)$"]["name"];);out center tags;';
+  const bases = ['https://overpass.kumi.systems/api/interpreter','https://overpass-api.de/api/interpreter','https://overpass.private.coffee/api/interpreter'];
+  const failures = [];
   for (const base of bases) {
     try {
       const url = base + '?data=' + encodeURIComponent(q);
-      const r = await fetchT(url, { method: 'GET', headers: { 'Accept': 'application/json' }, mode: 'cors', cache: 'no-store' }, 18000);
-      if (!r.ok) continue;
+      const r = await fetchT(url, { method: 'GET', headers: { 'Accept': 'application/json' }, mode: 'cors', cache: 'no-store' }, 32000);
+      if (!r.ok) { failures.push(base + ': HTTP ' + r.status); continue; }
       const payload = await r.json();
-      if (!Array.isArray(payload.elements)) continue;
+      if (!Array.isArray(payload.elements)) { failures.push(base + ': invalid response'); continue; }
       const seen = new Set();
       const out = payload.elements.map(e => {
         const t = e.tags || {}, elLat = Number(e.lat ?? e.center?.lat), elLng = Number(e.lon ?? e.center?.lon);
@@ -77,11 +79,12 @@ export async function foodNear(p) {
         const id = e.type + '/' + e.id; if (seen.has(id)) return null; seen.add(id);
         const km = haversineKm({ lat, lng }, { lat: elLat, lng: elLng });
         const chain = /domino|mcdonald|kfc|subway|pizza hut|burger king|starbucks|cafe coffee day|ccd/i.test(t.name);
-        const score = (t.cuisine ? .3 : 0) + (t.opening_hours ? .2 : 0) + (t.wikidata ? .3 : 0) + (chain ? -.4 : 0) + (1 - km / 5) * .4 + (t.amenity === 'restaurant' ? .1 : 0);
+        const score = (t.cuisine ? .3 : 0) + (t.opening_hours ? .2 : 0) + (t.wikidata ? .3 : 0) + (chain ? -.4 : 0) + (1 - km / 10) * .4 + (t.amenity === 'restaurant' ? .1 : 0);
         return { name: t['name:en'] || t.name, cuisine: (t.cuisine || '').split(';').slice(0, 2).join(', ').replace(/_/g, ' '), km: Math.round(km * 10) / 10, lat: elLat, lng: elLng, veg: t['diet:vegetarian'] === 'only' || t['diet:vegetarian'] === 'yes', score };
-      }).filter(Boolean).sort((x, y) => y.score - x.score || x.km - y.km).slice(0, 12);
+      }).filter(Boolean).sort((a, b) => b.score - a.score || a.km - b.km).slice(0, 20);
       foodMem.set(k, { at: Date.now(), v: out }); return out;
-    } catch { /* next Overpass mirror */ }
+    } catch (e) { failures.push(base + ': ' + (e?.name || 'request failed')); }
   }
-  const unavailable = []; unavailable.error = true; return unavailable;
+  console.warn('Radius food lookup: all Overpass providers failed', failures);
+  const unavailable = []; unavailable.error = true; unavailable.providers = failures; return unavailable;
 }
