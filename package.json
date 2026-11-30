@@ -1,0 +1,13 @@
+{
+  "name": "radius",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "test:tiles": "node --test tools/build-tiles.test.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

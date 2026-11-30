@@ -32,10 +32,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Run test suite
+        run: npm test
       - name: Build tiles
         run: node tools/build-tiles.mjs ${{ github.event.inputs.bbox && format('--bbox {0}', github.event.inputs.bbox) || '' }} --budget-min ${{ github.event.inputs.budget_min || '330' }}
       - name: Commit tiles
-        if: always()
+        if: success()
         run: |
           git config user.name "radius-tiles-bot"
           git config user.email "radius-tiles-bot@users.noreply.github.com"

@@ -168,15 +168,20 @@ async function loadSky(refresh = false) {
   const key = S.key;
   if (S.steps) S.steps.sky = 'active';
   S.skyState = 'loading'; if (!S.fc) renderAll();
-  try {
-    if (!S.climate) {
+  // Climate history and the live forecast are independent providers: one outage
+  // must not suppress the other.
+  if (!S.climate) {
+    try {
       const cached = store.getPref('climate:' + key);
       S.climate = cached || await fetchClimate(S.origin, offset);
       if (!cached) store.setPref('climate:' + key, S.climate);
-    }
-    if (!S.fc || refresh) S.fc = await fetchForecast([S.origin, ...S.places]);
-    S.skyState = 'done';
-  } catch (e) { console.warn('weather', e); S.skyState = 'error'; }
+    } catch (e) { console.warn('climate', e); }
+  }
+  if (!S.fc || refresh) {
+    try { S.fc = await fetchForecast([S.origin, ...S.places]); }
+    catch (e) { console.warn('forecast', e); }
+  }
+  S.skyState = S.fc ? 'done' : 'error';
   if (S.steps) S.steps.sky = S.skyState === 'error' ? 'error' : 'done';
   if (key !== S.key) return;
   decorate(); renderAll();
@@ -614,8 +619,21 @@ function renderMap() {
     S.tiles?.remove();
     $('#mapLoading').hidden = false;
     S.tiles = L.tileLayer(`https://{s}.basemaps.cartocdn.com/${style}/{z}/{x}/{y}{r}.png`, { subdomains: 'abcd', maxZoom: 18, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/attributions">CARTO</a>' }).addTo(S.map);
+    let tileErrors = 0;
     S.tiles.on('load', () => { $('#mapLoading').hidden = true; });
-    setTimeout(() => { $('#mapLoading').hidden = true; }, 10000);
+    S.tiles.on('tileerror', () => {
+      tileErrors++;
+      if (tileErrors >= 3) {
+        $('#mapLoading').textContent = 'Map background unavailable. Your places and list still work.';
+        $('#mapLoading').hidden = false;
+      }
+    });
+    setTimeout(() => {
+      if (tileErrors >= 3) {
+        $('#mapLoading').textContent = 'Map background unavailable. Your places and list still work.';
+        $('#mapLoading').hidden = false;
+      } else $('#mapLoading').hidden = true;
+    }, 10000);
     S.tileStyle = style;
   }
   S.layer.clearLayers(); S.markers = new Map();

@@ -1,4 +1,5 @@
 // Wikidata SPARQL: notable places within the search radius, with sitelink counts as a fame signal.
+import { fetchWithRetry } from '../provider.js';
 // A place with a Wikipedia article in 20 languages is famous; one with a single local-language article is a gem.
 
 const URL = 'https://query.wikidata.org/sparql';
@@ -81,9 +82,9 @@ export function toCandidates(json) {
 
 export async function searchWikidata(origin, radiusKm, opt = {}) {
   const f = opt.fetchImpl || fetch;
-  const res = await f(URL + '?format=json&query=' + encodeURIComponent(sparql(origin, radiusKm)), {
+  const res = await fetchWithRetry(URL + '?format=json&query=' + encodeURIComponent(sparql(origin, radiusKm)), {
     headers: { Accept: 'application/sparql-results+json', ...(opt.userAgent ? { 'User-Agent': opt.userAgent } : {}) },
-  });
+  }, { fetchImpl: f, timeoutMs: 45000, maxAttempts: 3 });
   if (!res.ok) { opt.onError?.(`Wikidata ${res.status}`); return []; }
   return toCandidates(await res.json());
 }
