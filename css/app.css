@@ -464,3 +464,69 @@ html, body { touch-action: manipulation; } /* no double-tap zoom */
 .newpick { background: rgba(255,255,255,.16); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border-radius: 999px; font-weight: 700; font-size: .85rem; color: #fff; }
 .newpick svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .set-acts { display: grid; gap: 8px; margin: 10px 0; }
+
+/* ---------- trip planner ---------- */
+.trip .trip-h { margin: 22px 0 10px; font-family: var(--display); font-weight: 800; font-size: 1.05rem; }
+.trip-sum { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 6px; }
+.trip-sum div { padding: 12px 6px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); text-align: center; }
+.trip-sum b { display: block; font-family: var(--display); font-weight: 800; font-size: 1.02rem; white-space: nowrap; }
+.trip-sum span { display: block; font-size: .72rem; color: var(--muted); margin-top: 3px; }
+.trip-basis { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; }
+.spinner.tiny { width: 12px; height: 12px; border-width: 2px; flex: none; }
+.trip-days .chip { flex-direction: row; gap: 6px; }
+.trip-days .chip .wx { width: 26px; height: 26px; }
+.trip-days .chip span { display: grid; line-height: 1.1; text-align: left; }
+.trip-days .chip small { font-size: .72rem; opacity: .75; font-weight: 600; }
+.hourly { margin-top: 10px; padding: 14px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); }
+.hour-line { margin: 0 0 10px; font-weight: 700; }
+.hours { display: flex; gap: 3px; align-items: flex-end; height: 64px; }
+.hours i { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; opacity: .4; }
+.hours i.in { opacity: 1; }
+.hours b { display: block; width: 100%; border-radius: 3px 3px 0 0; background: #5fb7e6; min-height: 3px; }
+.hours span { font-size: .62rem; color: var(--muted); height: 14px; margin-top: 3px; }
+.trip-warn { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 8px; }
+.trip-warn li { padding: 12px 14px; border-radius: 14px; background: color-mix(in srgb, var(--amber) 14%, var(--surface)); border: 1px solid color-mix(in srgb, var(--amber) 40%, var(--line)); font-size: .9rem; }
+.rainplan { margin-top: 14px; padding: 14px; border-radius: 18px; background: color-mix(in srgb, #5fb7e6 12%, var(--surface)); border: 1px solid color-mix(in srgb, #5fb7e6 40%, var(--line)); }
+.rainplan h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 1rem; }
+.rainplan .wx { width: 26px; height: 26px; }
+.rainplan p { margin: 6px 0 10px; font-size: .92rem; }
+.trip-line { list-style: none; margin: 0; padding: 0; }
+.trip-line > li { display: grid; grid-template-columns: 62px 1fr; gap: 12px; align-items: start; }
+.trip-line time { font-variant-numeric: tabular-nums; font-weight: 700; font-size: .84rem; text-align: right; padding-top: 12px; white-space: nowrap; }
+.trip-line .t-leave > div, .trip-line .t-home > div, .trip-line .t-lunch > div { padding: 10px 0; }
+.trip-line .t-leave b, .trip-line .t-home b, .trip-line .t-lunch b { display: block; }
+.trip-line .t-leave span, .trip-line .t-home span, .trip-line .t-lunch > div > span { color: var(--muted); font-size: .86rem; }
+.trip-line .t-drive { grid-template-columns: 62px 1fr; }
+.trip-line .t-drive .dline { grid-column: 1; justify-self: end; width: 2px; height: 30px; margin-right: 14px; background: repeating-linear-gradient(var(--moss) 0 4px, transparent 4px 8px); }
+.trip-line .t-drive > span:last-child { align-self: center; color: var(--muted); font-size: .82rem; display: flex; align-items: center; gap: 6px; }
+.tcard { border-radius: 18px; background: var(--surface); border: 1px solid var(--line); overflow: hidden; }
+.tc-main { display: flex; gap: 12px; align-items: center; width: 100%; padding: 10px; text-align: left; color: inherit; }
+.tthumb { position: relative; flex: none; width: 56px; height: 56px; border-radius: 12px; overflow: hidden; background: var(--raised); }
+.tthumb.sm { width: 46px; height: 46px; border-radius: 10px; }
+.tc-txt { min-width: 0; display: grid; gap: 2px; }
+.tc-txt b { font-weight: 800; line-height: 1.2; }
+.tc-txt span { font-size: .8rem; color: var(--muted); }
+.tc-txt small { font-size: .78rem; color: var(--amber); font-weight: 700; }
+.tc-acts { display: flex; gap: 4px; align-items: center; padding: 0 8px 8px; flex-wrap: wrap; }
+.tc-acts .chip { margin-right: auto; }
+.ib { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; color: var(--text); }
+.ib svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ib[disabled] { opacity: .3; }
+.ib.add { background: var(--amber); color: #1b1408; border-radius: 50%; }
+.food { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.food a { display: block; padding: 10px 12px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); text-decoration: none; color: inherit; }
+.food b { display: block; }
+.food span { font-size: .8rem; color: var(--muted); }
+.trip-sug { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.trip-sug li { display: flex; gap: 12px; align-items: center; padding: 8px 8px 8px 10px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); }
+.trip-sug .tc-txt { flex: 1; }
+.carry { margin: 0; padding: 0 0 0 4px; list-style: none; display: grid; gap: 8px; }
+.carry li { display: flex; gap: 10px; align-items: flex-start; }
+.carry li::before { content: ''; flex: none; width: 18px; height: 18px; margin-top: 2px; border-radius: 6px; border: 2px solid var(--moss); }
+.trip-line .t-stop { grid-template-columns: 1fr; margin: 4px 0; }
+.tc-time { display: flex; align-items: baseline; gap: 8px; padding: 10px 12px 0; }
+.tc-time time { padding: 0; text-align: left; font-size: .92rem; color: var(--amber); }
+.tc-time span { font-size: .74rem; color: var(--muted); font-weight: 700; }
+.tc-acts { flex-wrap: nowrap; border-top: 1px solid var(--line); padding: 4px 6px; }
+.chip.stay { gap: 6px; padding: 0 12px; }
+.chip.stay svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }

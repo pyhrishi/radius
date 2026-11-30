@@ -47,3 +47,11 @@ export async function deleteArea(key) {
   const d = await db(); if (!d) return;
   return new Promise(res => { const tx = d.transaction('areas', 'readwrite'); tx.objectStore('areas').delete(key); tx.oncomplete = res; tx.onerror = res; });
 }
+
+// Trips you saved from the planner.
+export const trips = () => get('trips', []);
+export function saveTrip(t) { const xs = trips().filter(x => x.key !== t.key); xs.unshift(t); set('trips', xs.slice(0, 30)); }
+export function deleteTrip(key) { set('trips', trips().filter(x => x.key !== key)); }
+// Places you said "not for me" to.
+export const skipped = () => get('skipped', {});
+export function toggleSkipped(id, place) { const s = skipped(); if (s[id]) delete s[id]; else s[id] = { place, at: Date.now() }; set('skipped', s); return !!s[id]; }

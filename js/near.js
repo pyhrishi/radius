@@ -1,0 +1,78 @@
+// What's around one place: hour-by-hour weather (Open-Meteo) and places to eat (OpenStreetMap). Free, no key.
+import { fetchT } from './area.js';
+import { haversineKm } from './engine/geo.js';
+import { wmo } from './weather.js';
+
+const hourlyMem = new Map(), foodMem = new Map();
+const cell = p => `${p.lat.toFixed(2)},${p.lng.toFixed(2)}`;
+
+/** The next 7 days, hour by hour, at a place. Resolves to {days:[{date, sunrise, sunset, hours:[{h, t, rp, code}]}]} or null. */
+export async function hourlyAt(p) {
+  const k = cell(p);
+  const hit = hourlyMem.get(k);
+  if (hit && Date.now() - hit.at < 3600e3) return hit.v;
+  try {
+    const u = `https://api.open-meteo.com/v1/forecast?latitude=${p.lat.toFixed(3)}&longitude=${p.lng.toFixed(3)}` +
+      '&hourly=temperature_2m,precipitation_probability,weather_code&daily=sunrise,sunset,weather_code,temperature_2m_max,precipitation_probability_max&timezone=auto&forecast_days=7';
+    const j = await (await fetchT(u, {}, 12000)).json();
+    const days = j.daily.time.map((date, i) => ({
+      date, sunrise: j.daily.sunrise[i]?.slice(11), sunset: j.daily.sunset[i]?.slice(11),
+      code: j.daily.weather_code[i], tmax: Math.round(j.daily.temperature_2m_max[i]), rp: j.daily.precipitation_probability_max?.[i] ?? null,
+      hours: [],
+    }));
+    j.hourly.time.forEach((ts, i) => {
+      const d = days.find(x => x.date === ts.slice(0, 10)); if (!d) return;
+      d.hours.push({ h: Number(ts.slice(11, 13)), t: Math.round(j.hourly.temperature_2m[i]), rp: j.hourly.precipitation_probability[i] ?? 0, code: j.hourly.weather_code[i] });
+    });
+    const v = { days };
+    hourlyMem.set(k, { at: Date.now(), v });
+    return v;
+  } catch { return null; }
+}
+
+/** Rain chance (max) between two times of day (minutes) on a day. */
+export const rainBetween = (day, from, to) => {
+  const hs = day?.hours.filter(x => x.h * 60 + 59 >= from && x.h * 60 <= to) || [];
+  return hs.length ? Math.max(...hs.map(x => x.rp)) : null;
+};
+
+/** One honest line about a day: "Clear all day", "Go before 11: rain likely from 2 pm", … */
+export function dayLine(day) {
+  if (!day) return '';
+  const hs = day.hours.filter(x => x.h >= 6 && x.h <= 19);
+  const wet = hs.filter(x => x.rp >= 50);
+  const hot = hs.filter(x => x.t >= 33);
+  const hr = h => `${(h % 12) || 12} ${h < 12 ? 'am' : 'pm'}`;
+  let line;
+  if (!wet.length) line = hs.some(x => x.rp >= 25) ? 'Mostly dry, a small chance of a shower' : `${wmo(day.code).label}, dry all day`;
+  else if (wet.length >= hs.length * 0.7) line = 'Rain likely most of the day';
+  else if (wet[0].h >= 11) line = `Dry till about ${hr(wet[0].h)}: go early. Rain likely from ${hr(wet[0].h)}`;
+  else if (wet[wet.length - 1].h <= 14) line = `Wet morning, drier after ${hr(wet[wet.length - 1].h + 1)}`;
+  else line = `Showers on and off, wettest around ${hr(wet.reduce((a, b) => (b.rp > a.rp ? b : a)).h)}`;
+  if (hot.length) line += `. Hot from ${hr(hot[0].h)} (${Math.max(...hot.map(x => x.t))}°)`;
+  return line;
+}
+
+/** Named places to eat within 3 km, best-looking first. Resolves to [{name, cuisine, km, lat, lng, veg}]. */
+export async function foodNear(p) {
+  const k = cell(p);
+  if (foodMem.has(k)) return foodMem.get(k);
+  const q = `[out:json][timeout:20];nwr(around:3000,${p.lat.toFixed(4)},${p.lng.toFixed(4)})["amenity"~"^(restaurant|cafe|fast_food)$"]["name"];out center tags 60;`;
+  for (const url of ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']) {
+    try {
+      const r = await fetchT(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q) }, 20000);
+      if (!r.ok) continue;
+      const els = (await r.json()).elements || [];
+      const out = els.map(e => {
+        const lat = e.lat ?? e.center?.lat, lng = e.lon ?? e.center?.lon, t = e.tags;
+        const km = haversineKm(p, { lat, lng });
+        const chain = /domino|mcdonald|kfc|subway|pizza hut|burger king|starbucks|cafe coffee day|ccd/i.test(t.name);
+        const score = (t.cuisine ? 0.3 : 0) + (t.opening_hours ? 0.2 : 0) + (t.wikidata ? 0.3 : 0) + (chain ? -0.4 : 0) + (1 - km / 3) * 0.4 + (e.tags.amenity === 'restaurant' ? 0.1 : 0);
+        return { name: t['name:en'] || t.name, cuisine: (t.cuisine || '').split(';').slice(0, 2).join(', ').replace(/_/g, ' '), km: Math.round(km * 10) / 10, lat, lng, veg: t['diet:vegetarian'] === 'only' || t['diet:vegetarian'] === 'yes', score };
+      }).filter(x => x.lat != null).sort((a, b) => b.score - a.score).slice(0, 4);
+      foodMem.set(k, out);
+      return out;
+    } catch { /* next mirror */ }
+  }
+  return [];
+}

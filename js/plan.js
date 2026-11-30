@@ -1,66 +1,168 @@
-// Plan a day: a loop from where you are to one anchor place, one or two nearby stops, and home before dark.
+// The trip planner. A trip is an ordered list of stops, each with a time to spend there.
+// Everything else (leave time, arrival times, lunch, drive home, warnings, what to carry) is worked out from that,
+// so editing a stop just means changing the list and building the timeline again.
 import { haversineKm, bearingDeg } from './engine/geo.js';
 import { estimateMins } from './engine/drive.js';
 
-const STAY = { hills: 180, water: 120, history: 120, spiritual: 75, wildlife: 180, crafts: 90, farms: 120, 'night-sky': 150, adventure: 180, drives: 120 };
-const localLeg = km => Math.max(10, Math.round((km * 1.3) / 35 * 60 / 5) * 5); // small roads between stops
-const toMin = hhmm => { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m; };
+/** How long people usually spend, by kind of place (minutes). */
+export const STAY = { hills: 180, water: 90, history: 90, spiritual: 60, wildlife: 150, crafts: 75, farms: 90, 'night-sky': 120, adventure: 180, drives: 60 };
+export const STAY_STEPS = [30, 45, 60, 90, 120, 150, 180, 240];
+const OUTDOOR = new Set(['hills', 'water', 'wildlife', 'adventure', 'farms', 'drives']);
+const INDOOR_OK = new Set(['spiritual', 'history', 'crafts']);
+export const stayFor = p => (p.primary === 'water' && /fall|cascade/i.test(p.name) ? 90 : STAY[p.primary] || 90);
+
+const localLeg = km => Math.max(10, Math.round((km * 1.35) / 35 * 60 / 5) * 5); // small roads between stops
+const toMin = hhmm => { if (!hhmm) return null; const [h, m] = hhmm.split(':').map(Number); return h * 60 + m; };
 export const clock = mins => { const m = ((Math.round(mins) % 1440) + 1440) % 1440; const h = Math.floor(m / 60); return `${(h % 12) || 12}:${String(m % 60).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`; };
+export const fmt = m => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`);
 
 /**
- * @param origin {lat,lng,label}  anchor place  all places in the area  opt {sunrise:"06:24", sunset:"18:12", done:{}}
- * @returns {steps:[{t, kind, title, detail, place?}], stops:[places], leave, back}
+ * Places worth adding to a trip around `anchor`, best first, each with a short reason.
+ * Good stops are close to the anchor, roughly on the way home, not done before, and fairly sure.
  */
-export function planDay(origin, anchor, places, opt = {}) {
-  const sunrise = opt.sunrise ? toMin(opt.sunrise) : 375, sunset = opt.sunset ? toMin(opt.sunset) : 1110;
-  const toAnchor = anchor.driveMins ?? estimateMins(haversineKm(origin, anchor));
-  const sunriseSpot = anchor.primary === 'hills' && toAnchor <= 180;
-  let arrive = anchor.primary === 'night-sky' ? sunset - 30 : sunriseSpot ? sunrise - 20 : Math.max(sunrise + 120, 540);
-  let leave = arrive - toAnchor;
-  if (leave < 240) { leave = 240; arrive = leave + toAnchor; } // never before 4 am
-
-  // nearby stops: within 30 km of the anchor, not further from home than the anchor (+15 km), reasonably sure
-  const homeBearing = bearingDeg(anchor, origin);
-  const cand = places.filter(p => p.id !== anchor.id && !opt.done?.[p.id] && p.trust !== 'unconfirmed')
+export function suggestStops(origin, anchor, places, opt = {}) {
+  const homeBearing = bearingDeg(anchor, origin), fromHomeA = haversineKm(origin, anchor);
+  const taken = new Set(opt.exclude || []);
+  return places.filter(p => p.id !== anchor.id && !taken.has(p.id) && !opt.done?.[p.id] && p.trust !== 'unconfirmed')
     .map(p => ({ p, d: haversineKm(anchor, p), fromHome: haversineKm(origin, p) }))
-    .filter(x => (x.d <= 30 || (opt.prefer?.has(x.p.id) && x.d <= 40)) && x.fromHome <= haversineKm(origin, anchor) + 15)
+    .filter(x => x.d >= 1.5 && (x.d <= 35 || (opt.prefer?.has(x.p.id) && x.d <= 45)) && x.fromHome <= fromHomeA + 20)
     .map(x => {
       const off = Math.abs(((bearingDeg(anchor, x.p) - homeBearing + 540) % 360) - 180); // 0 = straight towards home
-      return { ...x, score: (1 - Math.min(x.d, 30) / 30) * 0.4 + (1 - off / 180) * 0.35 + (1 - (x.p.fame ?? 0.5)) * 0.15 + (x.p.image ? 0.1 : 0) + (opt.prefer?.has(x.p.id) ? 1 : 0) };
+      const onWay = off < 60 && x.fromHome < fromHomeA;
+      const varied = x.p.primary !== anchor.primary ? 0.1 : 0;
+      const score = (1 - Math.min(x.d, 35) / 35) * 0.35 + (1 - off / 180) * 0.3 + (1 - (x.p.fame ?? 0.5)) * 0.1
+        + (x.p.image ? 0.1 : 0) + (x.p.landmark ? 0.15 : 0) + varied + (opt.prefer?.has(x.p.id) ? 1 : 0);
+      const mins = localLeg(x.d);
+      const why = opt.prefer?.has(x.p.id) ? 'On your saved list'
+        : `${fmt(mins)} from ${anchor.name}${onWay ? ', on the way home' : ''}`;
+      return { ...x, score, mins, why };
     })
     .sort((a, b) => b.score - a.score);
-
-  const steps = [{ t: leave, kind: 'leave', title: `Leave ${origin.label || 'your start point'}`, detail: `${fmt(toAnchor)} drive` }];
-  let t = arrive;
-  steps.push({ t, kind: 'stop', title: anchor.name, detail: sunriseSpot ? 'Arrive before sunrise' : anchor.primary === 'night-sky' ? 'Arrive before dark' : `About ${fmt(STAY[anchor.primary] || 120)} here`, place: anchor });
-  t += STAY[anchor.primary] || 120;
-  const stops = [anchor];
-  let last = anchor, lunchDone = false;
-  for (const c of cand) {
-    if (stops.length >= 3) break;
-    if (stops.some(s => haversineKm(s, c.p) < 2)) continue;
-    const leg = localLeg(haversineKm(last, c.p)), stay = Math.min(STAY[c.p.primary] || 90, 90);
-    const back = estimateMins(haversineKm(origin, c.p));
-    if (!lunchDone && t + leg > 750) { steps.push({ t: Math.max(t, 750), kind: 'lunch', title: 'Lunch break', detail: `Near ${last.name}` }); t = Math.max(t, 750) + 60; lunchDone = true; }
-    if (t + leg + stay + back > Math.max(sunset + 90, 1170)) continue; // keep the drive home mostly in daylight
-    t += leg;
-    steps.push({ t, kind: 'stop', title: c.p.name, detail: `${fmt(leg)} from ${last.name} · about ${fmt(stay)}`, place: c.p });
-    t += stay; stops.push(c.p); last = c.p;
-  }
-  if (!lunchDone && anchor.primary !== 'night-sky' && t < 900) { steps.push({ t: Math.max(t, 750), kind: 'lunch', title: 'Lunch break', detail: `Near ${last.name}` }); t = Math.max(t, 750) + 60; }
-  const home = estimateMins(haversineKm(origin, last));
-  steps.push({ t, kind: 'leave', title: 'Head back', detail: `${fmt(home)} drive` });
-  steps.push({ t: t + home, kind: 'home', title: 'Home', detail: t + home > sunset + 30 ? 'Last part after dark: drive carefully' : 'Back before dark' });
-  return { steps, stops, leave, back: t + home };
 }
 
-const fmt = m => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`);
+/** A first draft: the anchor plus up to two good stops that fit in daylight. */
+export function draftTrip(origin, anchor, places, opt = {}) {
+  const stops = [{ id: anchor.id, stay: stayFor(anchor) }];
+  const there = anchor.driveMins ?? estimateMins(haversineKm(origin, anchor));
+  const room = Math.max(0, 13 * 60 - there * 2 - stayFor(anchor) - 60); // a 13-hour day minus driving, the anchor and lunch
+  let used = 0;
+  for (const c of suggestStops(origin, anchor, places, opt)) {
+    if (stops.length >= 3) break;
+    const stay = Math.min(stayFor(c.p), 90);
+    if (used + c.mins + stay > room) continue;
+    if (stops.some(s => s.id === c.p.id) || (opt.near && stops.some(s => haversineKm(opt.near(s.id), c.p) < 2))) continue;
+    stops.push({ id: c.p.id, stay }); used += c.mins + stay;
+  }
+  return stops;
+}
+
+/** When to arrive at the first stop. */
+function firstArrival(p, sunrise, sunset, start, leg) {
+  if (start === 'relaxed') return Math.max(8 * 60, 7 * 60 + leg) ; // leave around 7, or 8 am arrival when close
+  if (p.primary === 'night-sky') return sunset - 45;
+  if (p.primary === 'hills' && leg <= 180) return sunrise - 25;       // be on top for sunrise
+  if (p.primary === 'wildlife') return sunrise + 15;                  // animals move early
+  if (p.primary === 'water') return sunrise + 120;
+  return Math.max(sunrise + 150, 9 * 60);                             // before the heat
+}
+
+/**
+ * Build the timeline.
+ * @param origin {lat,lng,label}
+ * @param stops [{place, stay}] in visiting order
+ * @param opt {sunrise:"06:24", sunset:"18:12", start:'early'|'relaxed', legs:[{mins,km}] | null (road route: start→1→…→start)}
+ */
+export function timeline(origin, stops, opt = {}) {
+  const sunrise = toMin(opt.sunrise) ?? 375, sunset = toMin(opt.sunset) ?? 1110;
+  const n = stops.length;
+  const est = i => { // leg i: 0 = start→stop0, n = last stop→start
+    const a = i === 0 ? origin : stops[i - 1].place, b = i === n ? origin : stops[i].place;
+    const km = haversineKm(a, b);
+    return i === 0 || i === n ? { mins: estimateMins(km), km: Math.round(km * 1.3), est: true } : { mins: localLeg(km), km: Math.round(km * 1.35), est: true };
+  };
+  const legs = Array.from({ length: n + 1 }, (_, i) => (opt.legs?.[i] ? { ...opt.legs[i], est: false } : est(i)));
+  const warnings = [];
+
+  let arrive = firstArrival(stops[0].place, sunrise, sunset, opt.start, legs[0].mins);
+  let leave = arrive - legs[0].mins;
+  if (leave < 4 * 60) { leave = 4 * 60; arrive = leave + legs[0].mins; }
+  const steps = [{ t: leave, kind: 'leave', title: `Leave ${origin.label || 'your start point'}`, detail: `${fmt(legs[0].mins)} drive${legs[0].km ? `, ${legs[0].km} km` : ''}`, leg: legs[0] }];
+  let t = arrive, lunched = false;
+  const lunch = (near, at) => { steps.push({ t: at, kind: 'lunch', title: 'Lunch', detail: `Near ${near.name}`, near }); lunched = true; return at + 60; };
+
+  stops.forEach((s, i) => {
+    if (i > 0) {
+      if (!lunched && t >= 12 * 60 + 15 && t <= 15 * 60) t = lunch(stops[i - 1].place, t);
+      steps.push({ t, kind: 'drive', title: `${fmt(legs[i].mins)} drive`, detail: legs[i].km ? `${legs[i].km} km` : '', leg: legs[i] });
+      t += legs[i].mins;
+    }
+    const p = s.place;
+    const note = i === 0 && opt.start !== 'relaxed' && p.primary === 'hills' && Math.abs(t - (sunrise - 25)) < 5 ? `Sunrise at ${clock(sunrise)}: be on top before it`
+      : p.primary === 'night-sky' && t >= sunset - 60 ? `Sunset at ${clock(sunset)}, stars after`
+      : '';
+    steps.push({ t, kind: 'stop', title: p.name, detail: note, place: p, stay: s.stay, index: i });
+    if (OUTDOOR.has(p.primary) && t + s.stay > 11 * 60 + 30 && t < 15 * 60 && p.primary === 'hills') warnings.push(`${p.name} in the midday heat: rock gets very hot after 11. Go earlier or swap the order.`);
+    if (OUTDOOR.has(p.primary) && t > sunset - 30 && p.primary !== 'night-sky') warnings.push(`You reach ${p.name} close to dark (sunset ${clock(sunset)}). Drop a stop or start earlier.`);
+    t += s.stay;
+  });
+  if (!lunched && t >= 12 * 60 && t <= 15 * 60 + 30 && stops[n - 1].place.primary !== 'night-sky') t = lunch(stops[n - 1].place, t);
+  steps.push({ t, kind: 'leave', title: 'Head back', detail: `${fmt(legs[n].mins)} drive${legs[n].km ? `, ${legs[n].km} km` : ''}`, leg: legs[n] });
+  const back = t + legs[n].mins;
+  steps.push({ t: back, kind: 'home', title: 'Home', detail: back > sunset + 20 ? `${fmt(Math.min(legs[n].mins, back - sunset))} of the drive after dark` : 'Back before dark' });
+
+  const driveMins = legs.reduce((a, l) => a + l.mins, 0), km = legs.reduce((a, l) => a + (l.km || 0), 0);
+  if (leave < 4 * 60 + 30) warnings.unshift(`Leaves at ${clock(leave)}. Choose Relaxed start for a later departure.`);
+  if (driveMins > 8 * 60) warnings.push(`${fmt(driveMins)} of driving in one day. This works better with a night near ${stops[0].place.name}.`);
+  if (back > sunset + 90 && stops[n - 1].place.primary !== 'night-sky') warnings.push(`Back at ${clock(back)}, well after dark. Drop a stop or start earlier.`);
+  return { steps, leave, back, driveMins, km, sunrise, sunset, legs, estimated: legs.some(l => l.est), warnings };
+}
+
+/** Outdoor stops that meet likely rain, and an indoor or sheltered swap for each (temple, fort, museum, crafts). */
+export function rainPlan(tl, places, rainAt) {
+  const swaps = [];
+  for (const s of tl.steps.filter(x => x.kind === 'stop')) {
+    if (!OUTDOOR.has(s.place.primary)) continue;
+    const rp = rainAt(s.place, s.t, s.t + s.stay);
+    if (rp == null || rp < 50) continue;
+    const alt = places.filter(p => INDOOR_OK.has(p.primary) && p.trust !== 'unconfirmed' && !tl.steps.some(x => x.place?.id === p.id))
+      .map(p => ({ p, d: haversineKm(s.place, p) })).filter(x => x.d < 25).sort((a, b) => (a.d - b.d) - ((b.p.fame ?? 0) - (a.p.fame ?? 0)) * 10)[0];
+    swaps.push({ index: s.index, place: s.place, rain: rp, alt: alt?.p || null, d: alt ? Math.round(alt.d) : null });
+  }
+  return swaps;
+}
+
+/** What to carry, from the stops, the hours and the weather. */
+export function carryList(tl, hours) {
+  const kinds = new Set(tl.steps.filter(s => s.place).map(s => s.place.primary));
+  const rain = hours?.some(h => h.rp >= 40), hot = hours?.some(h => h.t >= 32), cold = hours?.some(h => h.t <= 16);
+  const out = ['Water, 2 litres each', 'Cash for entry, parking and small eateries'];
+  if (tl.leave < tl.sunrise || tl.back > tl.sunset) out.push('A torch or headlamp');
+  if (kinds.has('hills') || kinds.has('adventure')) out.push('Shoes with grip, a cap and sunscreen');
+  if (kinds.has('hills') && tl.leave < tl.sunrise) out.push('A warm layer: summits are cold and windy at dawn');
+  if (kinds.has('spiritual')) out.push('Clothes that cover shoulders and knees; you will leave shoes outside');
+  if (kinds.has('wildlife')) out.push('Binoculars, muted colours, and quiet');
+  if (kinds.has('water')) out.push(rain ? 'Stay out of the water and away from wet rock: currents rise fast after rain' : 'A change of clothes if you plan to get wet');
+  if (rain) out.push('A rain jacket and a plastic cover for your phone');
+  if (hot) out.push('Electrolytes or nimbu pani: it gets hot');
+  if (cold) out.push('A jacket for the evening');
+  return out;
+}
 
 export function mapsRoute(origin, stops) {
   const p = s => `${s.lat.toFixed(5)},${s.lng.toFixed(5)}`;
   return `https://www.google.com/maps/dir/?api=1&origin=${p(origin)}&destination=${p(origin)}&waypoints=${stops.map(p).join('%7C')}&travelmode=driving`;
 }
 
-export function planText(plan, dayLabel) {
-  return [`Day out with Radius${dayLabel ? `, ${dayLabel}` : ''}:`, ...plan.steps.map(s => `${clock(s.t)}  ${s.title}${s.detail ? ` (${s.detail})` : ''}`)].join('\n');
+export function planText(tl, dayLabel) {
+  return [`Day out with Radius${dayLabel ? `, ${dayLabel}` : ''}:`,
+    ...tl.steps.filter(s => s.kind !== 'drive').map(s => `${clock(s.t)}  ${s.title}${s.stay ? ` (${fmt(s.stay)})` : s.detail ? ` (${s.detail})` : ''}`),
+    `Driving: ${fmt(tl.driveMins)}${tl.km ? `, about ${tl.km} km` : ''}`].join('\n');
+}
+
+/** Old one-call planner, kept for callers that just want a plan: draft + timeline. */
+export function planDay(origin, anchor, places, opt = {}) {
+  const byId = id => places.find(p => p.id === id) || anchor;
+  const stops = draftTrip(origin, anchor, places, { ...opt, near: byId }).map(s => ({ place: byId(s.id), stay: s.stay }));
+  const tl = timeline(origin, stops, opt);
+  return { ...tl, stops: stops.map(s => s.place) };
 }

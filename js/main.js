@@ -5,7 +5,9 @@ import { estimateMins } from './engine/drive.js';
 import { CATEGORIES } from './engine/config.js';
 import * as store from './store.js';
 import { fetchForecast, fetchClimate, dayFor, dayVerdict, wmo, weekendDates, seasonFit } from './weather.js';
-import { planDay, mapsRoute, planText, clock } from './plan.js';
+import { draftTrip, timeline, suggestStops, rainPlan, carryList, stayFor, STAY_STEPS, mapsRoute, planText, clock, fmt } from './plan.js';
+import { roadLegs } from './route.js';
+import { hourlyAt, rainBetween, dayLine, foodNear } from './near.js';
 import { dialSvg, bandAt, BANDS, bandOf } from './dial.js';
 import { fetchT } from './area.js';
 import { cuteIcon, cuteWeather } from './icons.js';
@@ -44,7 +46,7 @@ const S = {
   origin: null, label: '', mode: 'gps', places: [], city: null, building: false, key: null, firstPaint: true,
   view: 'discover', cat: 'all', band: 'all', lesser: false, inSeason: false, dry: false, sort: 'near', shown: 30,
   fc: null, climate: null, days: weekendDates(), day: null, map: null, results: null, lastFocus: null,
-  locating: false, steps: null, skyState: 'idle', scanError: null,
+  locating: false, steps: null, skyState: 'idle', scanError: null, extra: new Map(), trip: null,
 };
 S.day = S.days[0].date;
 
@@ -732,7 +734,7 @@ function closeSheet() {
 }
 
 function findPlace(id) {
-  const live = S.places.find(p => p.id === id);
+  const live = S.places.find(p => p.id === id) || S.extra.get(id);
   if (live) return live;
   const p = store.saved()[id]?.place || store.done()[id]?.place;
   if (!p) return null;
@@ -841,26 +843,168 @@ async function openPlace(id) {
   }
 }
 
-// ---------- plan a day ----------
-function openPlan(id, date = S.day, prefer = S.plan?.id === id ? S.plan.prefer : null) {
-  const a = findPlace(id); if (!a) return;
-  const sky = S.fc ? dayFor(S.fc, a, date) : null;
+// ---------- trip planner ----------
+const tripOrigin = () => ({ ...S.origin, label: S.mode === 'gps' ? 'home' : S.label.replace(/^(Around|Near) /, '') });
+const legsKey = stops => stops.map(s => s.id).join('>') + '@' + (S.origin ? `${S.origin.lat.toFixed(3)},${S.origin.lng.toFixed(3)}` : '');
+const dayName = date => {
+  const d = new Date(date + 'T12:00:00'), today = new Date(); today.setHours(12, 0, 0, 0);
+  const diff = Math.round((d - today) / 864e5);
+  return diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' });
+};
+
+function openPlan(id, date = S.day, prefer = null, stops = null) {
+  const a = findPlace(id); if (!a || !S.origin) return;
   const pool = prefer ? [...S.places, ...[...prefer].map(findPlace).filter(p => p && !S.places.includes(p))] : S.places;
-  const plan = planDay({ ...S.origin, label: S.mode === 'gps' ? 'home' : S.label.replace(/^Around /, '') }, a, pool, { sunrise: sky?.sunrise, sunset: sky?.sunset, done: store.done(), prefer });
-  S.plan = { plan, id, date, prefer };
-  const d = S.days.find(x => x.date === date);
-  const extra = plan.stops.length - 1;
-  openSheet(`<div class="pad">
-    <h2 class="sheet-title" id="plan-title">A day at ${esc(a.name)}</h2>
-    <p class="lede">${a.driveMins > 210 ? `About ${fmtMins(a.driveMins)} each way, so this works better with a night nearby. ` : ''}${extra ? `With ${extra} more ${extra > 1 ? 'stops' : 'stop'} nearby on the way back.` : 'Nothing else is close enough to add, so it is a simple there and back.'}</p>
-    ${S.fc ? `<div class="seg" role="group" aria-label="Which day">${S.days.map(x => { const w = dayFor(S.fc, a, x.date); return `<button data-planday="${x.date}" aria-pressed="${x.date === date}">${esc(x.label)}${w ? `, ${esc(dayVerdict(w, a.primary).word.toLowerCase())}` : ''}</button>`; }).join('')}</div>` : ''}
-    <ol class="timeline" aria-label="Plan for ${esc(d?.long || 'the day')}">${plan.steps.map(s => `<li class="${s.kind}"><time>${clock(s.t)}</time><span class="pin" aria-hidden="true"></span><div><b>${esc(s.title)}</b><span>${esc(s.detail || '')}</span></div></li>`).join('')}</ol>
-    <div class="cta">
-      <a class="btn wide" target="_blank" rel="noopener" href="${esc(mapsRoute(S.origin, plan.stops))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8z"/></svg>Open the route in Google Maps</a>
-      <button class="btn quiet wide" data-act="shareplan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7"/></svg>Send the plan</button>
+  S.trip = {
+    anchorId: id, date, start: 'early', prefer, pool, food: {},
+    stops: stops || draftTrip(tripOrigin(), a, pool, { done: store.done(), prefer, near: findPlace }),
+    hourly: null, legs: null, legsFor: '', saved: false,
+  };
+  openSheet(`<div class="pad trip"><h2 class="sheet-title" id="plan-title">A day at ${esc(a.name)}</h2><div id="trip"></div></div>`, 'plan-title');
+  renderTrip();
+  hourlyAt(a).then(h => {
+    if (!S.trip || S.trip.anchorId !== id) return;
+    S.trip.hourly = h;
+    if (h && !h.days.some(d => d.date === S.trip.date)) S.trip.date = h.days.find(d => d.date >= S.trip.date)?.date || h.days[0].date;
+    renderTrip();
+  });
+}
+
+function tripModel() {
+  const tr = S.trip, a = findPlace(tr.anchorId);
+  const stops = tr.stops.map(s => ({ ...s, place: findPlace(s.id) })).filter(s => s.place);
+  const day = tr.hourly?.days.find(d => d.date === tr.date) || null;
+  const sky = day || (S.fc ? dayFor(S.fc, a, tr.date) : null);
+  const key = legsKey(stops);
+  const tl = timeline(tripOrigin(), stops, { sunrise: sky?.sunrise, sunset: sky?.sunset, start: tr.start, legs: tr.legsFor === key ? tr.legs : null });
+  if (tr.legsFor !== key && tr.legsAsked !== key) {
+    tr.legsAsked = key;
+    roadLegs([S.origin, ...stops.map(s => s.place), S.origin], fetchT).then(legs => {
+      if (!S.trip || S.trip.legsAsked !== key || !legs) return;
+      S.trip.legs = legs; S.trip.legsFor = key; renderTrip();
+    });
+  }
+  const swaps = day ? rainPlan(tl, S.places, (p, from, to) => rainBetween(day, from, to)) : [];
+  const hrs = day?.hours.filter(h => h.h * 60 >= tl.leave - 60 && h.h * 60 <= tl.back) || null;
+  const sug = suggestStops(tripOrigin(), a, tr.pool || S.places, { exclude: tr.stops.map(s => s.id), done: store.done(), prefer: tr.prefer }).slice(0, 6);
+  return { tr, a, stops, day, tl, swaps, carry: carryList(tl, hrs), sug };
+}
+
+function renderTrip() {
+  const box = $('#trip'); if (!box || !S.trip) return;
+  const { tr, a, stops, day, tl, swaps, carry, sug } = tripModel();
+  const days = tr.hourly?.days || S.days.map(d => ({ date: d.date }));
+  const lunch = tl.steps.find(s => s.kind === 'lunch');
+  if (lunch && !(lunch.near.id in tr.food)) {
+    tr.food[lunch.near.id] = null;
+    foodNear(lunch.near).then(f => { if (S.trip === tr) { tr.food[lunch.near.id] = f; renderTrip(); } });
+  }
+  const scrollY = $('#sheet').scrollTop;
+  const n = stops.length;
+  box.innerHTML = `
+    <div class="trip-sum" role="group" aria-label="Summary">
+      <div><b>${clock(tl.leave)}</b><span>leave</span></div>
+      <div><b>${clock(tl.back)}</b><span>back</span></div>
+      <div><b>${fmt(tl.driveMins)}</b><span>driving${tl.km ? `, ${tl.km} km` : ''}</span></div>
+      <div><b>${n}</b><span>${n === 1 ? 'stop' : 'stops'}</span></div>
     </div>
-    <p class="note">Times use estimated drive times${sky ? " and that day's sunrise and sunset" : ''}. Check opening hours before you set off.</p>
-  </div>`, 'plan-title');
+    <p class="small muted trip-basis">${tl.estimated ? '<span class="spinner tiny" aria-hidden="true"></span>Drive times estimated; checking the road route…' : 'Drive times from the road route, plus 30% for traffic.'} Sunrise ${clock(tl.sunrise)}, sunset ${clock(tl.sunset)}.</p>
+
+    <h3 class="trip-h">Which day</h3>
+    <div class="scroller trip-days" role="group" aria-label="Which day">${days.map(d => `<button class="chip" data-trip="day" data-v="${d.date}" aria-pressed="${d.date === tr.date}">
+      ${d.code != null ? cuteWeather(wmo(d.code).icon) : ''}<span>${esc(dayName(d.date))}${d.rp != null ? `<small>${d.rp}% rain</small>` : ''}</span></button>`).join('')}</div>
+    ${day ? `<div class="hourly" aria-label="Hour by hour at ${esc(a.name)}">
+      <p class="hour-line">${esc(dayLine(day))}</p>
+      <div class="hours" aria-hidden="true">${day.hours.filter(h => h.h >= 5 && h.h <= 21).map(h => `<i class="${h.h * 60 >= tl.leave - 30 && h.h * 60 <= tl.back ? 'in' : ''}"><b style="height:${Math.max(4, h.rp)}%"></b><span>${h.h % 3 === 0 ? `${(h.h % 12) || 12}${h.h < 12 ? 'a' : 'p'}` : ''}</span></i>`).join('')}</div>
+      <p class="small muted">Bars: chance of rain each hour. The bright part is your trip.</p></div>` : ''}
+
+    <h3 class="trip-h">Start</h3>
+    <div class="seg" role="group" aria-label="Start">
+      <button data-trip="start" data-v="early" aria-pressed="${tr.start !== 'relaxed'}">Early, best light</button>
+      <button data-trip="start" data-v="relaxed" aria-pressed="${tr.start === 'relaxed'}">Relaxed, leave about 7</button></div>
+
+    ${tl.warnings.length ? `<ul class="trip-warn">${tl.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
+    ${swaps.length ? `<div class="rainplan"><h3>${cuteWeather('rain')} Rain plan</h3>${swaps.map(s => `<p><b>${esc(s.place.name)}</b>: ${s.rain}% chance of rain while you are there.${s.alt ? ` Swap for <b>${esc(s.alt.name)}</b>, ${esc(CAT_NAME[s.alt.primary].toLowerCase())}, ${s.d} km away?` : ' Nothing sheltered nearby; consider another day.'}</p>
+      ${s.alt ? `<button class="btn quiet" data-trip="swapin" data-i="${s.index}" data-id="${esc(s.alt.id)}">Swap in ${esc(s.alt.name)}</button>` : ''}`).join('')}</div>` : ''}
+
+    <h3 class="trip-h">Your day</h3>
+    <ol class="trip-line">${tl.steps.map(s => {
+      if (s.kind === 'drive') return `<li class="t-drive"><span class="dline" aria-hidden="true"></span><span>${cuteIcon('drives', 16)} ${esc(s.title)}${s.detail ? `, ${esc(s.detail)}` : ''}${s.leg?.est ? ' (est.)' : ''}</span></li>`;
+      if (s.kind === 'stop') {
+        const i = s.index, p = s.place;
+        return `<li class="t-stop"><div class="tcard"><div class="tc-time"><time>${clock(s.t)}</time><span>Stop ${i + 1}</span></div>
+          <button class="tc-main" data-open="${esc(p.id)}"><span class="tthumb">${media(p, photo(p, 200), 120)}</span>
+            <span class="tc-txt"><b>${esc(p.name)}</b><span>${esc(CAT_NAME[p.primary])}${i === 0 && p.id === a.id ? ' · your pick' : ''}</span>${s.detail ? `<small>${esc(s.detail)}</small>` : ''}</span></button>
+          <div class="tc-acts">
+            <button class="chip small stay" data-trip="stay" data-i="${i}" aria-label="Time at ${esc(p.name)}: ${fmt(s.stay)}. Tap to change"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>${fmt(s.stay).replace(' min', 'm')}</button>
+            <button class="ib" data-trip="up" data-i="${i}" aria-label="Move ${esc(p.name)} earlier" ${i === 0 ? 'disabled' : ''}><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
+            <button class="ib" data-trip="down" data-i="${i}" aria-label="Move ${esc(p.name)} later" ${i === n - 1 ? 'disabled' : ''}><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+            <button class="ib" data-trip="swap" data-i="${i}" aria-label="Swap ${esc(p.name)} for another place" ${sug.length ? '' : 'disabled'}><svg viewBox="0 0 24 24"><path d="M4 7h13l-3-3M20 17H7l3 3"/></svg></button>
+            <button class="ib" data-trip="remove" data-i="${i}" aria-label="Remove ${esc(p.name)}" ${n === 1 ? 'disabled' : ''}><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+          </div></div></li>`;
+      }
+      if (s.kind === 'lunch') {
+        const f = tr.food[s.near.id];
+        return `<li class="t-lunch"><time>${clock(s.t)}</time><div><b>Lunch near ${esc(s.near.name)}</b>
+          ${f === null ? '<span class="skel skel-line w70"></span>' : f?.length ? `<ul class="food">${f.map(x => `<li><a target="_blank" rel="noopener" href="${googleMapsUrl({ name: x.name, lat: x.lat, lng: x.lng })}"><b>${esc(x.name)}</b><span>${[x.cuisine, x.veg ? 'vegetarian' : '', `${x.km} km`].filter(Boolean).map(esc).join(' · ')}</span></a></li>`).join('')}</ul>`
+            : '<span>No eateries mapped close by. Carry food or stop in the nearest town.</span>'}</div></li>`;
+      }
+      return `<li class="t-${s.kind}"><time>${clock(s.t)}</time><div><b>${esc(s.title)}</b><span>${esc(s.detail || '')}</span></div></li>`;
+    }).join('')}</ol>
+
+    ${sug.length ? `<h3 class="trip-h">Add a stop</h3><ul class="trip-sug">${sug.map(c => `<li><span class="tthumb sm">${media(c.p, photo(c.p, 120), 80)}</span>
+      <span class="tc-txt"><b>${esc(c.p.name)}</b><span>${esc(CAT_NAME[c.p.primary])} · ${esc(c.why)}</span></span>
+      <button class="ib add" data-trip="add" data-id="${esc(c.p.id)}" aria-label="Add ${esc(c.p.name)}"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></li>`).join('')}</ul>` : ''}
+
+    <h3 class="trip-h">What to carry</h3>
+    <ul class="carry">${carry.map(c => `<li>${esc(c)}</li>`).join('')}</ul>
+
+    <div class="cta">
+      <a class="btn wide" target="_blank" rel="noopener" href="${esc(mapsRoute(S.origin, stops.map(s => s.place)))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8z"/></svg>Open the route in Google Maps</a>
+      <button class="btn quiet" data-trip="share"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7"/></svg>Send the plan</button>
+      <button class="btn quiet" data-trip="save" aria-pressed="${tr.saved}">${tr.saved ? 'Trip saved' : 'Save this trip'}</button>
+    </div>
+    <p class="note">Check opening hours before you set off, and turn back if a trail or road looks unsafe.</p>`;
+  observePhotos(box);
+  $('#sheet').scrollTop = scrollY;
+  S.tripLast = tl;
+}
+
+function tripAct(d) {
+  const tr = S.trip; if (!tr) return;
+  const i = Number(d.i), st = tr.stops;
+  const done = () => { tr.saved = false; renderTrip(); };
+  switch (d.trip) {
+    case 'day': tr.date = d.v; return done();
+    case 'start': tr.start = d.v; return done();
+    case 'stay': { const k = STAY_STEPS.indexOf(st[i].stay); st[i].stay = STAY_STEPS[(k + 1) % STAY_STEPS.length]; announce(`${fmt(st[i].stay)} at ${findPlace(st[i].id)?.name}`, false); return done(); }
+    case 'up': if (i > 0) [st[i - 1], st[i]] = [st[i], st[i - 1]]; return done();
+    case 'down': if (i < st.length - 1) [st[i + 1], st[i]] = [st[i], st[i + 1]]; return done();
+    case 'remove': if (st.length > 1) { const gone = findPlace(st[i].id)?.name; st.splice(i, 1); announce(`Removed ${gone}`, false); } return done();
+    case 'swap': {
+      const a = findPlace(tr.anchorId), seen = (tr.swapSeen ||= new Set()); seen.add(st[i].id);
+      const next = suggestStops(tripOrigin(), a, tr.pool || S.places, { exclude: [...st.map(s => s.id), ...seen], done: store.done() })[0];
+      if (!next) return announce('No other place fits here');
+      st[i] = { id: next.p.id, stay: Math.min(stayFor(next.p), 120) }; announce(`Swapped in ${next.p.name}`, false); return done();
+    }
+    case 'swapin': st[i] = { id: d.id, stay: stayFor(findPlace(d.id)) }; return done();
+    case 'add': { const p = findPlace(d.id); st.push({ id: d.id, stay: Math.min(stayFor(p), 90) }); announce(`Added ${p.name}`, false); return done(); }
+    case 'share': { const tl = S.tripLast; return share('Day out', planText(tl, dayName(tr.date)), mapsRoute(S.origin, st.map(s => findPlace(s.id)).filter(Boolean))); }
+    case 'save': {
+      const a = findPlace(tr.anchorId);
+      store.saveTrip({ key: `${tr.anchorId}|${tr.date}`, title: `A day at ${a.name}`, date: tr.date, start: tr.start, anchorId: tr.anchorId, at: Date.now(),
+        origin: tripOrigin(), stops: st.map(s => ({ ...s, place: slim([findPlace(s.id)])[0] })) });
+      tr.saved = true; renderTrip(); return announce('Trip saved. Find it in Saved.');
+    }
+  }
+}
+
+/** Open a saved trip again: its places may not be in the current area, so keep their copies at hand. */
+function openSavedTrip(key) {
+  const t = store.trips().find(x => x.key === key); if (!t) return;
+  for (const s of t.stops) if (!findPlace(s.id)) S.extra.set(s.id, liven(s.place));
+  openPlan(t.anchorId, t.date, null, t.stops.map(s => ({ id: s.id, stay: s.stay })));
+  S.trip.start = t.start; S.trip.saved = true; renderTrip();
 }
 
 // ---------- share ----------
@@ -962,7 +1106,7 @@ document.addEventListener('click', e => {
     if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every drive time' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
     return;
   }
-  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-planday],[data-share],[data-recent],[data-set]');
+  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-opentrip],[data-share],[data-recent],[data-set]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
   if (d.tab) return setView(d.tab);
@@ -996,10 +1140,11 @@ document.addEventListener('click', e => {
     return renderAll();
   }
   if (d.open) return openPlace(d.open);
+  if (d.trip) return tripAct(d);
+  if (d.opentrip) return openSavedTrip(d.opentrip);
   if (d.plan) return openPlan(d.plan, S.day, null);
   if (d.plangroup) { const ids = d.plangroup.split('|'); return openPlan(ids[0], S.day, new Set(ids.slice(1))); }
   if (d.mapsel) return selectOnMap(d.mapsel, true);
-  if (d.planday) return openPlan(S.plan.id, d.planday);
   if (d.share) { const p = findPlace(d.share); return share(p.name, `${p.name}: ${CAT_NAME[p.primary]}, about ${fmtMins(p.driveMins)} away. Found with Radius.`, googleMapsUrl(p)); }
   if (d.recent) { const r = (store.getPref('recent') || [])[Number(d.recent)]; if (r) goTo(r.lat, r.lng, r.name); return; }
   if (d.pick) { const x = S.results?.[Number(d.pick)]; if (x) goTo(Number(x.lat), Number(x.lon), x.name || x.display_name.split(',')[0]); return; }
@@ -1020,7 +1165,6 @@ document.addEventListener('click', e => {
   if (d.act === 'locate') { closeSheet(); S.placeName = null; return locate(); }
   if (d.act === 'search') return askPlace();
   if (d.act === 'settings') return openSettings();
-  if (d.act === 'shareplan' && S.plan) { const day = S.days.find(x => x.date === S.plan.date); return share('Day out', planText(S.plan.plan, day?.long), mapsRoute(S.origin, S.plan.plan.stops)); }
   if (d.act === 'retry' || d.act === 'rescan') { closeSheet(); S.scanError = null; store.deleteArea(S.key).then(() => { S.places = []; build(S.origin); }); return; }
   if (d.act === 'retrysky') { S.skyState = 'idle'; return loadSky(true); }
   if (d.act === 'clear') { store.clearAreas().then(() => announce('Saved areas cleared')); }
