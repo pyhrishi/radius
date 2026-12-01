@@ -580,3 +580,6 @@ html, body { touch-action: manipulation; } /* no double-tap zoom */
   .sheet .pad { padding-left: 24px; padding-right: 24px; }
 }
 
+
+/* Give the place overview breathing room below its full-bleed photo. */
+.sheet .pad > .glance { margin-top: 14px; }
