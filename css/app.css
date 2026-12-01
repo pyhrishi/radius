@@ -533,7 +533,7 @@ html, body { touch-action: manipulation; } /* no double-tap zoom */
 .tc-time { display: flex; align-items: baseline; gap: 8px; padding: 10px 12px 0; }
 .tc-time time { padding: 0; text-align: left; font-size: .92rem; color: var(--amber); }
 .tc-time span { font-size: .74rem; color: var(--muted); font-weight: 700; }
-.tc-acts { flex-wrap: nowrap; border-top: 1px solid var(--line); padding: 4px 6px; }
+.tc-acts { flex-wrap: wrap; border-top: 1px solid var(--line); padding: 6px; row-gap: 4px; }
 .chip.stay { gap: 6px; padding: 0 12px; }
 .chip.stay svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 
@@ -553,3 +553,29 @@ html, body { touch-action: manipulation; } /* no double-tap zoom */
 .combo-acts { flex: 1 1 100%; display: flex; gap: 8px; align-items: center; }
 .combo-acts .btn { flex: 1; }
 .combo-acts .ib { flex: none; }
+
+
+/* ---------- responsive spacing and narrow-screen fit ---------- */
+/* Keep the same 16px page rhythm while giving dense data layouts room to breathe. */
+@media (max-width: 380px) {
+  .view { padding-left: 14px; padding-right: 14px; }
+  .picks, .shelf, .scroller { margin-left: -14px; margin-right: -14px; }
+  .picks, .shelf, .scroller { padding-left: 14px; padding-right: 14px; }
+  .hero-pick { margin-left: -14px; margin-right: -14px; }
+  .hero-pick .tags { left: 14px; right: 14px; }
+  .stats, .trip-sum { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .trip-sum b { white-space: normal; }
+  .row { grid-template-columns: 64px minmax(0, 1fr) 40px; gap: 10px; }
+  .thumb, .skel-thumb { width: 64px; height: 64px; }
+  .mark { width: 40px; height: 40px; }
+  .tabs { width: calc(100% - 20px); }
+  .sheet .pad { padding-left: 16px; padding-right: 16px; }
+  .hero .ttl, .hero-body { padding-left: 16px; padding-right: 16px; }
+  .cta { gap: 8px; }
+  .timeline li { grid-template-columns: 56px 16px minmax(0, 1fr); column-gap: 10px; }
+  .timeline::before { left: 69px; }
+  .tc-acts .chip { max-width: 100%; }
+}
+@media (min-width: 760px) {
+  .sheet .pad { padding-left: 24px; padding-right: 24px; }
+}
