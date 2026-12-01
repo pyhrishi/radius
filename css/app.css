@@ -557,7 +557,7 @@ html, body { touch-action: manipulation; } /* no double-tap zoom */
 
 /* ---------- responsive spacing and narrow-screen fit ---------- */
 /* Keep the same 16px page rhythm while giving dense data layouts room to breathe. */
-@media (max-width: 380px) {
+@media (max-width: 420px) {
   .view { padding-left: 14px; padding-right: 14px; }
   .picks, .shelf, .scroller { margin-left: -14px; margin-right: -14px; }
   .picks, .shelf, .scroller { padding-left: 14px; padding-right: 14px; }
@@ -573,7 +573,7 @@ html, body { touch-action: manipulation; } /* no double-tap zoom */
   .hero .ttl, .hero-body { padding-left: 16px; padding-right: 16px; }
   .cta { gap: 8px; }
   .timeline li { grid-template-columns: 56px 16px minmax(0, 1fr); column-gap: 10px; }
-  .timeline::before { left: 73px; }
+  .timeline::before { left: 74px; }
   .tc-acts .chip { max-width: 100%; }
 }
 @media (min-width: 760px) {
@@ -583,3 +583,6 @@ html, body { touch-action: manipulation; } /* no double-tap zoom */
 /* Align the timeline rail with the centre of each stop marker. */
 .timeline::before { left: 85px; }
 @media (max-width: 380px) { .timeline::before { left: 73px; } }
+
+/* Timeline rail aligns with the marker centre: 64+14+8px on standard screens. */
+.timeline::before { left: 86px; }
