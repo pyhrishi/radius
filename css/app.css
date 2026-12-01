@@ -589,3 +589,27 @@ html, body { touch-action: manipulation; } /* no double-tap zoom */
 .about-block #extract { margin: 0; }
 .about-block #extract > p:last-child { margin-bottom: 0; }
 .about-block > p.small { margin: 12px 0 0 !important; }
+
+/* ---------- first-run welcome ---------- */
+body.onboarding-active .top, body.onboarding-active .tabs { display: none; }
+body.onboarding-active main { overflow-y: auto; }
+body.onboarding-active #view-discover { position: relative; min-height: 100%; height: 100%; padding: 0 22px calc(36px + var(--safe-b)); overflow-y: auto; }
+.welcome { width: min(100%, 520px); min-height: 100%; margin: 0 auto; padding: calc(var(--safe-t) + 28px) 0 26px; display: flex; flex-direction: column; justify-content: center; }
+.welcome-mark { width: 64px; height: 64px; display: grid; place-items: center; color: var(--moss); margin-bottom: 24px; }
+.welcome-mark svg { width: 64px; height: 64px; }
+.eyebrow { color: var(--amber-text); text-transform: uppercase; letter-spacing: .12em; font-size: .7rem; font-weight: 700; margin: 0 0 10px; }
+.welcome h1 { font: 800 clamp(2.5rem, 12vw, 4.2rem)/.98 var(--display); letter-spacing: -.055em; margin: 0; }
+.welcome h1 em { color: var(--moss); font-style: normal; }
+.welcome-lede { color: var(--muted); font-size: 1.08rem; max-width: 34ch; margin: 16px 0 26px; }
+.welcome-steps { display: grid; gap: 0; border-top: 1px solid var(--line); }
+.welcome-steps article { display: grid; grid-template-columns: 42px 1fr; gap: 12px; padding: 15px 0; border-bottom: 1px solid var(--line); }
+.welcome-steps article > span { color: var(--amber-text); font: 800 1rem var(--display); padding-top: 1px; }
+.welcome-steps b { font-size: .98rem; }
+.welcome-steps p { color: var(--muted); font-size: .86rem; margin: 3px 0 0; }
+.welcome-note { color: var(--faint); font-size: .78rem; margin: 18px 0; }
+.welcome-actions { display: grid; gap: 9px; }
+.welcome-actions .btn { min-height: 50px; }
+.btn.danger { background: color-mix(in srgb, var(--bad) 13%, transparent); border: 1px solid color-mix(in srgb, var(--bad) 48%, var(--line)); color: var(--bad); }
+.reset-confirm ul { padding-left: 22px; color: var(--muted); }
+.reset-confirm li { margin: 7px 0; }
+.reset-confirm .set-acts { margin-top: 18px; }
