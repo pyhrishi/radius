@@ -55,3 +55,14 @@ export function deleteTrip(key) { set('trips', trips().filter(x => x.key !== key
 // Places you said "not for me" to.
 export const skipped = () => get('skipped', {});
 export function toggleSkipped(id, place) { const s = skipped(); if (s[id]) delete s[id]; else s[id] = { place, at: Date.now() }; set('skipped', s); return !!s[id]; }
+
+// Remove every Radius-owned on-device record and its scanned-area database.
+export async function resetAllData() {
+  for (const key of Object.keys(localStorage)) if (key.startsWith(LS)) localStorage.removeItem(key);
+  if (dbp) { try { (await dbp)?.close(); } catch {} dbp = null; }
+  if (!('indexedDB' in self)) return;
+  await new Promise(resolve => {
+    const req = indexedDB.deleteDatabase('radius');
+    req.onsuccess = req.onerror = req.onblocked = () => resolve();
+  });
+}
