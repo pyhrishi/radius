@@ -583,3 +583,9 @@ html, body { touch-action: manipulation; } /* no double-tap zoom */
 
 /* Give the place overview breathing room below its full-bleed photo. */
 .sheet .pad > .glance { margin-top: 14px; }
+
+/* Place detail: keep the About section aligned with the overview cards and remove excess vertical gaps. */
+.about-block { margin-top: 4px; padding-top: 20px; }
+.about-block #extract { margin: 0; }
+.about-block #extract > p:last-child { margin-bottom: 0; }
+.about-block > p.small { margin: 12px 0 0 !important; }
