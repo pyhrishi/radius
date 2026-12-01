@@ -1163,8 +1163,41 @@ function openSettings() {
       <p class="muted small">Hard refresh downloads the latest version of Radius and scans this area again. Your Saved and Been lists stay.</p></div>
     <div class="block"><h3>Saved areas</h3><p class="muted small">Areas you have looked at stay on this phone for 30 days so they open instantly. Clearing them makes the next visit scan again; your Saved and Been lists stay.</p>
       <button class="btn quiet" data-act="clear">Clear saved areas</button></div>
+    <div class="block"><h3>App data</h3><p class="muted small">A complete reset permanently deletes this phone's Saved and Been places, trips, preferences, recent searches, hidden-place choices, scanned areas and cached app files. Radius will restart with its welcome guide.</p><button class="btn danger" data-act="resetapp">Reset the entire app</button></div>
     <div class="block"><h3>Where the data comes from</h3><p class="muted small">Places: OpenStreetMap contributors and Wikidata. Photos: Wikimedia Commons. Summaries: Wikipedia. Weather and climate: Open-Meteo. Place search: Nominatim. Map: Esri and OpenStreetMap. Your location stays on this phone.</p></div>
   </div>`, 'set-title');
+}
+function showOnboarding() {
+  document.body.classList.add('onboarding-active');
+  $('#view-discover').innerHTML = `<section class="welcome" aria-labelledby="welcome-title">
+    <div class="welcome-mark" aria-hidden="true"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="27" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2 5"/><circle cx="32" cy="32" r="17" fill="none" stroke="var(--amber)" stroke-width="2"/><circle cx="32" cy="32" r="6" fill="var(--amber)"/></svg></div>
+    <p class="eyebrow">A little closer to somewhere wonderful</p><h1 id="welcome-title">Welcome to <em>Radius.</em></h1>
+    <p class="welcome-lede">Find places worth the journey, within 300 km of wherever you are.</p>
+    <div class="welcome-steps">
+      <article><span>01</span><div><b>Start anywhere</b><p>Use your current location or search for a town you plan to visit.</p></div></article>
+      <article><span>02</span><div><b>Explore with context</b><p>Discover temples, trails, waterfalls, forts, food nearby, weather and the best time to go.</p></div></article>
+      <article><span>03</span><div><b>Make it yours</b><p>Save places, mark where you have been and build simple trips. Your personal lists stay on this device.</p></div></article>
+    </div>
+    <p class="welcome-note">Free to use. No account required. Your Saved and Been data is stored on this device.</p>
+    <div class="welcome-actions"><button class="btn primary" data-act="onboardlocate">Use my location</button><button class="btn quiet" data-act="onboardsearch">Choose a place instead</button></div>
+  </section>`;
+}
+async function completeOnboarding(action) {
+  store.setPref('onboarded', true);
+  document.body.classList.remove('onboarding-active');
+  if (action === 'search') return askPlace();
+  locate();
+}
+function confirmFullReset() {
+  openSheet(`<div class="pad reset-confirm"><p class="eyebrow">This cannot be undone</p><h2 class="sheet-title">Reset Radius?</h2><p>This permanently deletes all Radius data stored on this device:</p><ul><li>Saved places and Been there history</li><li>Trips, preferences and recent searches</li><li>Hidden-place choices and scanned areas</li><li>Offline app caches and service worker registration</li></ul><p>You will see the welcome guide again. This does not delete data from other apps or services.</p><div class="set-acts"><button class="btn danger" data-act="confirmreset">Delete everything and restart</button><button class="btn quiet" data-act="close">Cancel</button></div></div>`, 'set-title');
+}
+async function resetEntireApp() {
+  announce('Resetting Radius…');
+  closeSheet();
+  await store.resetAllData();
+  try { for (const key of await caches.keys()) await caches.delete(key); } catch {}
+  try { const regs = await navigator.serviceWorker?.getRegistrations(); await Promise.all((regs || []).map(r => r.unregister())); } catch {}
+  location.replace(location.pathname + '?welcome=' + Date.now());
 }
 function applyDisplay() {
   const s = store.getPref('display') || {}, el = document.documentElement;
@@ -1269,6 +1302,10 @@ document.addEventListener('click', e => {
   if (d.act === 'clearspot') { S.mapSpot = null; S.mapSel = null; return renderMap(); }
   if (d.act === 'clearrecent') { store.setPref('recent', []); document.querySelectorAll('#sheet .recent-block').forEach(x => x.remove()); return announce('Recent places cleared'); }
   if (d.act === 'hardrefresh') return hardRefresh();
+  if (d.act === 'resetapp') return confirmFullReset();
+  if (d.act === 'confirmreset') return resetEntireApp();
+  if (d.act === 'onboardlocate') return completeOnboarding('locate');
+  if (d.act === 'onboardsearch') return completeOnboarding('search');
   if (d.act === 'reload') return location.reload();
   if (d.act === 'locate') { closeSheet(); S.placeName = null; return locate(); }
   if (d.act === 'search') return askPlace();
@@ -1294,7 +1331,8 @@ matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => {
 // ---------- start ----------
 (async () => {
   const last = store.getPref('last');
-  if (last?.mode === 'place') { S.mode = 'place'; S.placeName = last.label.replace(/^Around /, ''); setOrigin(last.origin, last.label); }
+  if (!store.getPref('onboarded')) { showOnboarding(); }
+  else if (last?.mode === 'place') { S.mode = 'place'; S.placeName = last.label.replace(/^Around /, ''); setOrigin(last.origin, last.label); }
   else if (last?.origin) { S.mode = 'gps'; S.placeName = last.label.replace(/^Near /, ''); setOrigin(last.origin, last.label); locate({ quiet: true }); }
   else locate();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
