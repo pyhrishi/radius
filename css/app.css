@@ -227,7 +227,7 @@ h2.sec { font-family: var(--display); font-weight: 800; font-size: 1.3rem; lette
 
 /* plan */
 .timeline { list-style: none; margin: 8px 0 0; padding: 0; position: relative; }
-.timeline::before { content: ''; position: absolute; left: 77px; top: 14px; bottom: 14px; width: 2px; background: var(--contour); }
+.timeline::before { content: ''; position: absolute; left: 86px; top: 14px; bottom: 14px; width: 2px; background: var(--contour); }
 .timeline li { display: grid; grid-template-columns: 64px 16px 1fr; gap: 0 14px; padding: 10px 0; align-items: start; }
 .timeline time { font-variant-numeric: tabular-nums; font-weight: 700; font-size: .86rem; text-align: right; padding-top: 1px; white-space: nowrap; }
 .timeline .pin { width: 16px; height: 16px; border-radius: 50%; background: var(--bg); border: 2px solid var(--moss); margin-top: 2px; position: relative; z-index: 1; }
@@ -580,9 +580,3 @@ html, body { touch-action: manipulation; } /* no double-tap zoom */
   .sheet .pad { padding-left: 24px; padding-right: 24px; }
 }
 
-/* Align the timeline rail with the centre of each stop marker. */
-.timeline::before { left: 85px; }
-@media (max-width: 380px) { .timeline::before { left: 73px; } }
-
-/* Timeline rail aligns with the marker centre: 64+14+8px on standard screens. */
-.timeline::before { left: 86px; }
