@@ -810,22 +810,6 @@ function monthRange(ms) {
   return runs.map(([a, b]) => (a === b ? MON[a - 1] : `${MON[a - 1]} to ${MON[b - 1]}`)).join(', ');
 }
 
-// Build an Instagram hashtag from a place name, following Summit Atlas' place-search behaviour.
-const IG_TRAIL_WORDS = new Set(['national','park','parks','reserve','sanctuary','lake','falls','waterfall','beach','island','islands','valley','gorge','temple','fort','palace','museum','base','camp','old','town','city','market','trek','trail','tour','festival','cruise','walk','hike','ride','region','village','caves','cave','gardens','garden','square','bridge','monastery','cathedral','church','castle','mosque','ruins','site','chateau','great','grand','climb','experience','safari','circuit','pass','glacier','route','peak']);
-const IG_LEAD_WORDS = new Set(['the','mount','mt','isla','ile']);
-function instagramTag(name) {
-  const words = String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, 'and')
-    .split(/[\s\-–\/]+/).map(w => w.replace(/[^A-Za-z0-9]/g, '').toLowerCase()).filter(Boolean);
-  const full = words.join('');
-  const trimmed = [...words];
-  while (trimmed.length > 1 && IG_LEAD_WORDS.has(trimmed[0])) trimmed.shift();
-  while (trimmed.length > 1 && IG_TRAIL_WORDS.has(trimmed[trimmed.length - 1])) trimmed.pop();
-  const concise = trimmed.join('');
-  return (full.length >= 4 && full.length <= 30 ? full :
-    concise.length >= 4 && concise.length <= 30 ? concise :
-    full.slice(0, 30)) || 'travel';
-}
-
 async function openPlace(id) {
   const p = findPlace(id); if (!p) return;
   // Google links search by name + town + state; fill in the town as soon as it is known.
@@ -884,9 +868,9 @@ async function openPlace(id) {
         <a class="openin-btn" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${q}">
           <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="3.5" y="7" width="25" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m13 11.5 8 4.5-8 4.5z" fill="currentColor"/></svg>
           <span><b>YouTube</b><small>Videos &amp; travel guides</small></span></a>
-        <a class="openin-btn" target="_blank" rel="noopener" href="https://www.instagram.com/explore/tags/${instagramTag(p.name)}/">
+        <a class="openin-btn" target="_blank" rel="noopener" href="https://www.instagram.com/explore/search/keyword/?q=${q}">
           <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="4" width="24" height="24" rx="7" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="16" r="5.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="23.3" cy="8.9" r="1.4" fill="currentColor"/></svg>
-          <span><b>Instagram</b><small>Search place hashtag</small></span></a>
+          <span><b>Instagram</b><small>Posts &amp; reels about it</small></span></a>
       </div>
       <p class="small muted" style="margin:8px 0 0;text-align:center"><a target="_blank" rel="noopener" href="https://www.google.com/search?q=${encodeURIComponent('site:instagram.com "' + p.name + '"')}">Search Instagram posts and reels</a></p>
       <div class="cta">
