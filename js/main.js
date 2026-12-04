@@ -868,9 +868,9 @@ async function openPlace(id) {
         <a class="openin-btn" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${q}">
           <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="3.5" y="7" width="25" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m13 11.5 8 4.5-8 4.5z" fill="currentColor"/></svg>
           <span><b>YouTube</b><small>Videos &amp; travel guides</small></span></a>
-        <a class="openin-btn" target="_blank" rel="noopener" href="https://www.instagram.com/explore/search/keyword/?q=${q}">
+        <a class="openin-btn" data-igsearch="${esc(p.name)}" target="_blank" rel="noopener" href="https://www.instagram.com/explore/">
           <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="4" width="24" height="24" rx="7" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="16" r="5.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="23.3" cy="8.9" r="1.4" fill="currentColor"/></svg>
-          <span><b>Instagram</b><small>Posts &amp; reels about it</small></span></a>
+          <span><b>Instagram</b><small>Name copied: paste into search</small></span></a>
       </div>
       <p class="small muted" style="margin:8px 0 0;text-align:center"><a target="_blank" rel="noopener" href="https://www.google.com/search?q=${encodeURIComponent('site:instagram.com "' + p.name + '"')}">Search Instagram posts and reels</a></p>
       <div class="cta">
@@ -1350,6 +1350,13 @@ document.addEventListener('click', e => {
   if (d.act === 'clear') { store.clearAreas().then(() => announce('Saved areas cleared')); }
 });
 document.addEventListener('change', e => { if (e.target.dataset.sort) { S.sort = e.target.value; S.shown = 30; renderAll(); } });
+// Instagram has no link that runs a text search, so copy the place name and open Instagram: paste it into the search bar.
+document.addEventListener('click', e => {
+  const a = e.target.closest('[data-igsearch]'); if (!a) return;
+  const name = a.dataset.igsearch;
+  try { navigator.clipboard.writeText(name).then(() => announce(`Copied “${name}”. Paste it into Instagram's search.`), () => announce('Open Instagram search and type the place name')); }
+  catch { announce('Open Instagram search and type the place name'); }
+});
 document.addEventListener('input', e => { if (e.target.id === 'q') search(e.target.value); });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'q') { e.preventDefault(); document.querySelector('#results .hit')?.click(); } });
 document.addEventListener('keydown', e => {
