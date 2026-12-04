@@ -650,3 +650,12 @@ body.onboarding-active #view-discover { position: relative; min-height: 100%; he
 .city:active, .hit:active, .where-loc:active { transform: scale(.98); }
 .nores { padding: 14px 4px; }
 .quiet-link { display: block; margin: 26px auto 8px; padding: 10px 14px; color: var(--muted); font-size: .9rem; text-decoration: underline; text-underline-offset: 3px; min-height: 44px; }
+/* picker: the region tabs scroll inside their own row and must never widen the sheet */
+.where, .where > * { min-width: 0; max-width: 100%; }
+.where { display: block; overflow-x: clip; }
+#where-browse, .pop-block, .recent-block, #results { min-width: 0; max-width: 100%; }
+.region-row { max-width: 100%; contain: inline-size; }
+.where-loc > span:last-child { min-width: 0; }
+.pop-block .sec-note { margin-top: 14px; }
+.searchbox input[type="search"] { -webkit-appearance: none; appearance: none; }
+.searchbox input[type="search"]::-webkit-search-cancel-button, .searchbox input[type="search"]::-webkit-search-decoration { -webkit-appearance: none; display: none; }

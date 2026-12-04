@@ -1128,7 +1128,7 @@ function askPlace(msg) {
     <p class="lede">${esc(msg || 'Start from where you are, or plan ahead for anywhere in the world.')}</p>
     <div class="searchbox">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
-      <input id="q" type="search" placeholder="Search a city, town, landmark or hotel" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="go" aria-label="Search for a place" aria-describedby="results-note">
+      <input id="q" type="search" placeholder="Search any city or place" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="go" aria-label="Search for a place" aria-describedby="results-note">
       <button class="qclear" id="qclear" data-act="qclear" aria-label="Clear search" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
     </div>
     <p class="sr" id="results-note">Matches appear below as you type. Press Go to open the first one.</p>
