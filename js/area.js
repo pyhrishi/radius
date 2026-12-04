@@ -32,7 +32,7 @@ function bbox(cell) {
   const e = offset(cell.center, cell.radiusKm, 90).lng, w = offset(cell.center, cell.radiusKm, 270).lng;
   return `${s.toFixed(4)},${w.toFixed(4)},${n.toFixed(4)},${e.toFixed(4)}`;
 }
-const leanQuery = bb => `[out:json][timeout:60][bbox:${bb}];
+const leanQuery = bb => `[out:json][timeout:30][bbox:${bb}];
 (
   nwr["natural"~"^(peak|waterfall|cave_entrance|hot_spring|cliff|gorge|beach)$"]["name"];
   nwr["waterway"="waterfall"]["name"];
@@ -59,13 +59,13 @@ export function splitBbox(bb) {
 const TOO_HEAVY = /runtime error|out of memory|timed out|too (many|much)/i;
 export const MAX_DEPTH = 4;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-export async function overpassBox(bb, depth = 0, send = fetchT, missing = [], pace = 300) {
+export async function overpassBox(bb, depth = 0, send = fetchT, missing = [], pace = 120, ctx = {}) {
   let heavy = false;
   for (let attempt = 0; attempt < 2 && !heavy; attempt++) {
-    const url = OVERPASS[(attempt + depth) % OVERPASS.length];
+    const url = OVERPASS[(attempt + depth + (ctx.mirror || 0)) % OVERPASS.length];
     try {
       if (pace) await sleep(pace); // the public servers allow about two requests at a time and answer 429 beyond that
-      const res = await send(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(leanQuery(bb)) }, depth ? 45000 : 65000);
+      const res = await send(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(leanQuery(bb)) }, depth ? 30000 : 40000);
       if (res.ok) {
         const j = await res.json();
         if (!TOO_HEAVY.test(j.remark || '')) return j.elements || [];
@@ -77,8 +77,9 @@ export async function overpassBox(bb, depth = 0, send = fetchT, missing = [], pa
     } catch (e) { if (e?.name === 'AbortError') heavy = true; }
   }
   if (depth >= MAX_DEPTH) { missing.push(bb); return []; }
+  ctx.onHeavy?.(depth); // lets the rest of the scan skip the big boxes that are already known to be too heavy
   const out = [];
-  for (const q of splitBbox(bb)) out.push(...await overpassBox(q, depth + 1, send, missing, pace));
+  for (const q of splitBbox(bb)) out.push(...await overpassBox(q, depth + 1, send, missing, pace, ctx));
   return out;
 }
 
@@ -207,11 +208,18 @@ export async function buildAreaLive(origin, opt) {
   // OpenStreetMap: two sections at a time, nearest ring first
   let next = 0;
   const missing = [];
-  const worker = async () => {
+  // Once a box is found too heavy, later boxes start already split that far (at most two levels), so a dense city
+  // does not pay the wait for a failed big query again and again.
+  let startDepth = 0;
+  const onHeavy = d => { startDepth = Math.max(startDepth, Math.min(2, d + 1)); };
+  const presplit = (bb, d) => d <= 0 ? [bb] : splitBbox(bb).flatMap(q => presplit(q, d - 1));
+  // Three workers, one preferred server each, so the servers' per-client limits are not shared.
+  const worker = async mirror => {
     while (next < cells.length && !opt.signal?.aborted) {
       const cell = cells[next++];
       try {
-        const els = await overpassBox(bbox(cell), 0, fetchT, missing);
+        const els = [];
+        for (const bb of presplit(bbox(cell), startDepth)) els.push(...await overpassBox(bb, startDepth, fetchT, missing, 120, { mirror, onHeavy }));
         for (const el of els) { const c = osmCandidate(el); if (c.name && c.lat != null && c.access !== 'private' && c.access !== 'no') cand.push(c); }
       } catch { errors.push(`OpenStreetMap section ${cell.ring}-${cell.sector} did not answer`); }
       osmDone++;
@@ -219,15 +227,15 @@ export async function buildAreaLive(origin, opt) {
       if (osmDone >= cells.length || Date.now() - lastEmit > 2500) emit('osm');
     }
   };
-  await Promise.all([cityTask, townTask, tileTask, wdTask, worker(), worker()]);
+  await Promise.all([cityTask, townTask, tileTask, wdTask, worker(0), worker(1), worker(2)]);
   // Second chance for every small box that did not answer, one at a time and a little slower, other mirror first.
-  let gaps = missing.splice(0);
+  let gaps = missing.splice(0).slice(0, 60);
   for (let pass = 0; pass < 2 && gaps.length && !opt.signal?.aborted; pass++) {
     await sleep(3000);
     const again = [];
     for (const bb of gaps) {
       if (opt.signal?.aborted) break;
-      try { for (const el of await overpassBox(bb, MAX_DEPTH - 1 + pass, fetchT, again, 800)) { const c = osmCandidate(el); if (c.name && c.lat != null && c.access !== 'private' && c.access !== 'no') cand.push(c); } } catch { again.push(bb); }
+      try { for (const el of await overpassBox(bb, MAX_DEPTH - 1 + pass, fetchT, again, 500)) { const c = osmCandidate(el); if (c.name && c.lat != null && c.access !== 'private' && c.access !== 'no') cand.push(c); } } catch { again.push(bb); }
     }
     gaps = again; emit('osm');
   }
