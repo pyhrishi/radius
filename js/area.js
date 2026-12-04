@@ -15,7 +15,7 @@ import { homeCity, isOuting, inBand } from './engine/band.js';
 import { estimateMins } from './engine/drive.js';
 import { categorise, gemScores, trust } from './engine/score.js';
 
-const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
 const DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 export const CAT_NAME = Object.fromEntries(CATEGORIES.map(c => [c.id, c.name]));
 // OpenStreetMap has many places whose "name" is just their kind ("Viewpoint", "Waterfall"): not findable, so not shown.
@@ -32,7 +32,7 @@ function bbox(cell) {
   const e = offset(cell.center, cell.radiusKm, 90).lng, w = offset(cell.center, cell.radiusKm, 270).lng;
   return `${s.toFixed(4)},${w.toFixed(4)},${n.toFixed(4)},${e.toFixed(4)}`;
 }
-const leanQuery = cell => `[out:json][timeout:60][bbox:${bbox(cell)}];
+const leanQuery = bb => `[out:json][timeout:60][bbox:${bb}];
 (
   nwr["natural"~"^(peak|waterfall|cave_entrance|hot_spring|cliff|gorge|beach)$"]["name"];
   nwr["waterway"="waterfall"]["name"];
@@ -45,14 +45,39 @@ const leanQuery = cell => `[out:json][timeout:60][bbox:${bbox(cell)}];
 );
 out center tags qt;`;
 
-async function overpassSection(cell, attempt = 0) {
-  const url = OVERPASS[attempt % OVERPASS.length];
-  try {
-    const res = await fetchT(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(leanQuery(cell)) }, 65000);
-    if (res.ok) return (await res.json()).elements || [];
-    if (attempt < 2 && (res.status === 429 || res.status >= 500)) { await new Promise(r => setTimeout(r, 1500 * (attempt + 1))); return overpassSection(cell, attempt + 1); }
-  } catch { if (attempt < 2) return overpassSection(cell, attempt + 1); }
-  throw new Error('section failed');
+/** Four equal quarters of a "south,west,north,east" box. */
+export function splitBbox(bb) {
+  const [s, w, n, e] = bb.split(',').map(Number), m = (s + n) / 2, c = (w + e) / 2;
+  return [[s, w, m, c], [s, c, m, e], [m, w, n, c], [m, c, n, e]].map(a => a.map(x => x.toFixed(4)).join(','));
+}
+
+// Around Paris or London one 200 km box holds so many monuments and churches that the public server runs out of
+// time or memory (it answers 200 with a "runtime error" remark and a partial list, or we give up waiting).
+// A box that is too heavy is split into four and each quarter asked on its own, down to two levels (1/16 of the box).
+const TOO_HEAVY = /runtime error|out of memory|timed out|too (many|much)/i;
+export async function overpassBox(bb, depth = 0, send = fetchT) {
+  let heavy = false;
+  for (let attempt = 0; attempt < 2 && !heavy; attempt++) {
+    const url = OVERPASS[(attempt + depth) % OVERPASS.length];
+    try {
+      const res = await send(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(leanQuery(bb)) }, depth ? 45000 : 65000);
+      if (res.ok) {
+        const j = await res.json();
+        if (!TOO_HEAVY.test(j.remark || '')) return j.elements || [];
+        heavy = true;
+      } else if (res.status === 429 || res.status >= 500) {
+        if (res.status === 504) heavy = true; // the gateway timed out waiting for the query
+        else await new Promise(r => setTimeout(r, 1500 * (attempt + 1)));
+      } else break;
+    } catch (e) { if (e?.name === 'AbortError') heavy = true; }
+  }
+  if (depth >= 2) throw new Error('section failed');
+  const out = []; let failed = 0;
+  for (const q of splitBbox(bb)) {
+    try { out.push(...await overpassBox(q, depth + 1, send)); } catch { failed++; }
+  }
+  if (failed === 4) throw new Error('section failed');
+  return out;
 }
 
 // ---------- the town you are in ----------
@@ -137,8 +162,10 @@ export async function buildAreaLive(origin, opt) {
   const inner = BAND.minKmFromUser > 0 ? Math.max(5, BAND.minKmFromUser - 5) : 0;
   const cells = annulusCells(origin, inner, BAND.maxCrowKm, 150).sort((a, b) => a.ring - b.ring);
   const total = cells.length + 2;
+  let lastEmit = 0;
   const emit = phase => {
     if (opt.signal?.aborted) return [];
+    lastEmit = Date.now();
     const { places, dropped } = finish(mergeCandidates(cand), origin, city, text);
     opt.onUpdate({ phase, done: (cityDone ? 1 : 0) + (wdDone ? 1 : 0) + osmDone, total, places, city, dropped, errors, key: areaKey(origin), origin,
       steps: { city: cityDone, tiles: tilesDone, wikidata: wdDone, osmDone, osmTotal: cells.length } });
@@ -165,9 +192,12 @@ export async function buildAreaLive(origin, opt) {
   // 2. Otherwise live Wikidata in two stages: the nearest 60 km first (fast), the full radius alongside it.
   const wdTask = tileTask.then(async t => {
     if (t?.complete) { wdDone = true; return; }
-    const ask = r => searchWikidata(origin, r, { fetchImpl: (u, i) => fetchT(u, i, 45000), onError: e => errors.push(e) })
+    const ask = (r, o = {}) => searchWikidata(origin, r, { ...o, fetchImpl: (u, i) => fetchT(u, i, 45000), onError: e => errors.push(e) })
       .catch(e => { errors.push(String(e)); return []; })
       .then(wd => { cand.push(...wd); if (wd.length) emit('wikidata'); });
+    // Best-known places first, in three widening rings: these stay small even around Paris or London and always answer.
+    await Promise.all([ask(40, { minLinks: 2, limit: 2000 }), ask(120, { minLinks: 6, limit: 2500 }), ask(BAND.maxCrowKm, { minLinks: 10, limit: 3000 })]);
+    // Then everything, as before. In a very dense city these may time out; the places above are already on screen.
     await Promise.all([ask(60), ask(BAND.maxCrowKm)]);
     wdDone = true; emit('wikidata');
   });
@@ -178,11 +208,12 @@ export async function buildAreaLive(origin, opt) {
     while (next < cells.length && !opt.signal?.aborted) {
       const cell = cells[next++];
       try {
-        const els = await overpassSection(cell);
+        const els = await overpassBox(bbox(cell));
         for (const el of els) { const c = osmCandidate(el); if (c.name && c.lat != null && c.access !== 'private' && c.access !== 'no') cand.push(c); }
       } catch { errors.push(`OpenStreetMap section ${cell.ring}-${cell.sector} did not answer`); }
       osmDone++;
-      emit('osm');
+      // Merging is the slow part in a dense city, so not after every section: about every 2.5 s, and always after the last.
+      if (osmDone >= cells.length || Date.now() - lastEmit > 2500) emit('osm');
     }
   };
   await Promise.all([cityTask, townTask, tileTask, wdTask, worker(), worker()]);

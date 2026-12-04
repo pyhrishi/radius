@@ -23,15 +23,23 @@ const kindsAgree = (a, b) => { const x = kindOf(a), y = kindOf(b); return !x || 
 const jaccard = (a, b) => { let i = 0; for (const t of a) if (b.has(t)) i++; return i / (a.size + b.size - i || 1); };
 const subset = (a, b) => [...a].every(t => b.has(t));
 
+// Tokens and kind are worked out once per record: in a dense city the same record is compared thousands of times.
+const memo = new WeakMap();
+const info = c => { let i = memo.get(c); if (!i) { i = { t: tokens(c.name), k: kindOf(c.name), flat: [...tokens(c.name)].join('') }; memo.set(c, i); } return i; };
+
 export function samePlace(a, b) {
   if (a.wikidata && b.wikidata) return a.wikidata === b.wikidata;
+  // cheap box test before any trigonometry: 8 km is about 0.072 degrees of latitude
+  const dLat = Math.abs(a.lat - b.lat);
+  if (dLat > 0.075) return false;
   const d = haversineKm(a, b);
   if (d > 8) return false;
-  if (!kindsAgree(a.name, b.name)) return false;
-  const ta = tokens(a.name), tb = tokens(b.name);
+  const ia = info(a), ib = info(b);
+  if (ia.k && ib.k && !KIND_OK[ia.k].includes(ib.k)) return false;
+  const ta = ia.t, tb = ib.t;
   if (!ta.size || !tb.size) return d < 0.15 && (a.name || '').toLowerCase() === (b.name || '').toLowerCase();
   const j = jaccard(ta, tb);
-  if (j === 1 || [...ta].join('') === [...tb].join('')) return true; // also "Anandsagar" = "Anand Sagar"                                      // same distinctive words, within 8 km
+  if (j === 1 || ia.flat === ib.flat) return true; // also "Anandsagar" = "Anand Sagar"                                      // same distinctive words, within 8 km
   if (d > 2.5) return false;
   return j >= 0.5 || (d < 1 && (subset(ta, tb) || subset(tb, ta))) || (d < 0.3 && j > 0);
 }

@@ -39,16 +39,21 @@ export const CLASSES = [
   'Q2319498', // landmark
 ];
 
-export function sparql(center, radiusKm) {
+/**
+ * minLinks / limit keep a query answerable in dense regions: around Paris or London the full class list holds tens of
+ * thousands of churches, parks and monuments, and Wikidata gives up after 60 s. Asking for the best-known first
+ * (most Wikipedia languages) always returns something; the long tail is asked for separately and may fail quietly.
+ */
+export function sparql(center, radiusKm, { minLinks = 0, limit = 0 } = {}) {
   return `SELECT ?item ?itemLabel ?itemDescription ?lat ?lng ?links ?cls ?image ?title WHERE {
   SERVICE wikibase:around { ?item wdt:P625 ?loc . bd:serviceParam wikibase:center "Point(${center.lng} ${center.lat})"^^geo:wktLiteral . bd:serviceParam wikibase:radius "${radiusKm}" . }
   ?item wdt:P31 ?cls . VALUES ?cls { ${CLASSES.map(c => 'wd:' + c).join(' ')} }
-  ?item wikibase:sitelinks ?links .
+  ?item wikibase:sitelinks ?links .${minLinks > 0 ? ` FILTER(?links >= ${minLinks})` : ''}
   OPTIONAL { ?item wdt:P18 ?image . }
   OPTIONAL { ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . }
   BIND(geof:latitude(?loc) AS ?lat) BIND(geof:longitude(?loc) AS ?lng)
   SERVICE wikibase:label { bd:serviceParam wikibase:language "en,mul" . }
-}`;
+}${limit > 0 ? ` ORDER BY DESC(?links) LIMIT ${limit}` : ''}`;
 }
 
 /** Same places, but inside a lat/lng box (for building the ready-made world tiles). No descriptions, to keep it light. */
@@ -84,7 +89,7 @@ export function toCandidates(json) {
 
 export async function searchWikidata(origin, radiusKm, opt = {}) {
   const f = opt.fetchImpl || fetch;
-  const res = await f(URL + '?format=json&query=' + encodeURIComponent(sparql(origin, radiusKm)), {
+  const res = await f(URL + '?format=json&query=' + encodeURIComponent(sparql(origin, radiusKm, opt)), {
     headers: { Accept: 'application/sparql-results+json', ...(opt.userAgent ? { 'User-Agent': opt.userAgent } : {}) },
   });
   if (!res.ok) { opt.onError?.(`Wikidata ${res.status}`); return []; }
