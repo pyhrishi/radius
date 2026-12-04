@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { overpassBox, splitBbox } from '../js/area.js';
+import { overpassBox, splitBbox, MAX_DEPTH } from '../js/area.js';
 import { sparql } from '../js/engine/sources/wikidata.js';
 import { mergeCandidates } from '../js/engine/merge.js';
 
@@ -21,7 +21,7 @@ test('a box the server cannot finish is split, and every quarter is kept', async
     if (area(bb) > 5) return json({ elements: [{ id: 0 }], remark: 'runtime error: Query timed out in "query" at line 1' });
     return json({ elements: [{ id: asked.length }] });
   };
-  const els = await overpassBox('47.0000,1.0000,50.0000,4.0000', 0, send);
+  const els = await overpassBox('47.0000,1.0000,50.0000,4.0000', 0, send, [], 0);
   assert.equal(els.length, 4);            // the partial answer from the big box is dropped
   assert.equal(asked.length, 1 + 4);      // one heavy try, then four quarters
 });
@@ -33,19 +33,34 @@ test('a box that times out (abort) is split straight away, not retried whole', a
     if (area(bb) > 5) { big++; const e = new Error('aborted'); e.name = 'AbortError'; throw e; }
     return json({ elements: [{ id: 1 }] });
   };
-  const els = await overpassBox('47.0000,1.0000,50.0000,4.0000', 0, send);
+  const els = await overpassBox('47.0000,1.0000,50.0000,4.0000', 0, send, [], 0);
   assert.equal(big, 1);
   assert.equal(els.length, 4);
 });
 
-test('gives up with an error only when every quarter fails, at depth 2', async () => {
-  const send = async () => ({ ok: false, status: 504 });
-  await assert.rejects(overpassBox('47,1,50,4', 0, send), /section failed/);
+test('a box that never answers is reported as missing, not silently dropped', async () => {
+  const missing = [];
+  const els = await overpassBox('47,1,50,4', 0, async () => ({ ok: false, status: 504 }), missing, 0);
+  assert.equal(els.length, 0);
+  assert.equal(missing.length, 4 ** MAX_DEPTH);
+});
+
+test('only the failing corner is missing; the rest of the box is kept', async () => {
+  const missing = [];
+  const send = async (_u, init) => {
+    const bb = bbOf(init), [s, w] = bb.split(',').map(Number);
+    if (area(bb) > 0.2) return { ok: false, status: 504 };      // anything big is too heavy
+    if (s < 47.5 && w < 1.5) return { ok: false, status: 504 }; // one corner never answers
+    return json({ elements: [{ id: 1 }] });
+  };
+  const els = await overpassBox('47,1,50,4', 0, send, missing, 0);
+  assert.ok(els.length > 0 && missing.length > 0);
+  assert.ok(missing.every(bb => { const [s, w] = bb.split(',').map(Number); return s < 47.5 && w < 1.5; }));
 });
 
 test('a light box is asked once', async () => {
   let n = 0;
-  const els = await overpassBox('47,1,48,2', 0, async () => (n++, json({ elements: [{ id: 1 }, { id: 2 }] })));
+  const els = await overpassBox('47,1,48,2', 0, async () => (n++, json({ elements: [{ id: 1 }, { id: 2 }] })), [], 0);
   assert.equal(n, 1); assert.equal(els.length, 2);
 });
 

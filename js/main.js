@@ -125,10 +125,10 @@ function applyArea(a) {
 }
 
 async function build(o) {
-  S.building = true; S.abort = new AbortController(); S.scanError = null;
+  S.building = true; S.abort = new AbortController(); S.scanError = null; S.gaps = 0;
   S.steps = { tiles: 'active', wd: 'active', osm: 'active', osmDone: 0, osmTotal: 0, sky: 'wait' };
   const signal = S.abort.signal, where = S.placeName || S.label.replace(/^(Near|Around) /, '');
-  let lastErrors = [];
+  let lastErrors = [], gaps = 0;
   setStatus(0, null); // the scan screen explains progress until the first places arrive
   renderAll();
   let lastRender = 0, skyStarted = false;
@@ -137,7 +137,7 @@ async function build(o) {
       signal,
       onUpdate: st => {
         if (signal.aborted) return;
-        S.places = st.places.filter(notSkipped); S.city = st.city; lastErrors = st.errors || [];
+        S.places = st.places.filter(notSkipped); S.city = st.city; lastErrors = st.errors || []; gaps = st.gaps || 0;
         S.steps.tiles = st.steps.tiles ? 'done' : st.steps.wikidata ? 'skip' : 'active'; S.steps.wd = st.steps.wikidata ? 'done' : 'active';
         S.steps.osm = st.phase === 'done' ? 'done' : 'active'; S.steps.osmDone = st.steps.osmDone; S.steps.osmTotal = st.steps.osmTotal;
         decorate();
@@ -149,12 +149,12 @@ async function build(o) {
         if (st.phase === 'wikidata') wikipediaImages(st.places, fetchT).then(() => { if (!signal.aborted) renderAll(); });
         const now = Date.now();
         if (st.phase !== 'osm' || now - lastRender > 1500) { lastRender = now; renderAll(); }
-        store.putArea(S.key, { v: AREA_V, places: slim(st.places), city: st.city, origin: o, savedAt: Date.now(), partial: st.phase !== 'done' });
+        store.putArea(S.key, { v: AREA_V, places: slim(st.places), city: st.city, origin: o, savedAt: Date.now(), partial: st.phase !== 'done' || (st.gaps || 0) > 0 });
       },
     });
   } catch (e) { console.error(e); }
   if (signal.aborted) return;
-  S.building = false; setStatus(0, null);
+  S.building = false; S.gaps = gaps; setStatus(0, null);
   if (!S.places.length) {
     S.scanError = lastErrors.length ? 'The map services did not answer. This usually means a weak connection or that the free service is busy.' : 'No places came back for this area.';
     store.deleteArea(S.key); renderAll(); return;
@@ -664,7 +664,7 @@ function renderMap() {
   const recenter = `<span class="map-zoom"><button class="map-recenter" data-act="zoomin" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button><button class="map-recenter" data-act="zoomout" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button></span><button class="map-recenter" data-act="recenter" aria-label="Fit the whole ring on screen"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>`;
   const what = S.mapLayer === 'saved' ? 'you saved' : S.mapLayer === 'been' ? 'you have been to' : S.mapSpot ? 'within 20 km of the spot you tapped' : tr ? esc(tr.label.replace('Under', 'under')) : 'within 300 km';
   const clear = S.mapSpot ? '<button class="see" data-act="clearspot">Clear</button>' : '';
-  cards.innerHTML = shown.length ? `<div class="map-head"><p aria-live="polite"><b>${ranked.length} ${ranked.length === 1 ? 'place' : 'places'}</b> ${what}${S.building ? ', still scanning' : ''}. ${S.mapSpot ? '' : 'Tap the map to look around any spot.'} ${clear}</p>${recenter}</div>
+  cards.innerHTML = shown.length ? `<div class="map-head"><p aria-live="polite"><b>${ranked.length} ${ranked.length === 1 ? 'place' : 'places'}</b> ${what}${S.building ? ', still scanning' : ''}. ${S.gaps && !S.building ? 'Some areas did not answer, so the map may have gaps. <button class="see" data-act="rescan">Scan again</button> ' : ''}${S.mapSpot ? '' : 'Tap the map to look around any spot.'} ${clear}</p>${recenter}</div>
     <div class="mcards" id="mcards">${shown.map(p => `<div class="mcard${p.id === S.mapSel ? ' sel' : ''}" data-id="${esc(p.id)}">
       <button class="mcard-open" data-open="${esc(p.id)}"><span class="mthumb">${media(p, photo(p, 200), 120)}</span>
         <span class="mbody"><b>${esc(p.name)}</b><span>${fmtMins(p.driveMins)} ${esc(p.dir)} · ${esc(CAT_NAME[p.primary])}</span>
