@@ -10,6 +10,7 @@ import { roadLegs } from './route.js';
 import { hourlyAt, rainBetween, dayLine, foodNear } from './near.js';
 import { dialSvg, bandAt, BANDS, bandOf } from './dial.js';
 import { fetchT } from './area.js';
+import { WORLD, REGIONS, flag, fold, localMatches, fromNominatim, usable } from './worldcities.js';
 import { cuteIcon, cuteWeather } from './icons.js';
 import { wikipediaImages, commonsPhoto, cachedPhoto } from './photos.js';
 import { googleMapsUrl, googleEarthUrl, lookupArea } from './links.js';
@@ -1110,40 +1111,83 @@ async function share(title, text, url) {
 }
 
 // ---------- choose where from ----------
+const PIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0113 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>';
+const hitRow = (h, i, top) => `<div role="listitem"><button class="hit${top ? ' is-top' : ''}" data-hit="${i}"><span class="hit-ico" aria-hidden="true">${flag(h.cc) || PIN}</span><span class="hit-txt"><b>${esc(h.name)}</b><small>${esc(h.sub || '')}</small></span>${h.recent ? '<span class="hit-kind">Recent</span>' : h.kind ? `<span class="hit-kind">${esc(h.kind)}</span>` : ''}</button></div>`;
+const popularHtml = region => {
+  const list = region === 'Popular' ? WORLD.filter(c => c.top) : WORLD.filter(c => c.region === region);
+  S.pop = list;
+  return list.map((c, i) => `<button class="city" data-pop="${i}"><span aria-hidden="true">${flag(c.cc)}</span>${esc(c.name)}</button>`).join('');
+};
+
 function askPlace(msg) {
   const recent = store.getPref('recent') || [];
-  openSheet(`<div class="pad search">
+  S.popRegion = 'Popular'; S.hits = [];
+  const here = S.origin ? S.label.replace(/^(Near|Around) /, '') : '';
+  openSheet(`<div class="pad search where">
     <h2 class="sheet-title" id="where-title">Where from?</h2>
-    <p class="lede">${esc(msg || 'Use where you are now, or plan ahead for any place in the world.')}</p>
-    <button class="btn" style="width:100%" data-act="locate"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>Use my location</button>
-    <label class="field" style="display:block"><span>Or search for a place</span>
-      <input id="q" type="search" placeholder="A city, town or hotel" autocomplete="off" enterkeyhint="search" aria-describedby="results-note"></label>
-    <p class="sr" id="results-note">Results appear below as you type.</p>
-    <div id="results" role="list"></div>
-    ${S.origin && !S.building ? `<button class="result" data-act="rescan"><b>Scan this area again</b><small>Fetch the latest places for ${esc(S.label.replace(/^(Near|Around) /, ''))}</small></button>` : ''}
-    ${recent.length ? `<div class="recent-block"><div class="rowhead"><h3 class="sec" style="font-size:1.05rem">Recent</h3><button class="see" data-act="clearrecent">Clear</button></div>${recent.map((r, i) => `<button class="result" data-recent="${i}">${esc(r.label)}</button>`).join('')}</div>` : ''}
+    <p class="lede">${esc(msg || 'Start from where you are, or plan ahead for anywhere in the world.')}</p>
+    <div class="searchbox">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+      <input id="q" type="search" placeholder="Search a city, town, landmark or hotel" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="go" aria-label="Search for a place" aria-describedby="results-note">
+      <button class="qclear" id="qclear" data-act="qclear" aria-label="Clear search" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+    </div>
+    <p class="sr" id="results-note">Matches appear below as you type. Press Go to open the first one.</p>
+    <div id="results" aria-live="polite"></div>
+    <div id="where-browse">
+      <button class="where-loc" data-act="locate"><span class="where-pulse" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></span><span><b>Use my location</b><small>${here ? `Now showing ${esc(here)}` : 'Find what is near you right now'}</small></span></button>
+      ${recent.length ? `<div class="recent-block"><div class="rowhead"><h3 class="sec">Recent</h3><button class="see" data-act="clearrecent">Clear</button></div>
+        <div class="hit-list" role="list">${recent.map((r, i) => `<div role="listitem" class="hit-wrap"><button class="hit" data-recent="${i}"><span class="hit-ico" aria-hidden="true">${flag(r.cc) || PIN}</span><span class="hit-txt"><b>${esc(r.name)}</b><small>${esc(r.sub || 'Recent place')}</small></span></button><button class="hit-x" data-recentx="${i}" aria-label="Remove ${esc(r.name)} from recent">×</button></div>`).join('')}</div></div>` : ''}
+      <div class="pop-block"><h3 class="sec">Plan a trip to</h3>
+        <div class="region-row" role="group" aria-label="Region">${REGIONS.map(r => `<button class="chip" data-region="${esc(r)}" aria-pressed="${r === 'Popular'}">${esc(r)}</button>`).join('')}</div>
+        <div class="city-grid" id="pop-grid">${popularHtml('Popular')}</div>
+        <p class="sec-note">Not here? Search any place above.</p>
+      </div>
+      ${S.origin && !S.building ? `<button class="quiet-link" data-act="rescan">Scan ${esc(here)} again for the latest places</button>` : ''}
+    </div>
   </div>`, 'where-title');
 }
 
-let searchTimer;
-function search(q) {
-  clearTimeout(searchTimer);
-  if (q.trim().length < 3) { $('#results').innerHTML = ''; return; }
-  $('#results').innerHTML = '<div class="searching" role="status"><span class="spinner" aria-hidden="true"></span>Searching</div>';
-  searchTimer = setTimeout(async () => {
-    try {
-      const res = await (await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=en&q=${encodeURIComponent(q)}`)).json();
-      S.results = res;
-      $('#results').innerHTML = res.map((x, i) => `<div role="listitem"><button class="result" data-pick="${i}">${esc(x.name || x.display_name.split(',')[0])}<small>${esc(x.display_name)}</small></button></div>`).join('') || '<p class="lede">No place by that name. Try a nearby town.</p>';
-      announce(`${res.length} results`, false);
-    } catch { $('#results').innerHTML = '<p class="lede">Search is not reachable right now. Check your connection.</p>'; }
-  }, 450);
+let searchTimer, searchSeq = 0;
+function paintHits(hits, status, text) {
+  const box = $('#results'); if (!box) return;
+  S.hits = hits;
+  box.innerHTML = (hits.length ? `<div class="hit-list" role="list">${hits.map((h, i) => hitRow(h, i, i === 0)).join('')}</div>` : '')
+    + (status === 'loading' ? '<div class="searching" role="status"><span class="spinner" aria-hidden="true"></span>Searching the world</div>'
+      : status === 'hint' ? '<p class="sec-note">Keep typing to search everywhere.</p>'
+      : status === 'none' ? `<p class="lede nores">No place called “${esc(text)}”. Check the spelling, or try the nearest big town.</p>`
+      : status === 'offline' ? '<p class="lede nores">The place search is not reachable right now. Your matches above still work.</p>' : '');
 }
 
-function goTo(lat, lng, name) {
+function search(q) {
+  clearTimeout(searchTimer);
+  const text = q.trim(), browse = $('#where-browse'), clear = $('#qclear');
+  if (clear) clear.hidden = !q;
+  if (!text) { searchSeq++; $('#results').innerHTML = ''; S.hits = []; if (browse) browse.hidden = false; return; }
+  if (browse) browse.hidden = true;
+  const local = localMatches(text, store.getPref('recent') || []);
+  paintHits(local, text.length >= 3 ? 'loading' : (local.length ? '' : 'hint'), text);
+  if (text.length < 3) return;
+  const seq = ++searchSeq;
+  searchTimer = setTimeout(async () => {
+    try {
+      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&dedupe=1&limit=10&accept-language=en&q=${encodeURIComponent(text)}`;
+      const res = await (await fetchT(url, {}, 12000)).json();
+      if (seq !== searchSeq) return;
+      const mine = new Set(local.map(h => fold(h.name))), seen = new Set();
+      const more = res.map(fromNominatim).filter(usable).filter(h => {
+        const key = fold(h.name) + '|' + fold(h.sub); if (seen.has(key)) return false; seen.add(key);
+        return !local.some(l => fold(l.name) === fold(h.name) && haversineKm(l, h) < 40);   // already shown above
+      });
+      paintHits([...local, ...more], more.length || local.length ? '' : 'none', text);
+      announce(`${local.length + more.length} places`, false);
+    } catch { if (seq === searchSeq) paintHits(local, local.length ? 'offline' : 'offline', text); }
+  }, 350);
+}
+
+function goTo(lat, lng, name, meta = {}) {
   closeSheet(); S.mode = 'place'; S.placeName = name;
   const recent = (store.getPref('recent') || []).filter(r => r.label !== `Around ${name}`);
-  recent.unshift({ label: `Around ${name}`, lat, lng, name }); store.setPref('recent', recent.slice(0, 5));
+  recent.unshift({ label: `Around ${name}`, lat, lng, name, sub: meta.sub || '', cc: meta.cc || '' }); store.setPref('recent', recent.slice(0, 6));
   setOrigin({ lat, lng }, `Around ${name}`);
 }
 
@@ -1233,7 +1277,7 @@ document.addEventListener('click', e => {
     if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every drive time' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
     return;
   }
-  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set]');
+  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
   if (d.tab) return setView(d.tab);
@@ -1284,8 +1328,12 @@ document.addEventListener('click', e => {
   if (d.plangroup) { const ids = d.plangroup.split('|'); return openPlan(ids[0], S.day, new Set(ids.slice(1))); }
   if (d.mapsel) return selectOnMap(d.mapsel, true);
   if (d.share) { const p = findPlace(d.share); return share(p.name, `${p.name}: ${CAT_NAME[p.primary]}, about ${fmtMins(p.driveMins)} away. Found with Radius.`, googleMapsUrl(p)); }
-  if (d.recent) { const r = (store.getPref('recent') || [])[Number(d.recent)]; if (r) goTo(r.lat, r.lng, r.name); return; }
-  if (d.pick) { const x = S.results?.[Number(d.pick)]; if (x) goTo(Number(x.lat), Number(x.lon), x.name || x.display_name.split(',')[0]); return; }
+  if (d.recent) { const r = (store.getPref('recent') || [])[Number(d.recent)]; if (r) goTo(r.lat, r.lng, r.name, r); return; }
+  if (d.hit) { const h = S.hits?.[Number(d.hit)]; if (h) goTo(h.lat, h.lng, h.name, h); return; }
+  if (d.pop) { const c = S.pop?.[Number(d.pop)]; if (c) goTo(c.lat, c.lng, c.name, c); return; }
+  if (d.region) { S.popRegion = d.region; document.querySelectorAll('#sheet [data-region]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.region === d.region))); $('#pop-grid').innerHTML = popularHtml(d.region); return; }
+  if (d.recentx) { const list = store.getPref('recent') || []; list.splice(Number(d.recentx), 1); store.setPref('recent', list); return askPlace(); }
+  if (d.act === 'qclear') { const q = $('#q'); q.value = ''; search(''); q.focus(); return; }
   if (d.set) {
     const [k, v] = d.set.split(':'); const s = store.getPref('display') || {}; s[k] = v; store.setPref('display', s); applyDisplay();
     t.parentElement.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === t));
@@ -1319,6 +1367,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => { if (e.target.dataset.sort) { S.sort = e.target.value; S.shown = 30; renderAll(); } });
 document.addEventListener('input', e => { if (e.target.id === 'q') search(e.target.value); });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'q') { e.preventDefault(); document.querySelector('#results .hit')?.click(); } });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeSheet();
   if (e.key === 'Tab' && !$('#sheet').hidden) { // keep focus inside the open sheet

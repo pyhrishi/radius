@@ -80,3 +80,21 @@ test('merge still joins a Wikidata place with its OpenStreetMap twin and keeps n
   assert.equal(out.length, 2);
   assert.equal(out.find(p => p.name === 'Sainte-Chapelle').sources.length, 2);
 });
+
+import { localMatches, fromNominatim, usable, fold, flag, WORLD } from '../js/worldcities.js';
+test('picker: instant matches ignore accents, prefer names that start with the text, and put recents in', () => {
+  assert.equal(localMatches('zur')[0].name, 'Zurich');
+  assert.equal(localMatches('male')[0].name, 'Malé');
+  assert.equal(localMatches('par')[0].name, 'Paris');
+  const r = localMatches('par', [{ name: 'Paris, Texas', sub: 'United States', cc: 'us', lat: 33.66, lng: -95.55 }]);
+  assert.equal(r[0].name, 'Paris, Texas'); assert.ok(r[0].recent);
+  assert.equal(localMatches('').length, 0);
+  assert.ok(WORLD.every(c => Number.isFinite(c.lat) && Math.abs(c.lat) <= 90 && Math.abs(c.lng) <= 180));
+});
+test('picker: Nominatim results become short rows with a region, country, flag and kind', () => {
+  const r = fromNominatim({ name: 'Rome', display_name: 'Rome, Roma Capitale, Lazio, Italy', lat: '41.89', lon: '12.48', addresstype: 'city', category: 'boundary', address: { city: 'Rome', state: 'Lazio', country: 'Italy', country_code: 'it' } });
+  assert.deepEqual([r.name, r.sub, r.kind, flag(r.cc)], ['Rome', 'Lazio, Italy', 'City', '🇮🇹']);
+  assert.ok(usable(r));
+  assert.ok(!usable({ ...r, cls: 'highway' }));
+  assert.equal(fold('Zürich'), 'zurich');
+});
