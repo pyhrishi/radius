@@ -257,12 +257,14 @@ const COLLECTIONS = [
 const hasPhoto = p => !!photo(p, 200);
 const colRank = p => (hasPhoto(p) ? 2 : 0) + trustRank(p) * 0.5 + (p.fits ? p.fits[nowMonth] : 0.5) + (p.verdict?.ok ? 0.3 : 0);
 
+const SHOW_AT = 200;
 function renderDiscover() {
   const v = $('#view-discover');
   const keepScroll = v.scrollTop;
   if (!S.origin && S.locating) { v.innerHTML = locatingHtml(); return; }
   if (!S.origin) { v.innerHTML = emptyHtml('Where do you start from?', 'Radius shows what is worth doing within 300 km of a place: where you are now, or anywhere you are about to visit.', true); return; }
-  if (!S.places.length) {
+  // While scanning, keep the progress screen until there is a worthwhile list (SHOW_AT places), then switch to the results.
+  if (!S.places.length || (S.building && S.places.length < SHOW_AT)) {
     v.innerHTML = S.building ? scanHtml()
       : S.scanError ? errorHtml('Could not scan this area', S.scanError, 'retry', 'Try again')
       : emptyHtml('Nothing found here yet', 'No places came back for this area. Check your connection, then try again.', true);
@@ -426,7 +428,8 @@ function scanHtml() {
   return `<section class="scan" aria-labelledby="scan-h" aria-busy="true">
     <div class="dial scanning" aria-hidden="true">${dialSvg({ places: [], band: null, cityName: '', doneIds: {}, animate: false, scanning: true })}</div>
     <h1 class="scan-title" id="scan-h">Looking around ${esc(where)}</h1>
-    <p class="lede">Everything within 300 km. Places appear as each source answers; after the first time this area opens instantly.</p>
+    <p class="lede">Everything within 300 km. The list opens as soon as ${SHOW_AT} places are found; after the first time this area opens instantly.</p>
+    ${S.places.length ? `<p class="lede" role="status"><b>${S.places.length}</b> places found so far</p>` : ''}
     <ol class="steps">
       ${step(st.tiles === 'skip' ? 'done' : st.tiles || 'active', 'Loading ready-made places', st.tiles === 'skip' ? 'Not built for this area yet, asking Wikidata live' : 'Well-known places with photos, prepared every week')}
       ${step(st.wd || 'active', 'Checking Wikidata', 'The nearest 60 km first, then the rest')}
