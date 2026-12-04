@@ -810,6 +810,22 @@ function monthRange(ms) {
   return runs.map(([a, b]) => (a === b ? MON[a - 1] : `${MON[a - 1]} to ${MON[b - 1]}`)).join(', ');
 }
 
+// Build an Instagram hashtag from a place name, following Summit Atlas' place-search behaviour.
+const IG_TRAIL_WORDS = new Set(['national','park','parks','reserve','sanctuary','lake','falls','waterfall','beach','island','islands','valley','gorge','temple','fort','palace','museum','base','camp','old','town','city','market','trek','trail','tour','festival','cruise','walk','hike','ride','region','village','caves','cave','gardens','garden','square','bridge','monastery','cathedral','church','castle','mosque','ruins','site','chateau','great','grand','climb','experience','safari','circuit','pass','glacier','route','peak']);
+const IG_LEAD_WORDS = new Set(['the','mount','mt','isla','ile']);
+function instagramTag(name) {
+  const words = String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, 'and')
+    .split(/[\s\-–\/]+/).map(w => w.replace(/[^A-Za-z0-9]/g, '').toLowerCase()).filter(Boolean);
+  const full = words.join('');
+  const trimmed = [...words];
+  while (trimmed.length > 1 && IG_LEAD_WORDS.has(trimmed[0])) trimmed.shift();
+  while (trimmed.length > 1 && IG_TRAIL_WORDS.has(trimmed[trimmed.length - 1])) trimmed.pop();
+  const concise = trimmed.join('');
+  return (full.length >= 4 && full.length <= 30 ? full :
+    concise.length >= 4 && concise.length <= 30 ? concise :
+    full.slice(0, 30)) || 'travel';
+}
+
 async function openPlace(id) {
   const p = findPlace(id); if (!p) return;
   // Google links search by name + town + state; fill in the town as soon as it is known.
@@ -868,9 +884,9 @@ async function openPlace(id) {
         <a class="openin-btn" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${q}">
           <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="3.5" y="7" width="25" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m13 11.5 8 4.5-8 4.5z" fill="currentColor"/></svg>
           <span><b>YouTube</b><small>Videos &amp; travel guides</small></span></a>
-        <a class="openin-btn" data-igsearch="${esc(p.name)}" target="_blank" rel="noopener" href="https://www.instagram.com/explore/">
+        <a class="openin-btn" target="_blank" rel="noopener" href="https://www.instagram.com/explore/tags/${instagramTag(p.name)}/">
           <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="4" width="24" height="24" rx="7" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="16" r="5.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="23.3" cy="8.9" r="1.4" fill="currentColor"/></svg>
-          <span><b>Instagram</b><small>Name copied: paste into search</small></span></a>
+          <span><b>Instagram</b><small>Search place hashtag</small></span></a>
       </div>
       <p class="small muted" style="margin:8px 0 0;text-align:center"><a target="_blank" rel="noopener" href="https://www.google.com/search?q=${encodeURIComponent('site:instagram.com "' + p.name + '"')}">Search Instagram posts and reels</a></p>
       <div class="cta">
@@ -1350,13 +1366,6 @@ document.addEventListener('click', e => {
   if (d.act === 'clear') { store.clearAreas().then(() => announce('Saved areas cleared')); }
 });
 document.addEventListener('change', e => { if (e.target.dataset.sort) { S.sort = e.target.value; S.shown = 30; renderAll(); } });
-// Instagram has no link that runs a text search, so copy the place name and open Instagram: paste it into the search bar.
-document.addEventListener('click', e => {
-  const a = e.target.closest('[data-igsearch]'); if (!a) return;
-  const name = a.dataset.igsearch;
-  try { navigator.clipboard.writeText(name).then(() => announce(`Copied “${name}”. Paste it into Instagram's search.`), () => announce('Open Instagram search and type the place name')); }
-  catch { announce('Open Instagram search and type the place name'); }
-});
 document.addEventListener('input', e => { if (e.target.id === 'q') search(e.target.value); });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'q') { e.preventDefault(); document.querySelector('#results .hit')?.click(); } });
 document.addEventListener('keydown', e => {

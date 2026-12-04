@@ -1,6 +1,6 @@
 // App shell cache. Data (Wikidata, OpenStreetMap, Wikipedia, map tiles) always goes to the network;
 // scanned areas are kept by the app itself in IndexedDB.
-const V = 'radius-v31';
+const V = 'radius-v32';
 const SHELL = ['./', 'index.html', 'cloud-sync.js', 'css/app.css', 'js/main.js', 'js/area.js', 'js/worldcities.js', 'js/store.js', 'js/weather.js', 'js/plan.js', 'js/dial.js', 'js/photos.js', 'js/tiles.js', 'js/icons.js', 'js/smart.js', 'js/links.js', 'js/route.js', 'js/near.js',
   'js/engine/geo.js', 'js/engine/config.js', 'js/engine/merge.js', 'js/engine/band.js', 'js/engine/score.js', 'js/engine/drive.js',
   'js/engine/sources/osm.js', 'js/engine/sources/wikidata.js', 'manifest.webmanifest', 'icons/icon-192.png'];
