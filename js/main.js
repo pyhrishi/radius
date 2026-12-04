@@ -1123,7 +1123,7 @@ function askPlace(msg) {
   const recent = store.getPref('recent') || [];
   S.popRegion = 'Popular'; S.hits = [];
   const here = S.origin ? S.label.replace(/^(Near|Around) /, '') : '';
-  openSheet(`<div class="pad search where">
+  openSheet(`<div class="pad search picker">
     <h2 class="sheet-title" id="where-title">Where from?</h2>
     <p class="lede">${esc(msg || 'Start from where you are, or plan ahead for anywhere in the world.')}</p>
     <div class="searchbox">

@@ -615,10 +615,10 @@ body.onboarding-active #view-discover { position: relative; min-height: 100%; he
 .reset-confirm .set-acts { margin-top: 18px; }
 
 /* "Where from?" picker */
-.where .lede { margin: 6px 0 16px; }
+.picker .lede { margin: 6px 0 16px; }
 .searchbox { position: relative; display: flex; align-items: center; }
 .searchbox > svg { position: absolute; left: 16px; width: 20px; height: 20px; fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; pointer-events: none; }
-.where .searchbox input { padding: 0 48px 0 46px; min-height: 56px; border-radius: 18px; font-size: 1.02rem; }
+.picker .searchbox input { padding: 0 48px 0 46px; min-height: 56px; border-radius: 18px; font-size: 1.02rem; }
 .qclear { position: absolute; right: 6px; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; }
 .qclear svg { width: 18px; height: 18px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; }
 .where-loc { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; margin: 16px 0 6px; padding: 14px 16px; border-radius: 18px; background: color-mix(in srgb, var(--amber) 14%, var(--surface)); border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--line)); min-height: 64px; }
@@ -628,8 +628,8 @@ body.onboarding-active #view-discover { position: relative; min-height: 100%; he
 .where-pulse svg { width: 22px; height: 22px; fill: none; stroke: #1b1408; stroke-width: 2; stroke-linecap: round; }
 @media (prefers-reduced-motion: no-preference) { .where-pulse { animation: wpulse 2.6s ease-out infinite; } }
 @keyframes wpulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--amber) 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 14px transparent; } }
-.where .sec { font-size: 1.05rem; margin: 22px 0 8px; }
-.where .rowhead .sec { margin: 22px 0 8px; }
+.picker .sec { font-size: 1.05rem; margin: 22px 0 8px; }
+.picker .rowhead .sec { margin: 22px 0 8px; }
 .hit-list { margin-top: 8px; }
 .hit { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; min-height: 60px; padding: 10px 6px; border-bottom: 1px solid var(--line); border-radius: 0; }
 .hit.is-top { background: color-mix(in srgb, var(--amber) 9%, transparent); border-radius: 14px; border-bottom-color: transparent; padding-left: 10px; }
@@ -651,8 +651,8 @@ body.onboarding-active #view-discover { position: relative; min-height: 100%; he
 .nores { padding: 14px 4px; }
 .quiet-link { display: block; margin: 26px auto 8px; padding: 10px 14px; color: var(--muted); font-size: .9rem; text-decoration: underline; text-underline-offset: 3px; min-height: 44px; }
 /* picker: the region tabs scroll inside their own row and must never widen the sheet */
-.where, .where > * { min-width: 0; max-width: 100%; }
-.where { display: block; overflow-x: clip; }
+.picker, .picker > * { min-width: 0; max-width: 100%; }
+.picker { display: block; overflow-x: clip; }
 #where-browse, .pop-block, .recent-block, #results { min-width: 0; max-width: 100%; }
 .region-row { max-width: 100%; contain: inline-size; }
 .where-loc > span:last-child { min-width: 0; }
