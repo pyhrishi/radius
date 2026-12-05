@@ -68,7 +68,7 @@ export async function overpassBox(bb, depth = 0, send = fetchT, missing = [], pa
       const res = await send(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(leanQuery(bb)) }, depth ? 30000 : 40000);
       if (res.ok) {
         const j = await res.json();
-        if (!TOO_HEAVY.test(j.remark || '')) return j.elements || [];
+        if (!TOO_HEAVY.test(j.remark || '')) { const els = j.elements || []; ctx.onBox?.(depth, els); return els; }
         heavy = true;
       } else if (res.status === 429 || res.status >= 500) {
         if (res.status === 504) heavy = true; // the gateway timed out waiting for the query
@@ -76,7 +76,8 @@ export async function overpassBox(bb, depth = 0, send = fetchT, missing = [], pa
       } else break;
     } catch (e) { if (e?.name === 'AbortError') heavy = true; }
   }
-  if (depth >= MAX_DEPTH) { missing.push(bb); return []; }
+  // past the deadline a failing box is not split any further: it is listed as missing and retried once at the end
+  if (depth >= MAX_DEPTH || (ctx.deadline && Date.now() > ctx.deadline)) { missing.push(bb); ctx.onBox?.(depth, []); return []; }
   ctx.onHeavy?.(depth); // lets the rest of the scan skip the big boxes that are already known to be too heavy
   const out = [];
   for (const q of splitBbox(bb)) out.push(...await overpassBox(q, depth + 1, send, missing, pace, ctx));
@@ -161,7 +162,7 @@ function finish(merged, origin, city, text = '') {
  */
 export async function buildAreaLive(origin, opt) {
   const errors = [], cand = [];
-  let city = null, text = '', cityDone = false, wdDone = false, tilesDone = false, osmDone = 0, osmGaps = 0;
+  let city = null, text = '', cityDone = false, wdDone = false, tilesDone = false, osmDone = 0, osmGaps = 0, osmFrac = 0, wdAsked = 0, retrying = 0;
   const inner = BAND.minKmFromUser > 0 ? Math.max(5, BAND.minKmFromUser - 5) : 0;
   const cells = annulusCells(origin, inner, BAND.maxCrowKm, 150).sort((a, b) => a.ring - b.ring);
   const total = cells.length + 2;
@@ -170,8 +171,8 @@ export async function buildAreaLive(origin, opt) {
     if (opt.signal?.aborted) return [];
     lastEmit = Date.now();
     const { places, dropped } = finish(mergeCandidates(cand), origin, city, text);
-    opt.onUpdate({ phase, done: (cityDone ? 1 : 0) + (wdDone ? 1 : 0) + osmDone, total, places, city, dropped, errors, gaps: phase === 'done' ? osmGaps : 0, key: areaKey(origin), origin,
-      steps: { city: cityDone, tiles: tilesDone, wikidata: wdDone, osmDone, osmTotal: cells.length } });
+    opt.onUpdate({ phase, done: phase === 'done' ? total : (cityDone ? 1 : 0) + (wdDone ? 1 : 0) + (wdDone ? 0 : wdAsked / 5) + Math.min(osmFrac, cells.length), total, places, city, dropped, errors, gaps: phase === 'done' ? osmGaps : 0, key: areaKey(origin), origin,
+      steps: { city: cityDone, tiles: tilesDone, wikidata: wdDone, osmDone, osmTotal: cells.length, retrying } });
     return places;
   };
 
@@ -197,7 +198,7 @@ export async function buildAreaLive(origin, opt) {
     if (t?.complete) { wdDone = true; return; }
     const ask = (r, o = {}) => searchWikidata(origin, r, { ...o, fetchImpl: (u, i) => fetchT(u, i, 45000), onError: e => errors.push(e) })
       .catch(e => { errors.push(String(e)); return []; })
-      .then(wd => { cand.push(...wd); if (wd.length) emit('wikidata'); });
+      .then(wd => { cand.push(...wd); wdAsked++; emit('wikidata'); });
     // Best-known places first, in three widening rings: these stay small even around Paris or London and always answer.
     await Promise.all([ask(40, { minLinks: 2, limit: 2000 }), ask(120, { minLinks: 6, limit: 2500 }), ask(BAND.maxCrowKm, { minLinks: 10, limit: 3000 })]);
     // Then everything, as before. In a very dense city these may time out; the places above are already on screen.
@@ -213,14 +214,16 @@ export async function buildAreaLive(origin, opt) {
   let startDepth = 0;
   const onHeavy = d => { startDepth = Math.max(startDepth, Math.min(2, d + 1)); };
   const presplit = (bb, d) => d <= 0 ? [bb] : splitBbox(bb).flatMap(q => presplit(q, d - 1));
+  // Every box that answers adds its places at once (not when the whole 200 km section ends) and moves the bar by its share.
+  const addEls = els => { for (const el of els) { const c = osmCandidate(el); if (c.name && c.lat != null && c.access !== 'private' && c.access !== 'no') cand.push(c); } };
+  const deadline = Date.now() + (opt.osmBudgetMs ?? 180000); // keep splitting dense boxes for at most 3 minutes
+  const onBox = (d, els) => { addEls(els); osmFrac += 4 ** -d; if (Date.now() - lastEmit > 2500) emit('osm'); };
   // Three workers, one preferred server each, so the servers' per-client limits are not shared.
   const worker = async mirror => {
     while (next < cells.length && !opt.signal?.aborted) {
       const cell = cells[next++];
       try {
-        const els = [];
-        for (const bb of presplit(bbox(cell), startDepth)) els.push(...await overpassBox(bb, startDepth, fetchT, missing, 120, { mirror, onHeavy }));
-        for (const el of els) { const c = osmCandidate(el); if (c.name && c.lat != null && c.access !== 'private' && c.access !== 'no') cand.push(c); }
+        for (const bb of presplit(bbox(cell), startDepth)) await overpassBox(bb, startDepth, fetchT, missing, 120, { mirror, onHeavy, onBox, deadline });
       } catch { errors.push(`OpenStreetMap section ${cell.ring}-${cell.sector} did not answer`); }
       osmDone++;
       // Merging is the slow part in a dense city, so not after every section: about every 2.5 s, and always after the last.
@@ -228,18 +231,25 @@ export async function buildAreaLive(origin, opt) {
     }
   };
   await Promise.all([cityTask, townTask, tileTask, wdTask, worker(0), worker(1), worker(2)]);
-  // Second chance for every small box that did not answer, one at a time and a little slower, other mirror first.
+  // Second chance for every small box that did not answer: three at a time, one per server, for at most a minute.
   let gaps = missing.splice(0).slice(0, 60);
-  for (let pass = 0; pass < 2 && gaps.length && !opt.signal?.aborted; pass++) {
-    await sleep(3000);
-    const again = [];
-    for (const bb of gaps) {
-      if (opt.signal?.aborted) break;
-      try { for (const el of await overpassBox(bb, MAX_DEPTH - 1 + pass, fetchT, again, 500)) { const c = osmCandidate(el); if (c.name && c.lat != null && c.access !== 'private' && c.access !== 'no') cand.push(c); } } catch { again.push(bb); }
-    }
+  const retryEnd = Date.now() + (opt.retryBudgetMs ?? 60000);
+  for (let pass = 0; pass < 2 && gaps.length && !opt.signal?.aborted && Date.now() < retryEnd; pass++) {
+    await sleep(opt.retrySleepMs ?? 3000);
+    retrying = gaps.length; emit('osm');
+    const again = []; let k = 0;
+    const retryWorker = async mirror => {
+      while (k < gaps.length && !opt.signal?.aborted) {
+        const bb = gaps[k++];
+        if (Date.now() > retryEnd) { again.push(bb); continue; }
+        const onBox = (_d, els) => { addEls(els); if (Date.now() - lastEmit > 2500) emit('osm'); };
+        try { await overpassBox(bb, MAX_DEPTH - 1 + pass, fetchT, again, 300, { mirror, deadline: retryEnd, onBox }); } catch { again.push(bb); }
+      }
+    };
+    await Promise.all([retryWorker(0), retryWorker(1), retryWorker(2)]);
     gaps = again; emit('osm');
   }
-  osmGaps = gaps.length;
+  retrying = 0; osmGaps = gaps.length;
   if (osmGaps) errors.push(`OpenStreetMap: ${osmGaps} small areas did not answer`);
   return emit('done');
 }

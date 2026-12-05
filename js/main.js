@@ -127,6 +127,7 @@ function applyArea(a) {
 
 async function build(o) {
   S.building = true; S.abort = new AbortController(); S.scanError = null; S.gaps = 0;
+  try { S.wake = await navigator.wakeLock?.request('screen'); } catch { /* not allowed: the scan still runs while the app stays open */ }
   S.steps = { tiles: 'active', wd: 'active', osm: 'active', osmDone: 0, osmTotal: 0, sky: 'wait' };
   const signal = S.abort.signal, where = S.placeName || S.label.replace(/^(Near|Around) /, '');
   let lastErrors = [], gaps = 0;
@@ -142,8 +143,8 @@ async function build(o) {
         S.steps.tiles = st.steps.tiles ? 'done' : st.steps.wikidata ? 'skip' : 'active'; S.steps.wd = st.steps.wikidata ? 'done' : 'active';
         S.steps.osm = st.phase === 'done' ? 'done' : 'active'; S.steps.osmDone = st.steps.osmDone; S.steps.osmTotal = st.steps.osmTotal;
         decorate();
-        const pct = Math.round((st.done / st.total) * 100);
-        if (st.phase !== 'done' && st.places.length) setStatus(pct, `${st.places.length} places so far · still scanning, ${pct}%`);
+        const pct = st.phase === 'done' ? 100 : Math.min(99, Math.round((st.done / st.total) * 100));
+        if (st.phase !== 'done' && st.places.length) setStatus(pct, st.steps.retrying ? `${st.places.length} places so far · retrying ${st.steps.retrying} areas that did not answer` : `${st.places.length} places so far · still scanning, ${pct}%`);
         const cn = document.getElementById('countNum'); if (cn) cn.textContent = st.places.length;
         renderWhere();
         if (!skyStarted && st.places.length) { skyStarted = true; loadSky(); }
@@ -155,7 +156,7 @@ async function build(o) {
     });
   } catch (e) { console.error(e); }
   if (signal.aborted) return;
-  S.building = false; S.gaps = gaps; setStatus(0, null);
+  S.building = false; S.gaps = gaps; setStatus(0, null); try { S.wake?.release(); } catch {} S.wake = null;
   if (!S.places.length) {
     S.scanError = lastErrors.length ? 'The map services did not answer. This usually means a weak connection or that the free service is busy.' : 'No places came back for this area.';
     store.deleteArea(S.key); renderAll(); return;
