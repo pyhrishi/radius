@@ -3,8 +3,6 @@ name: Build place tiles
 # Ready-made places for the whole world, so Radius shows results in about a second anywhere.
 # Runs every Monday and continues where the last run stopped; a full world pass takes a few runs.
 on:
-  push:                       # ONE-TIME: pushing this file builds Europe. Remove this block afterwards.
-    paths: ['.github/workflows/tiles.yml']
   schedule:
     - cron: '17 21 * * 0'   # Sunday 21:17 UTC = Monday 02:47 in India
   workflow_dispatch:
@@ -35,7 +33,7 @@ jobs:
         with:
           node-version: 22
       - name: Build tiles
-        run: node tools/build-tiles.mjs ${{ github.event.inputs.bbox && format('--bbox {0}', github.event.inputs.bbox) || (github.event_name == 'push' && '--bbox 35,-12,60,30') || '' }} --budget-min ${{ github.event.inputs.budget_min || '330' }}
+        run: node tools/build-tiles.mjs ${{ github.event.inputs.bbox && format('--bbox {0}', github.event.inputs.bbox) || '' }} --budget-min ${{ github.event.inputs.budget_min || '330' }}
       - name: Commit tiles
         if: always()
         run: |
