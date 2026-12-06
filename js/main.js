@@ -903,6 +903,7 @@ function openSheet(html, labelId, edge = 'bottom') {
   const sh = $('#sheet');
   sh.classList.toggle('sheet-top', edge === 'top');
   if (sh.hidden) S.lastFocus = document.activeElement;
+  if (!S.sheetH) { history.pushState({ sheet: 1 }, ''); S.sheetH = true; }   // so the phone's back gesture closes the sheet
   sh.innerHTML = `<button class="close" data-act="close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>${html}`;
   if (labelId) sh.setAttribute('aria-labelledby', labelId); else sh.removeAttribute('aria-labelledby');
   sh.hidden = false; $('#sheetBack').hidden = false; sh.scrollTop = 0;
@@ -916,6 +917,47 @@ function closeSheet() {
   $('#sheet').hidden = true; $('#sheetBack').hidden = true;
   $('#app').inert = false;
   if (S.lastFocus && document.contains(S.lastFocus)) S.lastFocus.focus({ preventScroll: true });
+  // Drop the history entry the sheet added, unless another sheet opens straight away and reuses it.
+  clearTimeout(S.sheetT);
+  S.sheetT = setTimeout(() => { if ($('#sheet').hidden && S.sheetH) { S.sheetH = false; S.popSkip = (S.popSkip || 0) + 1; history.back(); } }, 0);
+}
+
+// ---------- back: the phone's back gesture and a swipe from the left edge ----------
+function goBack() {
+  if (!$('#sheet').hidden) return closeSheet();
+  if (S.view === 'explore' && S.ex.iso) return exitCountry();
+  if (S.view !== 'discover') return setView('discover');
+}
+function exitCountry() {
+  S.cmap?.remove(); S.cmap = null;
+  S.ex.iso = null; window.scrollTo(0, 0);
+  if (S.exH) { S.exH = false; S.popSkip = (S.popSkip || 0) + 1; history.back(); }
+  return renderExplore();
+}
+addEventListener('popstate', () => {
+  if (S.popSkip > 0) { S.popSkip--; return; }
+  if (!$('#sheet').hidden) { S.sheetH = false; clearTimeout(S.sheetT); return closeSheetNow(); }
+  if (S.ex.iso && S.exH) { S.exH = false; S.cmap?.remove(); S.cmap = null; S.ex.iso = null; if (S.view === 'explore') renderExplore(); }
+});
+function closeSheetNow() {
+  if (S.pmap) { try { S.pmap.remove(); } catch {} S.pmap = null; S.pdot = null; }
+  $('#sheet').hidden = true; $('#sheetBack').hidden = true; $('#app').inert = false;
+  if (S.lastFocus && document.contains(S.lastFocus)) S.lastFocus.focus({ preventScroll: true });
+}
+{
+  let g = null;
+  const SKIP = '.leaflet-container, .scroller, .region-row, .recent-row, .gallery, .dial, input, textarea, select, .seg, .months';
+  document.addEventListener('touchstart', e => {
+    const t = e.touches[0];
+    g = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, edge: t.clientX < 28, skip: !!e.target.closest?.(SKIP) } : null;
+  }, { passive: true });
+  document.addEventListener('touchend', e => {
+    if (!g) return;
+    const t = e.changedTouches[0], dx = t.clientX - g.x, dy = Math.abs(t.clientY - g.y);
+    const ok = dx > (g.edge ? 70 : 110) && dy < 60 && dx > dy * 2 && (g.edge || !g.skip);
+    g = null;
+    if (ok) { haptic(8); goBack(); }
+  }, { passive: true });
 }
 
 function findPlace(id) {
@@ -1053,6 +1095,21 @@ async function openPlace(id) {
         <div role="listitem"><b>${esc(FAME[p.gemLabel] || '')}</b><span>${p.landmark ? `${esc(p.landmark)} is known for it` : 'A place to explore'}</span></div>
       </div>
       <p class="besthour">${cuteIcon('night-sky', 18)}<span><b>Best time of day:</b> ${esc(bestHour(p))}</span></p>
+      <div class="openin" role="group" aria-label="Explore this place">
+        <a class="openin-btn" data-glink="maps" target="_blank" rel="noopener" href="${googleMapsUrl(p)}">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3.5c-5.7 0-10.3 4.6-10.3 10.3 0 7.4 10.3 14.7 10.3 14.7s10.3-7.3 10.3-14.7C26.3 8.1 21.7 3.5 16 3.5Z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="13.8" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          <span><b>Google Maps</b><small>Reviews, photos, hours</small></span></a>
+        <a class="openin-btn" data-glink="earth" target="_blank" rel="noopener" href="${googleEarthUrl(p)}">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3.8 16h24.4M16 3.5c3.5 3.5 5.2 7.7 5.2 12.5S19.5 25 16 28.5C12.5 25 10.8 20.8 10.8 16S12.5 7 16 3.5Z" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
+          <span><b>Google Earth</b><small>Explore in 3D</small></span></a>
+        <a class="openin-btn" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${q}">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="3.5" y="7" width="25" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m13 11.5 8 4.5-8 4.5z" fill="currentColor"/></svg>
+          <span><b>YouTube</b><small>Videos &amp; travel guides</small></span></a>
+        <a class="openin-btn" target="_blank" rel="noopener" href="https://www.instagram.com/explore/tags/${instagramTag(p.name)}/">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="4" width="24" height="24" rx="7" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="16" r="5.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="23.3" cy="8.9" r="1.4" fill="currentColor"/></svg>
+          <span><b>Instagram</b><small>Search place hashtag</small></span></a>
+      </div>
+      <p class="small muted" style="margin:8px 0 0;text-align:center"><a target="_blank" rel="noopener" href="https://www.google.com/search?q=${encodeURIComponent('site:instagram.com "' + p.name + '"')}">Search Instagram posts and reels</a></p>
       ${rankWhy(p) ? `<p class="small muted rankwhy">${esc(rankWhy(p))}</p>` : ''}
       <div class="gallery" id="pl-gallery" hidden aria-label="More photos"></div>
       ${goodToKnowHtml(p)}
@@ -1078,21 +1135,6 @@ async function openPlace(id) {
       <div class="block" id="pl-food"><h3>Food nearby</h3><span class="skel skel-line w70"></span></div>
 
       <div class="block"><h3><label for="pl-note">Your notes</label></h3><textarea id="pl-note" class="note-box" rows="3" maxlength="2000" placeholder="Parking, who to bring, what to order…" data-noteid="${esc(p.id)}">${esc(store.getNote(p.id))}</textarea><p class="small muted">Saved on this phone and synced if you are signed in.</p></div>
-      <div class="openin" role="group" aria-label="Explore this place">
-        <a class="openin-btn" data-glink="maps" target="_blank" rel="noopener" href="${googleMapsUrl(p)}">
-          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3.5c-5.7 0-10.3 4.6-10.3 10.3 0 7.4 10.3 14.7 10.3 14.7s10.3-7.3 10.3-14.7C26.3 8.1 21.7 3.5 16 3.5Z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="13.8" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-          <span><b>Google Maps</b><small>Reviews, photos, hours</small></span></a>
-        <a class="openin-btn" data-glink="earth" target="_blank" rel="noopener" href="${googleEarthUrl(p)}">
-          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3.8 16h24.4M16 3.5c3.5 3.5 5.2 7.7 5.2 12.5S19.5 25 16 28.5C12.5 25 10.8 20.8 10.8 16S12.5 7 16 3.5Z" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
-          <span><b>Google Earth</b><small>Explore in 3D</small></span></a>
-        <a class="openin-btn" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${q}">
-          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="3.5" y="7" width="25" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m13 11.5 8 4.5-8 4.5z" fill="currentColor"/></svg>
-          <span><b>YouTube</b><small>Videos &amp; travel guides</small></span></a>
-        <a class="openin-btn" target="_blank" rel="noopener" href="https://www.instagram.com/explore/tags/${instagramTag(p.name)}/">
-          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="4" width="24" height="24" rx="7" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="16" r="5.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="23.3" cy="8.9" r="1.4" fill="currentColor"/></svg>
-          <span><b>Instagram</b><small>Search place hashtag</small></span></a>
-      </div>
-      <p class="small muted" style="margin:8px 0 0;text-align:center"><a target="_blank" rel="noopener" href="https://www.google.com/search?q=${encodeURIComponent('site:instagram.com "' + p.name + '"')}">Search Instagram posts and reels</a></p>
       <div class="cta">
         <button class="btn wide" data-plan="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M5 6h11l-2 3.5 2 3.5H5"/></svg>Plan a day around it</button>
         <a class="btn quiet" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8z"/></svg>Directions</a>
@@ -1617,6 +1659,8 @@ async function renderCountry() {
 /** A city picked in Explore becomes the place Radius works around: scan 0 to 300 km from it, then show the results. */
 function openExploreCity(i) {
   const row = S.ex.data?.p[i], c = S.ex.idx?.countries.find(x => x.c === S.ex.iso); if (!row || !c) return;
+  if (S.exH) { S.exH = false; S.popSkip = (S.popSkip || 0) + 1; history.back(); }
+  S.cmap?.remove(); S.cmap = null; S.ex.iso = null;
   goTo(row[1], row[2], row[0], { cc: c.c, sub: c.n });
   setView('discover');
   window.scrollTo(0, 0);
@@ -1664,15 +1708,15 @@ document.addEventListener('click', e => {
     const one = top[Math.floor(Math.random() * top.length)]; haptic();
     return one ? openPlace(one.id) : announce('Nothing to suggest yet');
   }
-  if (d.excountry) { S.exmap?.remove(); S.exmap = null; Object.assign(S.ex, { iso: d.excountry, q2: '', shown: PAGE, data: null, csel: null }); window.scrollTo(0, 0); return renderCountry(); }
+  if (d.excountry) { if (!S.exH) { history.pushState({ ex: 1 }, ''); S.exH = true; } S.exmap?.remove(); S.exmap = null; Object.assign(S.ex, { iso: d.excountry, q2: '', shown: PAGE, data: null, csel: null }); window.scrollTo(0, 0); return renderCountry(); }
   if (d.excview) { S.ex.cview = d.excview; S.ex.csel = null; return renderCountry(); }
   if (d.exsort) { S.ex.sort = d.exsort; return renderExplore(); }
-  if (d.act === 'exsurprise') { const pool = S.ex.idx.countries.filter(c => !c.t && c.k >= 20); const c = pool[Math.floor(Math.random() * pool.length)]; Object.assign(S.ex, { iso: c.c, q2: '', shown: PAGE, data: null, cview: 'list' }); haptic(); window.scrollTo(0, 0); return renderCountry(); }
+  if (d.act === 'exsurprise') { const pool = S.ex.idx.countries.filter(c => !c.t && c.k >= 20); const c = pool[Math.floor(Math.random() * pool.length)]; if (!S.exH) { history.pushState({ ex: 1 }, ''); S.exH = true; } Object.assign(S.ex, { iso: c.c, q2: '', shown: PAGE, data: null, cview: 'list' }); haptic(); window.scrollTo(0, 0); return renderCountry(); }
   if (d.exview) { S.ex.view = d.exview; S.exmap?.remove(); S.exmap = null; return renderExplore(); }
   if (d.exregion) { S.ex.region = d.exregion; return renderExplore(); }
   if (d.exmore) { S.ex.shown += PAGE; $('#ex-places').innerHTML = cityRowsHtml(matchingRows(S.ex.data, { q: S.ex.q2 }), S.origin, S.ex.shown); return; }
   if (d.excity != null) return openExploreCity(Number(d.excity));
-  if (d.act === 'exback') { S.ex.iso = null; window.scrollTo(0, 0); return renderExplore(); }
+  if (d.act === 'exback') return exitCountry();
   if (d.act === 'exretry') return renderExplore();
   if (d.see) {
     const c = COLLECTIONS.find(x => x.id === d.see); if (!c) return;
