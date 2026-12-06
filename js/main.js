@@ -22,7 +22,7 @@ import { yearSummary } from './extras.js';
 import { parsePasted, fuzzyMatches, clusterPoints, groupByBand, fmtDistance, haptic } from './extras.js';
 import { cuteIcon, cuteWeather } from './icons.js';
 import { wikipediaImages, commonsPhoto, cachedPhoto } from './photos.js';
-import { googleMapsUrl, googleEarthUrl, lookupArea } from './links.js';
+import { googleMapsUrl, googleEarthUrl, lookupArea, isIPad, openInstagramTwice } from './links.js';
 import { TRIPS, tripOf, taste, smartScore, reasonFor, forYou, diversify, notability, dayGroups, badges } from './smart.js';
 
 const $ = s => document.querySelector(s);
@@ -1105,7 +1105,7 @@ async function openPlace(id) {
         <a class="openin-btn" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${q}">
           <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="3.5" y="7" width="25" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m13 11.5 8 4.5-8 4.5z" fill="currentColor"/></svg>
           <span><b>YouTube</b><small>Videos &amp; travel guides</small></span></a>
-        <a class="openin-btn" target="_blank" rel="noopener" href="https://www.instagram.com/explore/tags/${instagramTag(p.name)}/">
+        <a class="openin-btn" data-ig target="_blank" rel="noopener" href="https://www.instagram.com/explore/tags/${instagramTag(p.name)}/">
           <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="4" width="24" height="24" rx="7" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="16" r="5.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="23.3" cy="8.9" r="1.4" fill="currentColor"/></svg>
           <span><b>Instagram</b><small>Search place hashtag</small></span></a>
       </div>
@@ -1679,6 +1679,8 @@ function setViewNow(v) {
 }
 
 document.addEventListener('click', e => {
+  const ig = e.target.closest?.('a[data-ig]');
+  if (ig && isIPad() && openInstagramTwice(ig.href)) { e.preventDefault(); return; }   // iPad workaround for Instagram hiding the hashtag summary
   const svg = e.target.closest('.dial-svg');
   if (svg) {
     const b = bandAt(svg, e.clientX, e.clientY);
