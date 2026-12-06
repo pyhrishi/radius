@@ -709,15 +709,12 @@ body.onboarding-active #view-discover { position: relative; min-height: 100%; he
 .pinchip .chip svg { width: 16px; height: 16px; fill: none; stroke: var(--amber); stroke-width: 2; }
 .pinx { width: 36px; min-height: 44px; color: var(--muted); font-size: 1.2rem; }
 
-/* ---- list: rows, grouping, compact ---- */
+/* ---- list: rows, grouping ---- */
 .row { grid-template-columns: 76px 1fr auto; }
 .marks { display: flex; position: relative; z-index: 2; }
 .mark.go svg { stroke-width: 1.7; }
 .ring-h { display: flex; justify-content: space-between; align-items: baseline; padding: 18px 2px 6px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: .85rem; list-style: none; }
 .ring-h b { color: var(--text); font-family: Overpass, system-ui, sans-serif; font-size: 1rem; }
-.list.compact .row { grid-template-columns: 1fr auto; padding: 8px 0; }
-.list.compact .thumb { display: none; }
-.list.compact .info { margin-top: 2px; }
 .ptr { display: grid; place-items: center; overflow: hidden; color: var(--muted); font-size: .85rem; }
 
 /* ---- place page ---- */
@@ -761,3 +758,7 @@ button, .btn, .chip, .see, .more, .quiet-link, [role="button"], a.openin-btn { m
 .see, .quiet-link { display: inline-flex; align-items: center; }
 :is(button, a, input, select, textarea, summary, [tabindex="0"]):focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
 [tabindex="-1"]:focus { outline: none; }
+
+.surprise { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px 0 12px; border-radius: 22px; background: var(--amber-wash); color: var(--amber-text); font-weight: 700; font-size: .92rem; border: 1px solid color-mix(in srgb, var(--amber) 40%, transparent); }
+.surprise svg { width: 20px; height: 20px; flex: none; }
+.surprise:active { transform: scale(.97); }

@@ -51,7 +51,7 @@ const S = {
   view: 'discover', cat: 'all', band: 'all', lesser: false, inSeason: false, dry: false, sort: 'near', shown: 30,
   fc: null, climate: null, days: weekendDates(), day: null, map: null, results: null, lastFocus: null,
   locating: false, steps: null, skyState: 'idle', scanError: null, extra: new Map(), trip: null,
-  unit: store.getPref('unit') || 'km', compact: !!store.getPref('compact'),
+  unit: store.getPref('unit') || 'km',
 };
 S.day = S.days[0].date;
 
@@ -340,12 +340,12 @@ function renderDiscover() {
       `<button class="band" data-band="${b.id}" aria-pressed="${S.band === b.id}"><b>${bandCount[b.id]}</b><span>${b.label}</span></button>`).join('')}</div>
   </section>
 
-  <section aria-labelledby="all-h"><h2 class="sec" id="all-h">Everything</h2>
+  <section aria-labelledby="all-h"><div class="rowhead"><h2 class="sec" id="all-h">Everything</h2>
+    <button class="surprise" data-act="surprise" aria-label="Surprise me: open a random good place"><svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18"><rect x="4" y="4" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="9" r="1.3" fill="currentColor"/><circle cx="15" cy="15" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/></svg><span>Surprise me</span></button></div>
     <div class="filters">
       <div class="scroller" role="group" aria-label="Category">${[['all', 'All', S.places.length], ...CATEGORIES.filter(c => counts[c.id]).map(c => [c.id, c.name, counts[c.id]])].map(([id, n, k]) =>
         `<button class="chip" data-cat="${id}" aria-pressed="${S.cat === id}">${id !== 'all' ? catIcon(id) : ''}${esc(n)} <span class="n">${k}</span></button>`).join('')}</div>
       <div class="scroller" role="group" aria-label="Show only">
-        <button class="chip" data-act="surprise"><svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18"><rect x="4" y="4" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="9" r="1.3" fill="currentColor"/><circle cx="15" cy="15" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/></svg>Surprise me</button>
         <button class="chip" data-toggle="lesser" aria-pressed="${S.lesser}">Lesser known</button>
         ${S.climate ? `<button class="chip" data-toggle="inSeason" aria-pressed="${S.inSeason}">In season now</button>` : ''}
         ${S.fc ? `<button class="chip" data-toggle="dry" aria-pressed="${S.dry}">Good weather ${esc(day.label === 'Today' || day.label === 'Tomorrow' ? day.label.toLowerCase() : 'on ' + day.label)}</button>` : ''}
@@ -353,11 +353,10 @@ function renderDiscover() {
       </div>
     </div>
     <div class="sortrow"><span>${list.length} ${list.length === 1 ? 'place' : 'places'}</span>
-      <button class="chip small" data-toggle="compact" aria-pressed="${S.compact}" aria-label="Compact list">Compact</button>
       <label><span class="sr">Sort by</span><select class="select" data-sort="1">
         ${[['near', 'Nearest first'], ['rings', 'Grouped by drive time'], ['season', 'Best this month'], ['gems', 'Least known first'], ['famous', 'Best known first']].map(([k, n]) => `<option value="${k}" ${S.sort === k ? 'selected' : ''}>${n}</option>`).join('')}
       </select></label></div>
-    <ul class="list${S.compact ? ' compact' : ''}">${listHtml(list.slice(0, S.shown), saved, done) || '<li class="empty">Nothing matches these filters. Clear one to see more.</li>'}</ul>
+    <ul class="list">${listHtml(list.slice(0, S.shown), saved, done) || '<li class="empty">Nothing matches these filters. Clear one to see more.</li>'}</ul>
     ${list.length > S.shown ? `<button class="more" data-more="1">Show ${Math.min(30, list.length - S.shown)} more</button>` : ''}
     ${S.building ? `<div class="still" role="status"><span class="spinner" aria-hidden="true"></span>Still scanning: more places will appear here</div>${skelRows(2)}` : ''}
   </section>
@@ -1514,7 +1513,7 @@ document.addEventListener('click', e => {
   }
   if (d.cat) { S.cat = d.cat; S.shown = 30; S.mapSel = null; return renderAll(); }
   if (d.band) { S.band = d.band === 'all' ? 'all' : S.band === d.band ? 'all' : d.band; S.shown = 30; S.mapSel = null; return renderAll(); }
-  if (d.toggle) { S[d.toggle] = !S[d.toggle]; S.shown = 30; if (d.toggle === 'compact') store.setPref('compact', S.compact); return renderAll(); }
+  if (d.toggle) { S[d.toggle] = !S[d.toggle]; S.shown = 30; return renderAll(); }
   if (d.more) { S.shown += 30; return renderAll(); }
   if (d.day) { S.day = d.day; decorate(); return renderAll(); }
   if (d.save) {
