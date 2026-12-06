@@ -13,6 +13,7 @@ import { hourlyAt, rainBetween, dayLine, foodNear } from './near.js';
 import { dialSvg, bandAt, BANDS, bandOf } from './dial.js';
 import { fetchT } from './area.js';
 import { WORLD, REGIONS, flag, fold, localMatches, fromNominatim, usable } from './worldcities.js';
+import { placeLink, parsePlaceLink, icsEvent, fuelCost } from './share.js';
 import { openNow } from './hours.js';
 import { daylightLeft, goldenHour, clock as sunClock } from './sun.js';
 import { refineDriveTimes } from './roads.js';
@@ -258,7 +259,7 @@ function renderAll() {
 }
 
 const passes = p => (S.cat === 'all' || p.cats.includes(S.cat)) && (S.band === 'all' || bandOf(p.crowKm) === S.band)
-  && (!S.mood || moodsOf(p).includes(S.mood)) && (!S.lesser || p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known') && (!S.inSeason || p.inSeason) && (!S.dry || p.verdict?.ok);
+  && (!S.mood || moodsOf(p).includes(S.mood)) && (!S.lesser || (strictGems() ? p.gemLabel === 'hidden' && p.trust !== 'unconfirmed' : p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known')) && (!S.inSeason || p.inSeason) && (!S.dry || p.verdict?.ok);
 const trustRank = p => ({ verified: 2, likely: 1 }[p.trust] || 0);
 function filtered() {
   let ps = S.places.filter(passes);
@@ -272,6 +273,7 @@ function filtered() {
 // Bump when the area builder finds new kinds of places, so cached areas are scanned again.
 const AREA_V = 3;
 const myTaste = () => taste(store.saved(), store.done(), store.skipped());
+const strictGems = () => !!store.getPref('strictGems');
 const hiddenKinds = () => new Set(store.getPref('hiddenCats') || []);
 let filterCache = null;
 const invalidateFilters = () => { filterCache = null; };
@@ -956,6 +958,7 @@ function todayHtml() {
 function goodToKnowHtml(p) {
   const rows = [], crowd = crowdLevel(p), notes = seasonNotes(p, climateAt(p), nowMonth), moods = moodsOf(p), q = qualityScore(p);
   if (p.openNow?.open != null) rows.push(`<li class="gk ${p.openNow.open ? 'good' : 'bad'}"><b>${esc(p.openNow.label)}</b><span>From the opening hours on OpenStreetMap${p.openingHours ? `: ${esc(p.openingHours)}` : ''}. Check before a long drive.</span></li>`);
+  if (p.crowKm > 5) { const f = fuelCost(p.crowKm * 1.3); rows.push(`<li class="gk"><b>About ₹${f.cost.toLocaleString('en-IN')} in fuel</b><span>${f.km} km there and back, at petrol prices and 14 km per litre. A guide only.</span></li>`); }
   rows.push(`<li class="gk"><b>${CROWD_WORD[crowd.level]}</b><span>${esc(crowd.tip)} <i>An estimate from how famous it is and the day.</i></span></li>`);
   for (const n of notes) rows.push(`<li class="gk warn"><b>Watch out</b><span>${esc(n)}</span></li>`);
   if (moods.length) rows.push(`<li class="gk"><b>Good for</b><span>${moods.map(m => MOODS.find(x => x.id === m).label.toLowerCase()).join(', ')}</span></li>`);
@@ -1085,6 +1088,7 @@ async function openPlace(id) {
         <button class="btn quiet" data-done="${esc(p.id)}" aria-pressed="${done}">${done ? 'Been there' : 'Mark as been'}</button>
         <label class="datewrap" id="pl-datewrap" ${done ? '' : 'hidden'}><span>When did you go?</span><input type="date" id="pl-date" data-doneid="${esc(p.id)}" value="${esc(store.done()[p.id]?.on || '')}" max="${new Date().toISOString().slice(0, 10)}"></label>
         <button class="btn quiet" data-skip="${esc(p.id)}">Not for me</button>
+        <button class="btn quiet" data-cal="${esc(p.id)}">Add to calendar</button>
         <button class="btn quiet" data-reportopen="${esc(p.id)}">Report a problem</button>
       </div>
     </div>`, 'place-title');
@@ -1411,6 +1415,16 @@ function goTo(lat, lng, name, meta = {}) {
 }
 
 // ---------- settings ----------
+/** What the app has learned you like, drawn from what you save and visit. Nothing leaves the device unless you sync. */
+function tasteCardHtml() {
+  const t = myTaste();
+  if (!t.ready) return `<div class="block"><h3>Your taste</h3><p class="muted small">Save or mark a few places as visited and Radius starts learning what you like.</p></div>`;
+  const top = Object.entries(t.cat).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 4);
+  const name = id => CATEGORIES.find(c => c.id === id)?.name || id;
+  return `<div class="block"><h3>Your taste</h3><ul class="taste">${top.map(([id, v]) => `<li><span>${esc(name(id))}</span><i style="--w:${Math.round(v * 100)}%"></i></li>`).join('')}</ul>
+    <p class="muted small">${t.gemShare > 0.5 ? 'You lean towards lesser-known places.' : 'You lean towards well-known places.'} Based on ${t.n} places you saved, visited or skipped.</p></div>`;
+}
+
 function openSettings() {
   const s = store.getPref('display') || {};
   const seg = (key, label, opts, cur) => `<div class="seg" role="group" aria-label="${label}">${opts.map(([v, n]) => `<button data-set="${key}:${v}" aria-pressed="${(cur || opts[0][0]) === v}">${n}</button>`).join('')}</div>`;
@@ -1420,6 +1434,8 @@ function openSettings() {
     <div class="field"><span>Text size</span>${seg('text', 'Text size', [['standard', 'Standard'], ['large', 'Large'], ['largest', 'Largest']], s.text)}</div>
     <div class="field"><span>Motion</span>${seg('motion', 'Motion', [['auto', 'Match phone'], ['reduce', 'Reduce']], s.motion)}</div>
     <div class="field"><span>Distances</span>${seg('unit', 'Distances', [['km', 'Kilometres'], ['mi', 'Miles']], S.unit)}</div>
+    <div class="field"><span>Hidden gems filter</span>${seg('strict', 'Hidden gems', [['off', 'Lesser known'], ['on', 'Truly hidden']], store.getPref('strictGems') ? 'on' : 'off')}</div>
+    ${tasteCardHtml()}
     <div class="block" style="margin-top:18px"><h3>Kinds of place to show</h3><p class="muted small">Switch off the kinds you never want to see. They disappear from the list, picks and map.</p>
       <div class="kinds" role="group" aria-label="Kinds of place">${CATEGORIES.map(c => `<button class="chip small" data-hidecat="${c.id}" aria-pressed="${!hiddenKinds().has(c.id)}">${catIcon(c.id, 18)}${esc(c.name)}</button>`).join('')}</div></div>
     <div class="block" style="margin-top:18px"><h3>Refresh</h3>
@@ -1561,7 +1577,7 @@ document.addEventListener('click', e => {
     if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every drive time' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
     return;
   }
-  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-exinside],[data-mood],[data-hidecat],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exgroup],[data-exmore],[data-explace]');
+  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-exinside],[data-mood],[data-hidecat],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exgroup],[data-exmore],[data-explace]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
   if (d.tab) return setView(d.tab);
@@ -1641,7 +1657,14 @@ document.addEventListener('click', e => {
   if (d.plan) return openPlan(d.plan, $('#sheet [data-placeday][aria-pressed="true"]')?.dataset.placeday || S.day, null);
   if (d.plangroup) { const ids = d.plangroup.split('|'); return openPlan(ids[0], S.day, new Set(ids.slice(1))); }
   if (d.mapsel) return selectOnMap(d.mapsel, true);
-  if (d.share) { const p = findPlace(d.share); return share(p.name, `${p.name}: ${CAT_NAME[p.primary]}, about ${fmtMins(p.driveMins)} away. Found with Radius.`, googleMapsUrl(p)); }
+  if (d.share) { const p = findPlace(d.share); return share(p.name, `${p.name}: ${CAT_NAME[p.primary]}, about ${fmtMins(p.driveMins)} away. Found with Radius.`, placeLink(p)); }
+  if (d.cal) {
+    const p = findPlace(d.cal); if (!p) return;
+    const start = new Date(); start.setDate(start.getDate() + ((6 - start.getDay() + 7) % 7 || 7)); start.setHours(8, 0, 0, 0);   // next Saturday, 8 am
+    const blob = new Blob([icsEvent(p, start, Math.max(2, Math.round((p.driveMins * 2 + 90) / 60)), placeLink(p))], { type: 'text/calendar' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${p.name.replace(/[^\p{L}\p{N} ]/gu, '').trim() || 'Trip'}.ics`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    return announce('Calendar file ready: it is set for next Saturday, so move it as you like.');
+  }
   if (d.recent) { const r = (store.getPref('recent') || [])[Number(d.recent)]; if (r) goTo(r.lat, r.lng, r.name, r); return; }
   if (d.hit) { const h = S.hits?.[Number(d.hit)]; if (h) goTo(h.lat, h.lng, h.name, h); return; }
   if (d.pop) { const c = S.pop?.[Number(d.pop)]; if (c) goTo(c.lat, c.lng, c.name, c); return; }
@@ -1666,6 +1689,7 @@ document.addEventListener('click', e => {
   if (d.act === 'qclear') { const q = $('#q'); q.value = ''; search(''); q.focus(); return; }
   if (d.set) {
     const [k, v] = d.set.split(':');
+    if (k === 'strict') { store.setPref('strictGems', v === 'on'); t.parentElement.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === t)); return renderAll(); }
     if (k === 'unit') { S.unit = v; store.setPref('unit', v); t.parentElement.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === t)); return renderAll(); }
     const s = store.getPref('display') || {}; s[k] = v; store.setPref('display', s); applyDisplay();
     t.parentElement.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === t));
@@ -1740,8 +1764,18 @@ matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => {
   }, { passive: true });
 }
 
+// A shared link opens its place once the app is ready: the place travels in the link, so it works even if this scan never found it.
+function openSharedLink() {
+  const sp = parsePlaceLink(location.hash); if (!sp) return;
+  history.replaceState(null, '', location.pathname);
+  const cand = mergeCandidates([{ src: 'wikidata', srcId: sp.wikidata || sp.name, name: sp.name, lat: sp.lat, lng: sp.lng, types: [], desc: '', wikidata: sp.wikidata || undefined, sitelinks: 0 }])[0];
+  const p = prepareFar(cand, S.origin || { lat: sp.lat, lng: sp.lng }); if (sp.primary) p.primary = sp.primary;
+  S.extra.set(p.id, liven(p)); openPlace(p.id);
+}
+
 // ---------- start ----------
 (async () => {
+  setTimeout(openSharedLink, 600);
   const last = store.getPref('last');
   if (!store.getPref('onboarded')) { showOnboarding(); }
   else if (last?.mode === 'place') { S.mode = 'place'; S.placeName = last.label.replace(/^Around /, ''); setOrigin(last.origin, last.label); }

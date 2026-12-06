@@ -38,3 +38,12 @@ test('forYou: skips done, saved and unconfirmed places', () => {
   const out = forYou(places, T, { a: 1 }, { b: 1 }, 0, 10);
   assert.deepEqual(out.map(p => p.id), ['c']);
 });
+
+import { taste as _taste, smartScore as _score } from '../js/smart.js';
+import { test as _test } from 'node:test';
+import _assert from 'node:assert/strict';
+_test('a place you have already visited ranks below an unvisited twin', () => {
+  const a = { id: 'a', primary: 'hills', sitelinks: 10, trust: 'verified' }, b = { ...a, id: 'b' };
+  const t = _taste({}, { a: { place: a } });
+  _assert.ok(_score(b, t, 0) > _score(a, t, 0) + 0.4);
+});

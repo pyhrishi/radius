@@ -15,6 +15,7 @@ export const tripOf = mins => TRIPS.find(t => (mins ?? 0) <= t.max);
 export function taste(saved, done, skipped = {}) {
   const cat = {}, names = {}, kinds = {};
   let gems = 0, n = 0;
+  const seen = new Set(Object.keys(done || {}));
   const add = (p, w, how) => {
     if (!p) return;
     n++;
@@ -28,7 +29,7 @@ export function taste(saved, done, skipped = {}) {
   for (const k of Object.values(skipped)) if (k.place) { cat[k.place.primary] = (cat[k.place.primary] || 0) - 0.7; n++; }
   const max = Math.max(1, ...Object.values(cat));
   for (const k in cat) cat[k] /= max;
-  return { cat, names, kinds, n, gemShare: n ? gems / n : 0, ready: n >= 2 };
+  return { cat, names, kinds, seen, n, gemShare: n ? gems / n : 0, ready: n >= 2 };
 }
 
 /** How notable a place is on its own, 0 to 1: Wikipedia languages on a log scale (6 languages is about 0.45, 40 is about 0.9). */
@@ -44,6 +45,7 @@ export function smartScore(p, t, month) {
     + ({ verified: 0.1, likely: 0.05 }[p.trust] || -0.15)
     + (p.landmark ? 0.3 : 0)
     - Math.min(1, (p.driveMins ?? 0) / 300) * 0.12;
+  if (t?.seen?.has(p.id)) s -= 0.5;   // somewhere you have already been is rarely the next suggestion
   if (t?.ready) {
     s += (t.cat[p.primary] || 0) * 0.45;
     if (t.gemShare > 0.5 && (p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known')) s += 0.1;
