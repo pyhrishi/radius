@@ -172,7 +172,7 @@ async function build(o) {
 const slim = ps => ps.map(p => ({
   id: p.id, name: p.name, aliases: p.aliases, lat: p.lat, lng: p.lng, dir: p.dir, bearing: p.bearing, crowKm: p.crowKm, driveMins: p.driveMins,
   primary: p.primary, cats: p.cats, types: (p.types || []).slice(0, 6), fame: p.fame, gemLabel: p.gemLabel, trust: p.trust, trustWhy: p.trustWhy, sitelinks: p.sitelinks,
-  wikidata: p.wikidata, enwiki: p.enwiki, landmark: p.landmark, image: p.image, desc: p.desc, ele: p.ele, fee: p.fee, openingHours: p.openingHours, osmUrl: p.osmUrl, sources: p.sources,
+  wikidata: p.wikidata, enwiki: p.enwiki, far: p.far, landmark: p.landmark, image: p.image, desc: p.desc, ele: p.ele, fee: p.fee, openingHours: p.openingHours, osmUrl: p.osmUrl, sources: p.sources,
 }));
 
 // ---------- weather & season ----------
@@ -625,7 +625,10 @@ const liven = p => {
   if (live) return live;
   if (!S.origin) return p;
   const crowKm = haversineKm(S.origin, p);
-  return { ...p, cats: p.cats || [p.primary], crowKm, driveMins: estimateMins(crowKm), bearing: bearingDeg(S.origin, p) };
+  const bearing = bearingDeg(S.origin, p);
+  // a place from Explore can sit on another continent: judge "far" from where you are now, not where it was saved
+  return { ...p, cats: p.cats || [p.primary], crowKm, driveMins: estimateMins(crowKm), bearing, dir: ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(bearing / 45) % 8],
+    far: p.far === undefined ? p.far : crowKm > 600 };
 };
 
 // ---------- map ----------
