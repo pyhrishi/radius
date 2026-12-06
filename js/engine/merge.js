@@ -25,7 +25,9 @@ const subset = (a, b) => [...a].every(t => b.has(t));
 
 // Tokens and kind are worked out once per record: in a dense city the same record is compared thousands of times.
 const memo = new WeakMap();
-const info = c => { let i = memo.get(c); if (!i) { i = { t: tokens(c.name), k: kindOf(c.name), flat: [...tokens(c.name)].join('') }; memo.set(c, i); } return i; };
+// Spelling varies between sources ("Mysore"/"Mysuru", "Shivanasamudra"/"Sivanasamudram"): compare the consonant skeleton too.
+const skeleton = flat => flat.replace(/ph/g, 'f').replace(/[wz]/g, m => (m === 'w' ? 'v' : 'j')).replace(/([a-z])h/g, '$1').replace(/[aeiouy]/g, '').replace(/(.)\1+/g, '$1');
+const info = c => { let i = memo.get(c); if (!i) { const flat = [...tokens(c.name)].join(''); i = { t: tokens(c.name), k: kindOf(c.name), flat, sk: skeleton(flat) }; memo.set(c, i); } return i; };
 
 export function samePlace(a, b) {
   if (a.wikidata && b.wikidata) return a.wikidata === b.wikidata;
@@ -41,6 +43,7 @@ export function samePlace(a, b) {
   const j = jaccard(ta, tb);
   if (j === 1 || ia.flat === ib.flat) return true; // also "Anandsagar" = "Anand Sagar"                                      // same distinctive words, within 8 km
   if (d > 2.5) return false;
+  if (d < 1.5 && ia.sk.length >= 4 && ia.sk === ib.sk) return true;   // same name, spelled differently
   return j >= 0.5 || (d < 1 && (subset(ta, tb) || subset(tb, ta))) || (d < 0.3 && j > 0);
 }
 

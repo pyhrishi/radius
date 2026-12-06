@@ -10,6 +10,7 @@ import { BAND, CATEGORIES } from './engine/config.js';
 import { toCandidate as osmCandidate, fetchCities } from './engine/sources/osm.js';
 import { searchWikidata } from './engine/sources/wikidata.js';
 import { loadTiles } from './tiles.js';
+import { isNonOutingName } from './quality.js';
 import { mergeCandidates } from './engine/merge.js';
 import { homeCity, isOuting, inBand } from './engine/band.js';
 import { estimateMins } from './engine/drive.js';
@@ -150,7 +151,7 @@ export function namedIn(text, name, town = '') {
 function finish(merged, origin, city, text = '') {
   const dropped = {};
   const drop = w => { dropped[w] = (dropped[w] || 0) + 1; };
-  let places = merged.filter(p => isOuting(p) || (drop('not an outing'), false));
+  let places = merged.filter(p => (isOuting(p) && !(isNonOutingName(p.name) && !(p.sitelinks >= 3))) || (drop('not an outing'), false));
   places = places.filter(p => (p.name.length >= 3 && !GENERIC.test(p.name.trim())) || (drop('no real name'), false));
   places = places.filter(p => { const b = inBand(p, origin, city, null); if (!b.ok) drop(b.why); return b.ok; });
   for (const p of places) {

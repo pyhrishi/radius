@@ -28,6 +28,11 @@ export function setDoneDate(id, on) {
 export const getNote = id => getPref('note:' + id) || '';
 export const setNote = (id, text) => setPref('note:' + id, text.trim() ? text.slice(0, 2000) : null);
 
+/** Places the person reported as wrong (closed, not a real outing, wrong spot, a duplicate): hidden everywhere, and kept so they can be brought back. */
+export const reported = () => getPref('reported') || {};
+export function report(id, reason, place) { const r = reported(); r[id] = { reason, at: Date.now(), name: place?.name || '', place }; setPref('reported', r); }
+export function unreport(id) { const r = reported(); delete r[id]; setPref('reported', r); }
+
 let dbp;
 function db() {
   if (!('indexedDB' in self)) return Promise.resolve(null);

@@ -13,6 +13,9 @@ import { hourlyAt, rainBetween, dayLine, foodNear } from './near.js';
 import { dialSvg, bandAt, BANDS, bandOf } from './dial.js';
 import { fetchT } from './area.js';
 import { WORLD, REGIONS, flag, fold, localMatches, fromNominatim, usable } from './worldcities.js';
+import { openNow } from './hours.js';
+import { refineDriveTimes } from './roads.js';
+import { qualityScore, seasonNotes, crowdLevel, moodsOf, MOODS, todayPicks } from './quality.js';
 import { parsePasted, fuzzyMatches, clusterPoints, groupByBand, fmtDistance, haptic } from './extras.js';
 import { cuteIcon, cuteWeather } from './icons.js';
 import { wikipediaImages, commonsPhoto, cachedPhoto } from './photos.js';
@@ -125,8 +128,25 @@ function applyArea(a) {
     const crowKm = Math.round(haversineKm(S.origin, p) * 10) / 10;
     return { ...p, crowKm, driveMins: estimateMins(crowKm), bearing: Math.round(bearingDeg(S.origin, p)) };
   }).filter(notSkipped).sort((x, y) => x.crowKm - y.crowKm);
-  S.city = a.city;
+  S.city = a.city; S.scannedAt = a.savedAt;
+  const roads = roadCache();
+  for (const p of S.places) if (roads[p.id]) { p.driveMins = roads[p.id]; p.road = true; }
   decorate();
+  idle(() => refineRoads());
+}
+
+const idle = f => (window.requestIdleCallback || (g => setTimeout(g, 1500)))(f);
+const roadKey = () => `radius:roads:${S.key}`;
+const roadCache = () => { try { return JSON.parse(localStorage.getItem(roadKey())) || {}; } catch { return {}; } };
+/** Real road times for the 40 places most likely to be opened, once per area; the rest keep the straight-line estimate. */
+async function refineRoads() {
+  if (!S.origin || !S.places.length || S.building) return;
+  const key = S.key, t = myTaste();
+  const top = [...S.places].filter(p => !p.road).sort((a, b) => smartScore(b, t, nowMonth) - smartScore(a, t, nowMonth)).slice(0, 40);
+  if (!top.length || await refineDriveTimes(S.origin, top) === 0 || key !== S.key) return;
+  const saved = roadCache(); for (const p of top) if (p.road) saved[p.id] = p.driveMins;
+  try { localStorage.setItem(roadKey(), JSON.stringify(saved)); } catch { /* storage full: times are simply asked for again */ }
+  renderAll();
 }
 
 // Saving the whole area on every scan update was the heaviest thing the scan did; once every 4 s is plenty, and the end always saves.
@@ -176,6 +196,7 @@ async function build(o) {
   }
   saveArea(true);
   announce(`Found ${S.places.length} places within 300 km`, false);
+  S.scannedAt = Date.now(); idle(() => refineRoads());
   wikipediaImages(S.places, fetchT).then(() => renderAll());
   await loadSky(true);
   renderAll();
@@ -213,6 +234,7 @@ function decorate() {
     p.inSeason = !!s && s.fit[nowMonth] >= 0.8;
     p.wx = dayFor(S.fc, p, S.day);
     p.verdict = dayVerdict(p.wx, p.primary);
+    p.openNow = p.openingHours ? openNow(p.openingHours) : null;
   }
 }
 
@@ -240,7 +262,13 @@ function filtered() {
 const AREA_V = 3;
 const myTaste = () => taste(store.saved(), store.done(), store.skipped());
 const hiddenKinds = () => new Set(store.getPref('hiddenCats') || []);
-const notSkipped = p => !store.skipped()[p.id] && !hiddenKinds().has(p.primary);
+let filterCache = null;
+const invalidateFilters = () => { filterCache = null; };
+/** Skipped, reported and switched-off kinds are read once per half second, not once per place. */
+const notSkipped = p => {
+  if (!filterCache || Date.now() - filterCache.t > 500) filterCache = { t: Date.now(), sk: store.skipped(), hk: hiddenKinds(), rp: store.reported() };
+  return !filterCache.sk[p.id] && !filterCache.hk.has(p.primary) && !filterCache.rp[p.id];
+};
 
 function picks() {
   const done = store.done(), week = Math.floor(Date.now() / (7 * 864e5));
@@ -490,6 +518,7 @@ function rowHtml(p, saved, done) {
       <div class="info" aria-hidden="true"><span class="drive">${fmtMins(p.driveMins)} ${esc(p.dir)}</span><span>${esc(CAT_NAME[p.primary])}</span>
         <span class="trust-dot t-${p.trust}"></span>
         ${done[p.id] ? '<span class="flag season">Been</span>' : ''}
+        ${p.openNow?.open === true ? '<span class="flag good"><i></i>Open now</span>' : p.openNow?.open === false ? '<span class="flag bad"><i></i>Closed now</span>' : ''}
         ${p.inSeason ? '<span class="flag season">In season</span>' : ''}
         ${p.verdict ? `<span class="flag ${p.verdict.level}"><i></i>${esc(p.verdict.word)}</span>` : ''}
         ${fame === 'Hidden' || fame === 'Lesser known' ? `<span>${fame}</span>` : ''}</div>
@@ -895,6 +924,31 @@ function instagramTag(name) {
     full.slice(0, 30)) || 'travel';
 }
 
+const climateAt = p => (S.climate || []).reduce((best, c) => (!best || haversineKm(c, p) < haversineKm(best, p) ? c : best), null);
+const CROWD_WORD = { quiet: 'Quiet', moderate: 'Moderate crowds', busy: 'Often busy' };
+
+/** The block on a place page with everything that decides whether today is the day: open or shut, crowds, season cautions, who it suits, how sure we are. */
+function goodToKnowHtml(p) {
+  const rows = [], crowd = crowdLevel(p), notes = seasonNotes(p, climateAt(p), nowMonth), moods = moodsOf(p), q = qualityScore(p);
+  if (p.openNow?.open != null) rows.push(`<li class="gk ${p.openNow.open ? 'good' : 'bad'}"><b>${esc(p.openNow.label)}</b><span>From the opening hours on OpenStreetMap${p.openingHours ? `: ${esc(p.openingHours)}` : ''}. Check before a long drive.</span></li>`);
+  rows.push(`<li class="gk"><b>${CROWD_WORD[crowd.level]}</b><span>${esc(crowd.tip)} <i>An estimate from how famous it is and the day.</i></span></li>`);
+  for (const n of notes) rows.push(`<li class="gk warn"><b>Watch out</b><span>${esc(n)}</span></li>`);
+  if (moods.length) rows.push(`<li class="gk"><b>Good for</b><span>${moods.map(m => MOODS.find(x => x.id === m).label.toLowerCase()).join(', ')}</span></li>`);
+  const scanned = S.scannedAt ? new Date(S.scannedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  return `<div class="block"><h3>Good to know</h3><ul class="gk-list">${rows.join('')}</ul>
+    <details class="quality"><summary><span class="q-meter q-${q.level}" aria-hidden="true"><i style="width:${q.score}%"></i></span><span>How sure are we? <b>${q.score}/100</b></span></summary>
+      <ul class="q-why">${q.why.map(([n, t]) => `<li><b>${n > 0 ? '+' : ''}${n}</b> ${esc(t)}</li>`).join('')}</ul>
+      <p class="small muted">${scanned ? `Details checked on ${scanned} from ${esc((p.sources || []).map(x => ({ osm: 'OpenStreetMap', wikidata: 'Wikidata', google: 'Google Places' }[x] || x)).join(' and '))}.` : ''} Nobody checks the world by hand: a high score means several sources agree.</p></details></div>`;
+}
+
+const REPORT_REASONS = [['gone', 'Closed or no longer there'], ['wrong', 'In the wrong place on the map'], ['not-a-place', 'Not somewhere to visit'], ['duplicate', 'Listed twice'], ['other', 'Something else']];
+function openReport(id) {
+  const p = findPlace(id); if (!p) return;
+  openSheet(`<div class="pad"><h2 class="sheet-title" id="rep-title">Report a problem</h2>
+    <p class="lede">What is wrong with <b>${esc(p.name)}</b>? It is hidden for you straight away, on every device where you are signed in. Nothing is sent anywhere else.</p>
+    <div class="rep-list" role="group" aria-label="Reason">${REPORT_REASONS.map(([k, n]) => `<button class="btn quiet wide" data-report="${esc(id)}:${k}">${n}</button>`).join('')}</div></div>`, 'rep-title');
+}
+
 /** Why this place sits where it does in the ranking, in plain words: only reasons that are true for it. */
 function rankWhy(p) {
   const r = [];
@@ -951,7 +1005,7 @@ async function openPlace(id) {
     <div class="pad">
       <div class="glance" role="list" aria-label="At a glance">
         ${p.far ? `<div role="listitem"><b>${p.crowKm != null ? fmtDistance(Math.round(p.crowKm), S.unit) : '—'}</b><span>${p.crowKm != null ? `from you, ${esc(DIRWORD[p.dir] || p.dir)}` : 'set where you start to see'}</span></div>`
-          : `<div role="listitem"><b>${fmtMins(p.driveMins)}</b><span>drive, ${fmtDistance(Math.round(p.crowKm), S.unit)} ${esc(DIRWORD[p.dir] || p.dir)}</span></div>`}
+          : `<div role="listitem"><b>${fmtMins(p.driveMins)}</b><span>${p.road ? 'by road' : 'drive, about'}, ${fmtDistance(Math.round(p.crowKm), S.unit)} ${esc(DIRWORD[p.dir] || p.dir)}</span></div>`}
         <div role="listitem"><b>${fmt(stayFor(p))}</b><span>usual time there</span></div>
         <div role="listitem"><b>${p.best?.length ? esc(monthRange(p.best)) : '—'}</b><span>best months</span></div>
         <div role="listitem"><b>${esc(FAME[p.gemLabel] || '')}</b><span>${p.landmark ? `${esc(p.landmark)} is known for it` : 'A place to explore'}</span></div>
@@ -959,6 +1013,7 @@ async function openPlace(id) {
       <p class="besthour">${cuteIcon('night-sky', 18)}<span><b>Best time of day:</b> ${esc(bestHour(p))}</span></p>
       ${rankWhy(p) ? `<p class="small muted rankwhy">${esc(rankWhy(p))}</p>` : ''}
       <div class="gallery" id="pl-gallery" hidden aria-label="More photos"></div>
+      ${goodToKnowHtml(p)}
       ${p.aliases?.length ? `<p class="small muted" style="margin:12px 0 0">Also called ${p.aliases.slice(0, 3).map(esc).join(', ')}</p>` : ''}
 
       <div class="block" id="pl-wx" aria-busy="true"><h3>Weather there</h3><span class="skel skel-line w90"></span><span class="skel skel-line w70"></span></div>
@@ -1004,6 +1059,7 @@ async function openPlace(id) {
         <button class="btn quiet" data-done="${esc(p.id)}" aria-pressed="${done}">${done ? 'Been there' : 'Mark as been'}</button>
         <label class="datewrap" id="pl-datewrap" ${done ? '' : 'hidden'}><span>When did you go?</span><input type="date" id="pl-date" data-doneid="${esc(p.id)}" value="${esc(store.done()[p.id]?.on || '')}" max="${new Date().toISOString().slice(0, 10)}"></label>
         <button class="btn quiet" data-skip="${esc(p.id)}">Not for me</button>
+        <button class="btn quiet" data-reportopen="${esc(p.id)}">Report a problem</button>
       </div>
     </div>`, 'place-title');
   S.placeDay = S.placeDay && S.placeDay >= new Date().toISOString().slice(0, 10) ? S.placeDay : S.day;
@@ -1344,6 +1400,7 @@ function openSettings() {
       <div class="set-acts">
         <button class="btn quiet" data-act="newpick">Show a different top pick</button>
         <button class="btn quiet" data-act="clearrecent">Clear recent places</button>
+        ${Object.keys(store.reported()).map(id => `<button class="btn quiet" data-unreport="${esc(id)}">Bring back ${esc(store.reported()[id].name || 'a reported place')}</button>`).slice(0, 8).join('')}
         ${Object.keys(store.skipped()).length ? `<button class="btn quiet" data-act="unskip">Show the ${Object.keys(store.skipped()).length} places I hid</button>` : ''}
         <button class="btn quiet" data-act="hardrefresh">Hard refresh the app</button>
       </div>
@@ -1478,13 +1535,19 @@ document.addEventListener('click', e => {
     if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every drive time' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
     return;
   }
-  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-exinside],[data-hidecat],[data-pin],[data-unpin],[data-exregion],[data-exgroup],[data-exmore],[data-explace]');
+  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-exinside],[data-hidecat],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exgroup],[data-exmore],[data-explace]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
   if (d.tab) return setView(d.tab);
+  if (d.reportopen) return openReport(d.reportopen);
+  if (d.report) {
+    const [id, reason] = d.report.split(/:(?=[^:]*$)/), p = findPlace(id); if (!p) return;
+    store.report(id, reason, slim([p])[0]); invalidateFilters(); S.places = S.places.filter(x => x.id !== id); closeSheet(); announce(`${p.name} is hidden. You can bring it back in settings.`); return renderAll();
+  }
+  if (d.unreport) { store.unreport(d.unreport); invalidateFilters(); closeSheet(); announce('Place is back'); return store.getArea(S.key).then(a => { if (a) { applyArea(a); renderAll(); } }); }
   if (d.hidecat) {
     const h = hiddenKinds(); if (h.has(d.hidecat)) h.delete(d.hidecat); else h.add(d.hidecat);
-    store.setPref('hiddenCats', [...h]); t.setAttribute('aria-pressed', !h.has(d.hidecat));
+    store.setPref('hiddenCats', [...h]); invalidateFilters(); t.setAttribute('aria-pressed', !h.has(d.hidecat));
     S.places = S.places.filter(notSkipped);
     store.getArea(S.key).then(a => { if (a) applyArea(a); renderAll(); });
     return;
@@ -1538,7 +1601,7 @@ document.addEventListener('click', e => {
   if (d.trip) return tripAct(d);
   if (d.skip) {
     const p = findPlace(d.skip); if (!p) return;
-    store.toggleSkipped(d.skip, slim([p])[0]);
+    store.toggleSkipped(d.skip, slim([p])[0]); invalidateFilters();
     S.places = S.places.filter(x => x.id !== d.skip);
     if (!$('#sheet').hidden) closeSheet();
     renderAll(); return announce(`Hidden ${p.name}. Radius will show fewer places like it.`);
