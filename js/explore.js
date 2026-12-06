@@ -33,26 +33,69 @@ export function filterCountries(idx, { region = 'All', q = '' } = {}) {
   return idx.countries.filter(c => (region === 'All' || c.r === region) && (!f || fold(c.n).includes(f) || c.c.toLowerCase() === f));
 }
 
-export function countryRowsHtml(list) {
-  if (!list.length) return '<p class="lede nores">No country or territory matches that. Check the spelling.</p>';
-  return `<ul class="country-list" role="list">${list.map(c => `<li><button class="country" data-excountry="${esc(c.c)}">
-    <span class="country-flag" aria-hidden="true">${flag(c.c)}</span>
-    <span class="country-txt"><b>${esc(c.n)}</b><small>${esc(c.r)}${c.t ? ' · territory' : ''} · ${c.k} ${c.k === 1 ? 'city' : 'cities'}</small></span>
-    <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></li>`).join('')}</ul>`;
+export const SORTS = [['az', 'A–Z'], ['big', 'Biggest'], ['cities', 'Cities']];
+/** The list in the order asked for. A to Z is the default; the others put the largest first. */
+export function sortCountries(list, sort = 'az') {
+  const by = { az: (a, b) => a.n.localeCompare(b.n), big: (a, b) => (b.pop || 0) - (a.pop || 0) || a.n.localeCompare(b.n), cities: (a, b) => b.k - a.k || a.n.localeCompare(b.n) }[sort] || (() => 0);
+  return [...list].sort(by);
 }
+/** [[south, west], [north, east]] around some countries, for the map to fly to. */
+export function boundsOf(list) {
+  const pts = list.filter(c => c.lat != null);
+  if (!pts.length) return null;
+  return [[Math.min(...pts.map(c => c.lat)), Math.min(...pts.map(c => c.lng))], [Math.max(...pts.map(c => c.lat)), Math.max(...pts.map(c => c.lng))]];
+}
+
+export function countryRowsHtml(list, { sort = 'az', letters = false } = {}) {
+  if (!list.length) return '<p class="lede nores">No country or territory matches that. Check the spelling.</p>';
+  let last = '';
+  return `<ul class="country-list" role="list">${sortCountries(list, sort).map(c => {
+    const L = letters && sort === 'az' ? fold(c.n)[0]?.toUpperCase() : '';
+    const head = L && L !== last ? `<li class="letter" role="presentation" aria-hidden="true">${L}</li>` : ''; if (L) last = L;
+    const sub = [c.r, c.t ? 'territory' : '', c.pop ? people(c.pop) : '', `${c.k} ${c.k === 1 ? 'city' : 'cities'}`].filter(Boolean).join(' · ');
+    return `${head}<li><button class="country" data-excountry="${esc(c.c)}">
+    <span class="country-flag" aria-hidden="true">${flag(c.c)}</span>
+    <span class="country-txt"><b>${esc(c.n)}</b><small>${esc(sub)}</small></span>
+    <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></li>`;
+  }).join('')}</ul>`;
+}
+
+/** The little row of countries you opened last, newest first. */
+export function recentHtml(idx, recent) {
+  const rows = (recent || []).map(iso => idx.countries.find(c => c.c === iso)).filter(Boolean).slice(0, 8);
+  if (!rows.length) return '';
+  return `<div class="recent-row" role="group" aria-label="Opened recently"><span class="small muted">Recent</span>${rows.map(c => `<button class="chip small" data-excountry="${esc(c.c)}"><span aria-hidden="true">${flag(c.c)}</span> ${esc(c.n)}</button>`).join('')}</div>`;
+}
+
+const viewSeg = (st, key, a, b) => `<div class="seg exview" role="group" aria-label="View">${[a, b].map(([v, n, icon]) => `<button data-${key}="${v}" aria-pressed="${(st[key === 'exview' ? 'view' : 'cview'] || 'list') === v}">${icon}${n}</button>`).join('')}</div>`;
+const ICON_LIST = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>';
+const ICON_MAP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14"/></svg>';
 
 export function exploreHtml(idx, st, progress = null) {
   const list = filterCountries(idx, st), total = idx.countries.reduce((n, c) => n + c.k, 0);
   const regions = ['All', ...REGION_LIST.filter(r => idx.countries.some(c => c.r === r))];
-  return `<h1 class="title">Explore</h1>
-    <p class="lede">Pick a country, then one of its major cities. Radius shows everything worth doing within 300 km of it.</p>
-    ${progress ? `<div class="xprog" role="group" aria-label="Your progress"><div class="xprog-bar" role="img" aria-label="${progress.n} of ${progress.total} countries explored"><i style="width:${Math.max(progress.n ? 3 : 0, progress.pct)}%"></i></div><p class="small"><b>${progress.n}</b> of ${progress.total} countries explored<span class="muted"> · save or mark a place to count a country</span></p></div>` : ''}
-    <div class="seg exview" role="group" aria-label="View"><button data-exview="list" aria-pressed="${st.view !== 'map'}">List</button><button data-exview="map" aria-pressed="${st.view === 'map'}">World map</button></div>
+  const regionN = r => (r === 'All' ? idx.countries.length : idx.countries.filter(c => c.r === r).length);
+  const mapView = st.view === 'map';
+  return `<div class="ex-top"><div><h1 class="title">Explore</h1>
+      <p class="lede">Pick a country, then one of its cities. Radius shows what is worth doing within 300 km of it.</p></div></div>
+    <div class="ex-stats" aria-label="What is here"><span><b>${idx.countries.length}</b> countries and territories</span><span><b>${num(total)}</b> cities</span>${progress ? `<span class="done"><b>${progress.n}</b> visited</span>` : ''}</div>
+    ${progress ? `<div class="xprog-bar" role="img" aria-label="${progress.n} of ${progress.total} countries explored"><i style="width:${Math.max(progress.n ? 3 : 0, progress.pct)}%"></i></div>` : ''}
+    <div class="ex-controls">${viewSeg(st, 'exview', ['list', 'List', ICON_LIST], ['map', 'Map', ICON_MAP])}
+      <button class="btn quiet surprise-c" data-act="exsurprise"><svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18"><rect x="4" y="4" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="9" r="1.3" fill="currentColor"/><circle cx="15" cy="15" r="1.3" fill="currentColor"/></svg>Surprise me</button></div>
     <div class="searchbox exbox"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
       <input id="exq" type="search" value="${esc(st.q)}" placeholder="Search a country or territory" autocomplete="off" spellcheck="false" aria-label="Search countries and territories"></div>
-    <div class="region-row" role="group" aria-label="Region">${regions.map(r => `<button class="chip" data-exregion="${esc(r)}" aria-pressed="${r === st.region}">${esc(r)}</button>`).join('')}</div>
-    <p class="small muted" id="ex-count" role="status">${list.length} countries and territories · ${num(total)} cities in all</p>
-    ${st.view === 'map' ? '<div class="exmap" id="ex-map" role="application" aria-label="Map of countries. Tap a circle to open a country."></div>' : `<div id="ex-list">${countryRowsHtml(list)}</div>`}`;
+    <div class="region-row" role="group" aria-label="Region">${regions.map(r => `<button class="chip" data-exregion="${esc(r)}" aria-pressed="${r === st.region}">${esc(r)} <span class="n">${regionN(r)}</span></button>`).join('')}</div>
+    ${mapView ? '' : recentHtml(idx, st.recent)}
+    ${mapView ? '' : `<div class="ex-sortrow"><p class="small muted" id="ex-count" role="status">${list.length} shown</p><div class="seg sortseg" role="group" aria-label="Sort">${SORTS.map(([v, n]) => `<button data-exsort="${v}" aria-pressed="${(st.sort || 'az') === v}">${n}</button>`).join('')}</div></div>`}
+    ${mapView ? `<div class="exmap-wrap"><div class="exmap" id="ex-map" role="application" aria-label="Map of countries. Tap a circle to preview a country."></div><div class="exmap-card" id="ex-card" hidden></div></div><p class="small muted" id="ex-count" role="status">${list.length} shown. Zoom in to see names.</p>`
+      : `<div id="ex-list">${countryRowsHtml(list, { sort: st.sort || 'az', letters: !st.q })}</div>`}`;
+}
+
+/** The card under the map for the country just tapped; cities fill in once they have loaded. */
+export function countryCardHtml(c, cities) {
+  const top = (cities || []).slice(0, 3).map(r => esc(r[0])).join(', ');
+  return `<div class="exc-head"><span class="country-flag" aria-hidden="true">${flag(c.c)}</span><div class="country-txt"><b>${esc(c.n)}</b><small>${esc(c.r)}${c.t ? ' · territory' : ''} · ${c.k} ${c.k === 1 ? 'city' : 'cities'}${c.pop ? ` · ${people(c.pop)}` : ''}</small></div>
+    <button class="btn" data-excountry="${esc(c.c)}">Open</button></div>${top ? `<p class="small muted">Biggest: ${top}</p>` : ''}`;
 }
 
 // ---------- one country ----------
@@ -92,14 +135,28 @@ function nearbyBlock(idx, c) {
 
 export function countryHtml(idx, c, data, st, origin) {
   const rows = data ? matchingRows(data, { q: st.q2 }) : [];
+  const cap = data?.p.find(r => r[4]), pop = data ? data.p.reduce((n, r) => n + (r[3] || 0), 0) : 0;
+  const mapView = st.cview === 'map';
+  const top3 = data && !st.q2 && !mapView && data.p.length >= 6 ? data.p.slice(0, 3).map((r, i) => `<button class="topcity" data-excity="${i}"><span class="tc-rank" aria-hidden="true">${i + 1}</span><b>${esc(r[0])}</b><small>${r[4] ? 'Capital · ' : ''}${esc(people(r[3]) || 'Major city')}</small></button>`).join('') : '';
   return `<button class="back" data-act="exback"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>All countries</button>
     <div class="country-head"><span class="country-flag big" aria-hidden="true">${flag(c.c)}</span>
-      <div><h1 class="title" id="ex-title" tabindex="-1">${esc(c.n)}</h1><p class="small muted">${esc(c.r)}${c.t ? ' · territory' : ''} · ${c.k} major ${c.k === 1 ? 'city' : 'cities'}</p></div></div>
-    ${data ? `${data.p.length > 8 ? `<div class="searchbox exbox"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+      <div><h1 class="title" id="ex-title" tabindex="-1">${esc(c.n)}</h1><p class="small muted">${esc(c.r)}${c.t ? ' · territory' : ''}</p></div></div>
+    <div class="ex-stats" aria-label="${esc(c.n)} at a glance"><span><b>${c.k}</b> major ${c.k === 1 ? 'city' : 'cities'}</span>${pop ? `<span><b>${esc(people(pop))}</b> in them</span>` : ''}${cap ? `<span>Capital <b>${esc(cap[0])}</b></span>` : ''}</div>
+    ${data ? `${viewSeg(st, 'excview', ['list', 'List', ICON_LIST], ['map', 'Map', ICON_MAP])}
+      ${data.p.length > 8 ? `<div class="searchbox exbox"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
       <input id="exq2" type="search" value="${esc(st.q2)}" placeholder="Search cities in ${esc(c.n)}" autocomplete="off" spellcheck="false" aria-label="Search cities in ${esc(c.n)}"></div>` : ''}
+      ${mapView ? `<div class="exmap-wrap"><div class="exmap" id="ex-cmap" role="application" aria-label="Map of the cities of ${esc(c.n)}. Tap a number to preview a city."></div><div class="exmap-card" id="ex-ccard" hidden></div></div>`
+      : `${top3 ? `<div class="topcities" role="group" aria-label="Biggest cities">${top3}</div>` : ''}
       <p class="small muted">Tap a city and Radius scans 0 to 300 km around it.</p>
-      <div id="ex-places">${cityRowsHtml(rows, origin, st.shown)}</div>
+      <div id="ex-places">${cityRowsHtml(rows, origin, st.shown)}</div>`}
       ${nearbyBlock(idx, c)}
       <p class="small muted xp-foot">Largest cities first. Data from GeoNames.</p>`
     : '<div class="xp-skel" aria-busy="true" role="status"><span class="sr">Loading cities</span>' + '<i class="skel"></i>'.repeat(8) + '</div>'}`;
+}
+
+/** The card under a country's map for the city just tapped. */
+export function cityCardHtml(r, rank, origin) {
+  const km = origin ? haversineKm(origin, { lat: r[1], lng: r[2] }) : null;
+  return `<div class="exc-head"><span class="tc-rank big" aria-hidden="true">${rank}</span><div class="country-txt"><b>${esc(r[0])}</b><small>${[r[4] ? 'Capital' : '', people(r[3]), km != null && km >= 5 ? `${num(km)} km from you` : ''].filter(Boolean).join(' · ')}</small></div>
+    <button class="btn" data-excity="${rank - 1}">Explore</button></div>`;
 }

@@ -1,7 +1,7 @@
 // Radius: things worth doing within 300 km of wherever you are.
 import { mergeCandidates } from './engine/merge.js';
 import { buildAreaLive, CAT_NAME, prepareFar } from './area.js';
-import { loadIndex, loadCountry, exploreHtml, countryHtml, countryRowsHtml, filterCountries, matchingRows, cityRowsHtml, PAGE } from './explore.js';
+import { loadIndex, loadCountry, exploreHtml, countryHtml, countryRowsHtml, filterCountries, matchingRows, cityRowsHtml, PAGE , countryCardHtml, cityCardHtml, boundsOf } from './explore.js';
 import { areaKey, haversineKm, bearingDeg, offset } from './engine/geo.js';
 import { estimateMins } from './engine/drive.js';
 import { CATEGORIES } from './engine/config.js';
@@ -1521,7 +1521,8 @@ const reduced = () => document.documentElement.dataset.motion === 'reduce' || ma
 
 // ---------- events ----------
 // ---------- Explore: every country and territory, and its major cities; pick one and Radius scans around it ----------
-S.ex = { region: 'All', q: '', iso: null, q2: '', shown: PAGE, idx: null, data: null, view: 'list' };
+S.ex = { region: 'All', q: '', iso: null, q2: '', shown: PAGE, idx: null, data: null, view: 'list', cview: 'list', sort: 'az', recent: store.getPref('exrecent') || [] };
+const rememberCountry = iso => { S.ex.recent = [iso, ...S.ex.recent.filter(x => x !== iso)].slice(0, 8); store.setPref('exrecent', S.ex.recent); };
 const SKEL = n => '<div class="xp-skel" aria-busy="true" role="status"><span class="sr">Loading</span>' + '<i class="skel"></i>'.repeat(n) + '</div>';
 const exFail = (v, msg) => { v.innerHTML = `<h1 class="title">Explore</h1><p class="lede">${esc(msg)}</p><button class="btn" data-act="exretry">Try again</button>`; };
 
@@ -1542,34 +1543,75 @@ function exploreProgress() {
   const set = new Set(ps.map(p => p.cc).filter(Boolean));
   return ps.length ? { n: set.size, total: S.ex.idx.countries.length, pct: Math.round(set.size / S.ex.idx.countries.length * 100) } : null;
 }
-/** Every country as a circle on a world map, bigger for more places; tap one to open it. */
+const tileUrl = () => `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_${theme() === 'light' ? 'Light' : 'Dark'}_Gray_Base/MapServer/tile/{z}/{y}/{x}`;
+const accent = () => getComputedStyle(document.documentElement).getPropertyValue('--amber').trim() || '#e0a63a';
+const youDot = (m) => { if (S.origin) L.circleMarker([S.origin.lat, S.origin.lng], { radius: 6, color: '#fff', weight: 2, fillColor: '#4a9eff', fillOpacity: 1, interactive: false }).addTo(m); };
+
+/** Every country on a world map: a circle sized by population that turns into a flag and name when you zoom in. Tap one for a preview card. */
 function drawExploreMap() {
   ensureLeaflet().then(() => {
     const el = $('#ex-map'); if (!el || S.view !== 'explore') return;
     S.exmap?.remove();
-    const m = S.exmap = L.map(el, { zoomControl: true, attributionControl: false, worldCopyJump: true, minZoom: 1 }).setView([20, 10], 2);
-    const tone = theme() === 'light' ? 'Light' : 'Dark';
-    L.tileLayer(`https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_${tone}_Gray_Base/MapServer/tile/{z}/{y}/{x}`, { maxNativeZoom: 16, maxZoom: 9 }).addTo(m);
-    const css = getComputedStyle(document.documentElement), amber = css.getPropertyValue('--amber').trim() || '#e0a63a';
-    for (const c of filterCountries(S.ex.idx, S.ex)) {
-      if (c.lat == null) continue;
-      L.circleMarker([c.lat, c.lng], { radius: 4 + Math.min(10, Math.sqrt((c.pop || 0) / 1e6) * 1.4), color: '#fff', weight: 1, fillColor: amber, fillOpacity: .8, title: c.n })
-        .bindTooltip(`${flag(c.c)} ${c.n} · ${c.k} ${c.k === 1 ? 'city' : 'cities'}`, { direction: 'top' }).on('click', () => { Object.assign(S.ex, { iso: c.c, q2: '', shown: PAGE, data: null }); S.exmap?.remove(); S.exmap = null; renderCountry(); }).addTo(m);
+    const m = S.exmap = L.map(el, { zoomControl: false, attributionControl: false, worldCopyJump: true, minZoom: 1, maxZoom: 9, zoomSnap: 0.5 }).setView([22, 12], 1.5);
+    L.control.zoom({ position: 'bottomright' }).addTo(m);
+    L.tileLayer(tileUrl(), { maxNativeZoom: 16, maxZoom: 9 }).addTo(m);
+    const amber = accent(), list = filterCountries(S.ex.idx, S.ex).filter(c => c.lat != null);
+    const dots = L.layerGroup().addTo(m), flags = L.layerGroup();
+    const pick = c => {
+      S.ex.sel = c.c; const card = $('#ex-card'); card.hidden = false; card.innerHTML = countryCardHtml(c, S.ex.cache?.[c.c]);
+      m.flyTo([c.lat, c.lng], Math.max(m.getZoom(), 4), { duration: reduced() ? 0 : 0.6 });
+      loadCountry(c.c, fetchT).then(d => { if (d && S.ex.sel === c.c) { (S.ex.cache ||= {})[c.c] = d.p; card.innerHTML = countryCardHtml(c, d.p); } });
+      haptic(8);
+    };
+    for (const c of list) {
+      const r = 5 + Math.min(11, Math.sqrt((c.pop || 0) / 1e6) * 1.3);
+      L.circleMarker([c.lat, c.lng], { radius: r, color: '#fff', weight: 1.5, fillColor: amber, fillOpacity: .75 }).bindTooltip(`${flag(c.c)} ${c.n}`, { direction: 'top' }).on('click', () => pick(c)).addTo(dots);
+      L.marker([c.lat, c.lng], { icon: L.divIcon({ className: 'cflag', html: `<span>${flag(c.c)}</span><b>${esc(c.n)}</b>`, iconSize: [0, 0] }), keyboard: false }).on('click', () => pick(c)).addTo(flags);
     }
-    setTimeout(() => m.invalidateSize(), 50);
+    const swap = () => { const near = m.getZoom() >= 4.5; if (near && !m.hasLayer(flags)) { m.removeLayer(dots); flags.addTo(m); } else if (!near && !m.hasLayer(dots)) { m.removeLayer(flags); dots.addTo(m); } };
+    m.on('zoomend', swap);
+    youDot(m);
+    const bb = S.ex.region !== 'All' || S.ex.q ? boundsOf(list) : null;
+    if (bb) m.fitBounds(bb, { padding: [40, 40], maxZoom: 5, animate: false });
+    setTimeout(() => { m.invalidateSize(); swap(); }, 60);
   }, () => { const el = $('#ex-map'); if (el) el.innerHTML = '<p class="lede nores">The map could not load. Use the list.</p>'; });
+}
+
+/** A country's cities as numbered pins, biggest first; tap a pin for its card, and the card starts the scan. */
+function drawCountryMap() {
+  const d = S.ex.data; if (!d) return;
+  ensureLeaflet().then(() => {
+    const el = $('#ex-cmap'); if (!el || S.view !== 'explore') return;
+    S.cmap?.remove();
+    const m = S.cmap = L.map(el, { zoomControl: false, attributionControl: false, minZoom: 2, maxZoom: 12 });
+    L.control.zoom({ position: 'bottomright' }).addTo(m);
+    L.tileLayer(tileUrl(), { maxNativeZoom: 16, maxZoom: 12 }).addTo(m);
+    const card = $('#ex-ccard'), pins = [];
+    const show = i => { S.ex.csel = i; card.hidden = false; card.innerHTML = cityCardHtml(d.p[i], i + 1, S.origin); pins.forEach((p, j) => p.getElement()?.classList.toggle('on', j === i)); haptic(8); };
+    d.p.slice(0, 120).forEach((r, i) => {
+      const big = i < 10;
+      const mk = L.marker([r[1], r[2]], { icon: L.divIcon({ className: `cpin${big ? ' big' : ''}${r[4] ? ' cap' : ''}`, html: `<span>${i + 1}</span>`, iconSize: big ? [30, 30] : [22, 22] }), keyboard: false, zIndexOffset: 1000 - i }).on('click', () => show(i)).addTo(m);
+      pins.push(mk);
+    });
+    youDot(m);
+    const pts = d.p.slice(0, 60).map(r => [r[1], r[2]]);
+    m.fitBounds(pts.length > 1 ? pts : [[pts[0][0] - 1, pts[0][1] - 1], [pts[0][0] + 1, pts[0][1] + 1]], { padding: [34, 34], maxZoom: 8, animate: false });
+    show(S.ex.csel ?? 0);
+    setTimeout(() => m.invalidateSize(), 60);
+  }, () => { const el = $('#ex-cmap'); if (el) el.innerHTML = '<p class="lede nores">The map could not load. Use the list.</p>'; });
 }
 async function renderCountry() {
   const v = $('#view-explore'), ex = S.ex, c = ex.idx.countries.find(x => x.c === ex.iso);
   if (!c) { ex.iso = null; return renderExplore(); }
-  const have = ex.data?.c === c.c;
+  const have = ex.data?.c === c.c; S.cmap?.remove(); S.cmap = null;
   v.innerHTML = countryHtml(ex.idx, c, have ? ex.data : null, ex, S.origin);
   if (!have) {
     const d = await loadCountry(c.c, fetchT);
     if (ex.iso !== c.c || S.view !== 'explore') return;
     if (!d) { v.querySelector('.xp-skel')?.replaceWith(Object.assign(document.createElement('p'), { className: 'lede', textContent: `The cities of ${c.n} did not load. Check your connection.` })); return; }
-    ex.data = d; v.innerHTML = countryHtml(ex.idx, c, d, ex, S.origin);
+    ex.data = d; rememberCountry(c.c); v.innerHTML = countryHtml(ex.idx, c, d, ex, S.origin);
   }
+  if (ex.cview === 'map') drawCountryMap();
   $('#ex-title')?.focus({ preventScroll: true });
 }
 /** A city picked in Explore becomes the place Radius works around: scan 0 to 300 km from it, then show the results. */
@@ -1599,7 +1641,7 @@ document.addEventListener('click', e => {
     if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every drive time' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
     return;
   }
-  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity]');
+  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
   if (d.tab) return setView(d.tab);
@@ -1622,7 +1664,10 @@ document.addEventListener('click', e => {
     const one = top[Math.floor(Math.random() * top.length)]; haptic();
     return one ? openPlace(one.id) : announce('Nothing to suggest yet');
   }
-  if (d.excountry) { Object.assign(S.ex, { iso: d.excountry, q2: '', shown: PAGE, data: null }); window.scrollTo(0, 0); return renderCountry(); }
+  if (d.excountry) { S.exmap?.remove(); S.exmap = null; Object.assign(S.ex, { iso: d.excountry, q2: '', shown: PAGE, data: null, csel: null }); window.scrollTo(0, 0); return renderCountry(); }
+  if (d.excview) { S.ex.cview = d.excview; S.ex.csel = null; return renderCountry(); }
+  if (d.exsort) { S.ex.sort = d.exsort; return renderExplore(); }
+  if (d.act === 'exsurprise') { const pool = S.ex.idx.countries.filter(c => !c.t && c.k >= 20); const c = pool[Math.floor(Math.random() * pool.length)]; Object.assign(S.ex, { iso: c.c, q2: '', shown: PAGE, data: null, cview: 'list' }); haptic(); window.scrollTo(0, 0); return renderCountry(); }
   if (d.exview) { S.ex.view = d.exview; S.exmap?.remove(); S.exmap = null; return renderExplore(); }
   if (d.exregion) { S.ex.region = d.exregion; return renderExplore(); }
   if (d.exmore) { S.ex.shown += PAGE; $('#ex-places').innerHTML = cityRowsHtml(matchingRows(S.ex.data, { q: S.ex.q2 }), S.origin, S.ex.shown); return; }
@@ -1750,7 +1795,7 @@ document.addEventListener('change', e => { if (e.target.id === 'pl-date') store.
 document.addEventListener('input', e => {
   if (e.target.id === 'pl-note') { clearTimeout(noteTimer); const id = e.target.dataset.noteid, v = e.target.value; noteTimer = setTimeout(() => store.setNote(id, v), 500); }
   if (e.target.id === 'q') search(e.target.value);
-  if (e.target.id === 'exq') { S.ex.q = e.target.value; const list = filterCountries(S.ex.idx, S.ex); if (S.ex.view === 'map') { drawExploreMap(); $('#ex-count').textContent = `${list.length} countries and territories`; return; } $('#ex-list').innerHTML = countryRowsHtml(list); $('#ex-count').textContent = `${list.length} countries and territories`; }
+  if (e.target.id === 'exq') { S.ex.q = e.target.value; const list = filterCountries(S.ex.idx, S.ex); if (S.ex.view === 'map') { drawExploreMap(); $('#ex-count').textContent = `${list.length} shown. Zoom in to see names.`; return; } $('#ex-list').innerHTML = countryRowsHtml(list, { sort: S.ex.sort || 'az', letters: !S.ex.q }); $('#ex-count').textContent = `${list.length} shown`; }
   if (e.target.id === 'exq2') { S.ex.q2 = e.target.value; S.ex.shown = PAGE; $('#ex-places').innerHTML = cityRowsHtml(matchingRows(S.ex.data, { q: S.ex.q2 }), S.origin, S.ex.shown); }
 });
 // a photo that does not load is simply left out of its row
