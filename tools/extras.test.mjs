@@ -46,3 +46,12 @@ test('distances in km or miles', () => {
 test('country progress counts distinct countries', () => {
   assert.deepEqual(countryProgress([{ cc: 'FR' }, { cc: 'FR' }, { cc: 'IN' }, {}], 250), { n: 2, total: 250, pct: 1 });
 });
+
+import { nearbyCountries as _near } from '../js/explore.js';
+import { test as _t2 } from 'node:test';
+import _a2 from 'node:assert/strict';
+_t2('nearby countries are closest first and skip territories and itself', () => {
+  const idx = { countries: [{ c: 'IN', lat: 22, lng: 79 }, { c: 'NP', lat: 28, lng: 84 }, { c: 'LK', lat: 7, lng: 81 }, { c: 'FR', lat: 46, lng: 2 }, { c: 'RE', lat: -21, lng: 55, t: 1 }] };
+  const r = _near(idx, idx.countries[0], 3);
+  _a2.deepEqual(r.map(x => x.c.c), ['NP', 'LK', 'FR']);
+});

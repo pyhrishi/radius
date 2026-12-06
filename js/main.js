@@ -1425,6 +1425,8 @@ function tasteCardHtml() {
     <p class="muted small">${t.gemShare > 0.5 ? 'You lean towards lesser-known places.' : 'You lean towards well-known places.'} Based on ${t.n} places you saved, visited or skipped.</p></div>`;
 }
 
+let installEvt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
 function openSettings() {
   const s = store.getPref('display') || {};
   const seg = (key, label, opts, cur) => `<div class="seg" role="group" aria-label="${label}">${opts.map(([v, n]) => `<button data-set="${key}:${v}" aria-pressed="${(cur || opts[0][0]) === v}">${n}</button>`).join('')}</div>`;
@@ -1433,6 +1435,8 @@ function openSettings() {
     <div class="field"><span>Appearance</span>${seg('theme', 'Appearance', [['auto', 'Match phone'], ['dark', 'Dark'], ['light', 'Light']], s.theme)}</div>
     <div class="field"><span>Text size</span>${seg('text', 'Text size', [['standard', 'Standard'], ['large', 'Large'], ['largest', 'Largest']], s.text)}</div>
     <div class="field"><span>Motion</span>${seg('motion', 'Motion', [['auto', 'Match phone'], ['reduce', 'Reduce']], s.motion)}</div>
+    <div class="field"><span>Vibration</span>${seg('haptic', 'Vibration', [['on', 'On'], ['off', 'Off']], s.haptic)}</div>
+    ${installEvt ? `<div class="field"><span>Install</span><button class="btn quiet" data-act="install">Add Radius to your home screen</button></div>` : ''}
     <div class="field"><span>Distances</span>${seg('unit', 'Distances', [['km', 'Kilometres'], ['mi', 'Miles']], S.unit)}</div>
     <div class="field"><span>Hidden gems filter</span>${seg('strict', 'Hidden gems', [['off', 'Lesser known'], ['on', 'Truly hidden']], store.getPref('strictGems') ? 'on' : 'off')}</div>
     ${tasteCardHtml()}
@@ -1487,6 +1491,7 @@ async function resetEntireApp() {
 }
 function applyDisplay() {
   const s = store.getPref('display') || {}, el = document.documentElement;
+  if (s.haptic === 'off') el.dataset.nohaptic = '1'; else delete el.dataset.nohaptic;
   if (s.theme && s.theme !== 'auto') el.dataset.theme = s.theme; else delete el.dataset.theme;
   if (s.text && s.text !== 'standard') el.dataset.text = s.text; else delete el.dataset.text;
   if (s.motion === 'reduce') el.dataset.motion = 'reduce'; else delete el.dataset.motion;
@@ -1563,6 +1568,10 @@ function openExplorePlace(qid) {
 }
 
 function setView(v) {
+  if (document.startViewTransition && !reduced() && v !== S.view) { document.startViewTransition(() => setViewNow(v)); return; }
+  setViewNow(v);
+}
+function setViewNow(v) {
   S.view = v;
   document.querySelectorAll('.tab').forEach(b => { if (b.dataset.tab === v) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   document.querySelectorAll('.view').forEach(x => { x.hidden = x.dataset.view !== v; });
@@ -1696,6 +1705,7 @@ document.addEventListener('click', e => {
     if (k === 'theme') S.tileStyle = null;
     return renderAll();
   }
+  if (d.act === 'install') { const e = installEvt; installEvt = null; closeSheet(); return e?.prompt(); }
   if (d.act === 'close') return closeSheet();
   if (d.act === 'recenter') { S.mapFitKey = null; return renderMap(); }
   if (d.act === 'zoomin') return S.map?.zoomIn();
@@ -1776,6 +1786,7 @@ function openSharedLink() {
 // ---------- start ----------
 (async () => {
   setTimeout(openSharedLink, 600);
+  { const v = new URLSearchParams(location.search).get('view'); if (['discover', 'explore', 'saved', 'map', 'been'].includes(v)) setTimeout(() => setView(v), 300); }
   const last = store.getPref('last');
   if (!store.getPref('onboarded')) { showOnboarding(); }
   else if (last?.mode === 'place') { S.mode = 'place'; S.placeName = last.label.replace(/^Around /, ''); setOrigin(last.origin, last.label); }

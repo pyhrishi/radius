@@ -791,3 +791,7 @@ button, .btn, .chip, .see, .more, .quiet-link, [role="button"], a.openin-btn { m
 .taste { list-style: none; margin: 6px 0 10px; padding: 0; display: grid; gap: 8px; }
 .taste li { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 10px; font-size: .9rem; }
 .taste i { height: 8px; border-radius: 6px; background: linear-gradient(90deg, var(--moss) var(--w), var(--raised) var(--w)); }
+
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .18s; }
+@media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; } }
+.nearby .scroller { margin-top: 6px; }

@@ -83,7 +83,7 @@ export const fmtDistance = (km, unit = 'km') => {
 };
 
 /** A short buzz on supported phones, off when the person asked for reduced motion. */
-export function haptic(ms = 12) { try { if (!document.documentElement.dataset.motion && navigator.vibrate) navigator.vibrate(ms); } catch { /* not supported */ } }
+export function haptic(ms = 12) { try { if (!document.documentElement.dataset.motion && !document.documentElement.dataset.nohaptic && navigator.vibrate) navigator.vibrate(ms); } catch { /* not supported */ } }
 
 /** The countries a person has been to or saved places in, as a share of all of them. */
 export function countryProgress(places, total) {

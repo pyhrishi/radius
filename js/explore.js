@@ -77,6 +77,12 @@ export function topTenHtml(data, kinds) {
     ${r[6] ? `<img class="xp-thumb" loading="lazy" decoding="async" alt="" src="${esc(thumb(r[6], 320))}">` : ''}<span class="xcard-shade"></span><span class="xcard-n" aria-hidden="true">${i + 1}</span><span class="xcard-t" aria-hidden="true"><b>${esc(r[1])}</b><small>${esc(kinds[r[5]]?.[0] || 'Place')}</small></span></button>`).join('')}</div></section>`;
 }
 
+/** The n countries whose middles are closest to c, with the distance in km. */
+export function nearbyCountries(idx, c, n = 5) {
+  const d = (a, b) => { const r = x => x * Math.PI / 180, dl = r(b.lat - a.lat), dg = r(b.lng - a.lng), h = Math.sin(dl / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dg / 2) ** 2; return 12742 * Math.asin(Math.sqrt(h)); };
+  return idx.countries.filter(x => x.c !== c.c && !x.t && x.lat != null).map(x => ({ c: x, km: Math.round(d(c, x)) })).sort((a, b) => a.km - b.km).slice(0, n);
+}
+
 export function countryHtml(idx, c, data, st, origin) {
   const kinds = idx.kinds, rows = data ? matchingRows(data, kinds, { ...st, origin }) : [];
   const counts = { all: data?.p.length || 0 };
@@ -89,6 +95,7 @@ export function countryHtml(idx, c, data, st, origin) {
       ${data.p.length > 5 && st.group === 'all' && !st.q2 && !st.inside ? topTenHtml(data, kinds) : ''}
       <div class="region-row" role="group" aria-label="Kind of place">${origin ? `<button class="chip" data-exinside="1" aria-pressed="${!!st.inside}">Within 300 km of me</button>` : ''}<button class="chip" data-exgroup="all" aria-pressed="${st.group === 'all'}">All <span class="n">${counts.all}</span></button>${idx.groups.filter(([g]) => counts[g]).map(([g, label]) => `<button class="chip" data-exgroup="${g}" aria-pressed="${st.group === g}">${esc(label)} <span class="n">${counts[g]}</span></button>`).join('')}</div>
       <div id="ex-places">${placeRowsHtml(rows, kinds, origin, st.shown)}</div>
+      ${nearbyBlock(idx, c)}
       <p class="small muted xp-foot">Ranked by how many Wikipedia languages cover each place. Data from Wikidata.</p>`
     : '<div class="xp-skel" aria-busy="true" role="status"><span class="sr">Loading places</span>' + '<i class="skel"></i>'.repeat(8) + '</div>'}`;
 }
@@ -98,4 +105,11 @@ export function rowToCandidate(row, kinds) {
   const [qid, name, lat, lng, links, ki, img, enwiki] = row, kind = kinds[ki] || [];
   return { src: 'wikidata', srcId: qid, name, lat, lng, types: kind[2] ? [`wd:${kind[2]}`] : [], desc: kind[0] || '', wikidata: qid, sitelinks: links,
     url: `https://www.wikidata.org/wiki/${qid}`, enwiki: enwiki || null, image: img ? `http://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(img)}` : null };
+}
+
+function nearbyBlock(idx, c) {
+  const near = nearbyCountries(idx, c);
+  if (!near.length || c.lat == null) return '';
+  return `<div class="block nearby"><h3>Nearby countries</h3><div class="scroller" role="group" aria-label="Nearby countries">${near.map(({ c: x, km }) =>
+    `<button class="chip" data-excountry="${esc(x.c)}"><span aria-hidden="true">${flag(x.c)}</span> ${esc(x.n)} <span class="n">${km.toLocaleString('en-IN')} km</span></button>`).join('')}</div></div>`;
 }
