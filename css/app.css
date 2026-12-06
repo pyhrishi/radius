@@ -795,3 +795,4 @@ button, .btn, .chip, .see, .more, .quiet-link, [role="button"], a.openin-btn { m
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .18s; }
 @media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; } }
 .nearby .scroller { margin-top: 6px; }
+.xp-go { flex: none; padding: 6px 12px; border-radius: 999px; background: var(--amber-wash); color: var(--amber); font-weight: 700; font-size: .8rem; }

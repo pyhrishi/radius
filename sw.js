@@ -4,7 +4,7 @@
 // Code and styles are served from the cache at once and refreshed in the background (the app opens instantly, even on a bad
 // connection; a new version is used from the next open). The ready-made data files go network first,
 // so fresh data is never hidden behind the cache. The page and its scripts are served together from one cache, so they always match.
-const V = 'radius-v46';
+const V = 'radius-v47';
 const SHELL = ['./', 'index.html', 'cloud-sync.js', 'css/app.css', 'js/main.js', 'js/area.js', 'js/explore.js', 'js/extras.js', 'js/hours.js', 'js/roads.js', 'js/quality.js', 'js/sun.js', 'js/share.js', 'js/worldcities.js', 'js/store.js', 'js/weather.js', 'js/plan.js', 'js/dial.js', 'js/photos.js', 'js/tiles.js', 'js/icons.js', 'js/smart.js', 'js/links.js', 'js/route.js', 'js/near.js',
   'js/engine/geo.js', 'js/engine/config.js', 'js/engine/merge.js', 'js/engine/band.js', 'js/engine/score.js', 'js/engine/drive.js',
   'js/engine/sources/osm.js', 'js/engine/sources/wikidata.js', 'manifest.webmanifest', 'icons/icon-192.png'];
