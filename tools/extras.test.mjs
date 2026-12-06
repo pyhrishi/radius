@@ -64,18 +64,14 @@ _t2('year summary counts only that year and finds the favourites', () => {
   _a2.equal(s.count, 3); _a2.equal(s.kind, 'hills'); _a2.equal(s.month, 2); _a2.equal(s.farthest.name, 'B'); _a2.equal(s.km, 780); _a2.equal(_ys(trips, 2024), null);
 });
 
-import { isIPad as _ip, openInstagramTwice as _ig } from '../js/links.js';
+import { isIPad as _ip, instagramAppUrl as _iau } from '../js/links.js';
 _t2('iPad detection covers iPads and iPadOS in desktop mode, not iPhones or Macs', () => {
   _a2.ok(_ip({ userAgent: 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)', platform: 'iPad' }));
   _a2.ok(_ip({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', platform: 'MacIntel', maxTouchPoints: 5 }));
   _a2.ok(!_ip({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', platform: 'MacIntel', maxTouchPoints: 0 }));
   _a2.ok(!_ip({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)', platform: 'iPhone', maxTouchPoints: 5 }));
 });
-_t2('the Instagram workaround opens a dummy hashtag first, then the real one', async () => {
-  const opened = [], w = { location: { set href(v) { opened.push(['nav', v]); } } };
-  const win = { open: u => { opened.push(['open', u]); return w; } };
-  _a2.equal(_ig('https://www.instagram.com/explore/tags/hogenakkal/', { win, delay: 5 }), true);
-  await new Promise(r => setTimeout(r, 30));
-  _a2.deepEqual(opened, [['open', 'https://www.instagram.com/explore/tags/travel/'], ['nav', 'https://www.instagram.com/explore/tags/hogenakkal/']]);
-  _a2.equal(_ig('x', { win: { open: () => null } }), false);   // pop-up blocked: caller falls back to the normal link
+_t2('the Instagram app link is built from the web hashtag link', () => {
+  _a2.equal(_iau('https://www.instagram.com/explore/tags/hogenakkalfalls/'), 'instagram://tag?name=hogenakkalfalls');
+  _a2.equal(_iau('https://www.google.com/search?q=x'), null);
 });

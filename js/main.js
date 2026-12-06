@@ -22,7 +22,7 @@ import { yearSummary } from './extras.js';
 import { parsePasted, fuzzyMatches, clusterPoints, groupByBand, fmtDistance, haptic } from './extras.js';
 import { cuteIcon, cuteWeather } from './icons.js';
 import { wikipediaImages, commonsPhoto, cachedPhoto } from './photos.js';
-import { googleMapsUrl, googleEarthUrl, lookupArea, isIPad, openInstagramTwice } from './links.js';
+import { googleMapsUrl, googleEarthUrl, lookupArea, isIPad, instagramAppUrl } from './links.js';
 import { TRIPS, tripOf, taste, smartScore, reasonFor, forYou, diversify, notability, dayGroups, badges } from './smart.js';
 
 const $ = s => document.querySelector(s);
@@ -1680,7 +1680,13 @@ function setViewNow(v) {
 
 document.addEventListener('click', e => {
   const ig = e.target.closest?.('a[data-ig]');
-  if (ig && isIPad() && openInstagramTwice(ig.href)) { e.preventDefault(); return; }   // iPad workaround for Instagram hiding the hashtag summary
+  if (ig && isIPad() && instagramAppUrl(ig.href)) {   // iPad: the web link opens Instagram's app with the hashtag summary hidden, so open the hashtag in the app directly
+    e.preventDefault();
+    const web = ig.href;
+    location.href = instagramAppUrl(web);
+    setTimeout(() => { if (!document.hidden) location.href = web; }, 1600);   // the app did not open: use the website instead
+    return;
+  }
   const svg = e.target.closest('.dial-svg');
   if (svg) {
     const b = bandAt(svg, e.clientX, e.clientY);

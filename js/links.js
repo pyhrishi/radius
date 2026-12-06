@@ -37,14 +37,8 @@ export const googleEarthUrl = (p, area) => `https://earth.google.com/web/search/
 /** True on any iPad, including iPadOS 13 and later, which reports itself as a Mac but has a touch screen. */
 export const isIPad = (nav = navigator) => /iPad/.test(nav.userAgent || '') || (nav.platform === 'MacIntel' && (nav.maxTouchPoints || 0) > 1);
 
-/**
- * Instagram's iPad app hides the summary at the top of a hashtag page the first time it opens one.
- * Searching any hashtag first and the real one a moment later makes the summary show. Only used on iPads.
- * Returns false when the pop-up was blocked, so the caller can open the real link normally.
- */
-export function openInstagramTwice(url, { win = window, dummy = 'https://www.instagram.com/explore/tags/travel/', delay = 1400 } = {}) {
-  const w = win.open(dummy, '_blank');
-  if (!w) return false;
-  setTimeout(() => { try { w.location.href = url; } catch { win.open(url, '_blank'); } }, delay);
-  return true;
+/** The link that opens a hashtag directly in the Instagram app, from the web hashtag link. Null when it is not a hashtag link. */
+export function instagramAppUrl(webUrl) {
+  const m = /instagram\.com\/explore\/tags\/([^/?#]+)/.exec(webUrl || '');
+  return m ? `instagram://tag?name=${m[1]}` : null;
 }
