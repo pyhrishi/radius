@@ -796,3 +796,4 @@ button, .btn, .chip, .see, .more, .quiet-link, [role="button"], a.openin-btn { m
 @media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; } }
 .nearby .scroller { margin-top: 6px; }
 .xp-go { flex: none; padding: 6px 12px; border-radius: 999px; background: var(--amber-wash); color: var(--amber); font-weight: 700; font-size: .8rem; }
+input, select, textarea { font-size: max(16px, 1em); } /* iOS zooms into smaller fields on focus */
