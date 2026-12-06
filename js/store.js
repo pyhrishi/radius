@@ -50,7 +50,18 @@ export async function getArea(key) {
 }
 export async function putArea(key, value) {
   const d = await db(); if (!d) return;
-  return new Promise(res => { const tx = d.transaction('areas', 'readwrite'); tx.objectStore('areas').put(value, key); tx.oncomplete = res; tx.onerror = res; });
+  await new Promise(res => { const tx = d.transaction('areas', 'readwrite'); tx.objectStore('areas').put(value, key); tx.oncomplete = res; tx.onerror = res; });
+  return trimAreas(d, MAX_AREAS);
+}
+export const MAX_AREAS = 24;
+/** Keep the 24 most recently scanned areas; older ones are dropped so storage never grows without limit. */
+async function trimAreas(d, max) {
+  return new Promise(res => {
+    const st = d.transaction('areas', 'readwrite').objectStore('areas'), rows = [];
+    const c = st.openCursor();
+    c.onsuccess = () => { const cur = c.result; if (cur) { rows.push([cur.key, cur.value?.savedAt || 0]); cur.continue(); } else { rows.sort((a, b) => b[1] - a[1]).slice(max).forEach(([k]) => st.delete(k)); res(); } };
+    c.onerror = () => res();
+  });
 }
 export async function clearAreas() {
   const d = await db(); if (!d) return;

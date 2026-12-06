@@ -128,13 +128,23 @@ function applyArea(a) {
     const crowKm = Math.round(haversineKm(S.origin, p) * 10) / 10;
     return { ...p, crowKm, driveMins: estimateMins(crowKm), bearing: Math.round(bearingDeg(S.origin, p)) };
   }).filter(notSkipped).sort((x, y) => x.crowKm - y.crowKm);
-  S.city = a.city; S.scannedAt = a.savedAt;
+  S.city = a.city; S.scannedAt = a.savedAt; scanAge = a.savedAt;
   const roads = roadCache();
   for (const p of S.places) if (roads[p.id]) { p.driveMins = roads[p.id]; p.road = true; }
   decorate();
   idle(() => refineRoads());
 }
 
+let scanAge = 0;
+/** One calm line at the top when there is no connection: saved areas still open, new scans wait. */
+function netBanner() {
+  let b = document.getElementById('offline');
+  if (!b) { b = document.createElement('div'); b.id = 'offline'; b.className = 'offline'; b.setAttribute('role', 'status'); document.body.prepend(b); }
+  const off = !navigator.onLine;
+  b.hidden = !off;
+  if (off) b.textContent = scanAge ? `Offline. Showing the scan from ${new Date(scanAge).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}.` : 'Offline. Saved areas still open; new scans wait for a connection.';
+}
+addEventListener('online', netBanner); addEventListener('offline', netBanner); netBanner();
 const idle = f => (window.requestIdleCallback || (g => setTimeout(g, 1500)))(f);
 const roadKey = () => `radius:roads:${S.key}`;
 const roadCache = () => { try { return JSON.parse(localStorage.getItem(roadKey())) || {}; } catch { return {}; } };
@@ -302,7 +312,7 @@ const COLLECTIONS = [
 const hasPhoto = p => !!photo(p, 200);
 const colRank = p => (hasPhoto(p) ? 2 : 0) + trustRank(p) * 0.5 + (p.fits ? p.fits[nowMonth] : 0.5) + (p.verdict?.ok ? 0.3 : 0);
 
-const SHOW_AT = 200;
+const SHOW_AT = 40;
 /** The list rows; grouped under a heading per trip length when that sort is chosen. */
 function listHtml(list, saved, done) {
   if (S.sort !== 'rings') return list.map(p => rowHtml(p, saved, done)).join('');
@@ -480,7 +490,7 @@ function scanHtml() {
   return `<section class="scan" aria-labelledby="scan-h" aria-busy="true">
     <div class="dial scanning" aria-hidden="true">${dialSvg({ places: [], band: null, cityName: '', doneIds: {}, animate: false, scanning: true })}</div>
     <h1 class="scan-title" id="scan-h">Looking around ${esc(where)}</h1>
-    <p class="lede">Everything within 300 km. The list opens as soon as ${SHOW_AT} places are found; after the first time this area opens instantly.</p>
+    <p class="lede">Everything within 300 km. The list opens as soon as ${SHOW_AT} good places are found and keeps filling in; after the first time this area opens instantly.</p>
     ${S.places.length ? `<p class="lede" role="status"><b>${S.places.length}</b> places found so far</p>` : ''}
     <ol class="steps">
       ${step(st.tiles === 'skip' ? 'done' : st.tiles || 'active', 'Loading ready-made places', st.tiles === 'skip' ? 'Not built for this area yet, asking Wikidata live' : 'Well-known places with photos, prepared every week')}

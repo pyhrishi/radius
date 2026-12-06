@@ -779,3 +779,8 @@ button, .btn, .chip, .see, .more, .quiet-link, [role="button"], a.openin-btn { m
 .q-why { list-style: none; margin: 4px 0 8px; padding: 0; display: grid; gap: 4px; font-size: .9rem; }
 .q-why b { display: inline-block; min-width: 2.6em; font-variant-numeric: tabular-nums; }
 .rep-list { display: grid; gap: 10px; margin-top: 14px; }
+
+/* ---- speed and offline ---- */
+.row { content-visibility: auto; contain-intrinsic-size: auto 96px; }
+.offline { position: sticky; top: 0; z-index: 60; padding: 8px 14px; text-align: center; font-size: .85rem; background: var(--amber); color: #1a1405; }
+.offline[hidden] { display: none; }
