@@ -18,6 +18,7 @@ import { openNow } from './hours.js';
 import { daylightLeft, goldenHour, clock as sunClock } from './sun.js';
 import { refineDriveTimes } from './roads.js';
 import { qualityScore, seasonNotes, crowdLevel, moodsOf, MOODS, todayPicks } from './quality.js';
+import { yearSummary } from './extras.js';
 import { parsePasted, fuzzyMatches, clusterPoints, groupByBand, fmtDistance, haptic } from './extras.js';
 import { cuteIcon, cuteWeather } from './icons.js';
 import { wikipediaImages, commonsPhoto, cachedPhoto } from './photos.js';
@@ -626,6 +627,17 @@ function nextWhy(p, day) {
 }
 
 // ---------- Been ----------
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/** The year so far in one card you can share as text. Built on the phone from the places you marked as been. */
+function yearCardHtml(trips) {
+  const y = yearSummary(trips); if (!y) return '';
+  const line = `${y.count} ${y.count === 1 ? 'trip' : 'trips'} in ${y.year}, ${y.kinds} kinds of place, about ${y.km.toLocaleString('en-IN')} km travelled. Farthest: ${y.farthest.name}.`;
+  return `<section class="yearcard" aria-label="Your ${y.year}"><p class="eyebrow">Your ${y.year} so far</p>
+    <div class="yc-big"><b>${y.count}</b><span>${y.count === 1 ? 'trip' : 'trips'}</span></div>
+    <p>Mostly ${esc((CAT_NAME[y.kind] || y.kind).toLowerCase())} (${y.kindN}). Busiest month: ${MONTHS[y.month]}. Farthest: <b>${esc(y.farthest.name)}</b>, ${Math.round(y.farthest.crowKm)} km away. About ${y.km.toLocaleString('en-IN')} km there and back in all.</p>
+    <button class="btn quiet" data-yearshare="${esc(line)}">Share my year</button></section>`;
+}
+
 function renderBeen() {
   const v = $('#view-been'), saved = store.saved(), done = store.done(), t = myTaste();
   const trips = Object.values(done).sort((a, b) => b.at - a.at).map(d => ({ ...liven(d.place), at: d.at }));
@@ -658,6 +670,7 @@ function renderBeen() {
       <div><b>${rings}<small>/4</small></b><span>trip lengths</span></div>
       <div><b>${Math.round(farthest.crowKm)}<small> km</small></b><span>farthest</span></div>
     </div>
+    ${yearCardHtml(trips)}
     ${top ? `<p class="lede">You lean towards ${esc(CAT_NAME[top].toLowerCase())}. Your farthest trip was ${esc(farthest.name)}.</p>` : ''}
 
     ${(() => {
@@ -1586,7 +1599,7 @@ document.addEventListener('click', e => {
     if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every drive time' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
     return;
   }
-  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity]');
+  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
   if (d.tab) return setView(d.tab);
@@ -1612,7 +1625,7 @@ document.addEventListener('click', e => {
   if (d.excountry) { Object.assign(S.ex, { iso: d.excountry, q2: '', shown: PAGE, data: null }); window.scrollTo(0, 0); return renderCountry(); }
   if (d.exview) { S.ex.view = d.exview; S.exmap?.remove(); S.exmap = null; return renderExplore(); }
   if (d.exregion) { S.ex.region = d.exregion; return renderExplore(); }
-  if (d.exmore) { S.ex.shown += PAGE; $('#ex-places').innerHTML = cityRowsHtml(matchingRows(S.ex.data, S.ex), S.origin, S.ex.shown); return; }
+  if (d.exmore) { S.ex.shown += PAGE; $('#ex-places').innerHTML = cityRowsHtml(matchingRows(S.ex.data, { q: S.ex.q2 }), S.origin, S.ex.shown); return; }
   if (d.excity != null) return openExploreCity(Number(d.excity));
   if (d.act === 'exback') { S.ex.iso = null; window.scrollTo(0, 0); return renderExplore(); }
   if (d.act === 'exretry') return renderExplore();
@@ -1665,6 +1678,7 @@ document.addEventListener('click', e => {
   if (d.plangroup) { const ids = d.plangroup.split('|'); return openPlan(ids[0], S.day, new Set(ids.slice(1))); }
   if (d.mapsel) return selectOnMap(d.mapsel, true);
   if (d.share) { const p = findPlace(d.share); return share(p.name, `${p.name}: ${CAT_NAME[p.primary]}, about ${fmtMins(p.driveMins)} away. Found with Radius.`, placeLink(p)); }
+  if (d.yearshare) return share('My year with Radius', d.yearshare + ' Found with Radius.', 'https://pyhrishi.github.io/radius/');
   if (d.cal) {
     const p = findPlace(d.cal); if (!p) return;
     const start = new Date(); start.setDate(start.getDate() + ((6 - start.getDay() + 7) % 7 || 7)); start.setHours(8, 0, 0, 0);   // next Saturday, 8 am
@@ -1737,7 +1751,7 @@ document.addEventListener('input', e => {
   if (e.target.id === 'pl-note') { clearTimeout(noteTimer); const id = e.target.dataset.noteid, v = e.target.value; noteTimer = setTimeout(() => store.setNote(id, v), 500); }
   if (e.target.id === 'q') search(e.target.value);
   if (e.target.id === 'exq') { S.ex.q = e.target.value; const list = filterCountries(S.ex.idx, S.ex); if (S.ex.view === 'map') { drawExploreMap(); $('#ex-count').textContent = `${list.length} countries and territories`; return; } $('#ex-list').innerHTML = countryRowsHtml(list); $('#ex-count').textContent = `${list.length} countries and territories`; }
-  if (e.target.id === 'exq2') { S.ex.q2 = e.target.value; S.ex.shown = PAGE; $('#ex-places').innerHTML = cityRowsHtml(matchingRows(S.ex.data, S.ex), S.origin, S.ex.shown); }
+  if (e.target.id === 'exq2') { S.ex.q2 = e.target.value; S.ex.shown = PAGE; $('#ex-places').innerHTML = cityRowsHtml(matchingRows(S.ex.data, { q: S.ex.q2 }), S.origin, S.ex.shown); }
 });
 // a photo that does not load is simply left out of its row
 document.addEventListener('error', e => { if (e.target?.matches?.('img.xp-thumb')) e.target.remove(); }, true);

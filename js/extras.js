@@ -90,3 +90,14 @@ export function countryProgress(places, total) {
   const set = new Set(places.map(p => p.cc).filter(Boolean));
   return { n: set.size, total, pct: total ? Math.round(set.size / total * 100) : 0 };
 }
+
+/** A year of trips in numbers, from the places marked as been: counts, the farthest, the favourite kind, the busiest month. Null when there are none. */
+export function yearSummary(trips, year = new Date().getFullYear()) {
+  const ys = trips.filter(t => new Date(t.at).getFullYear() === year);
+  if (!ys.length) return null;
+  const tally = (f) => { const m = {}; for (const t of ys) { const k = f(t); if (k != null) m[k] = (m[k] || 0) + 1; } return Object.entries(m).sort((a, b) => b[1] - a[1])[0]; };
+  const farthest = ys.reduce((a, b) => ((b.crowKm || 0) > (a.crowKm || 0) ? b : a));
+  const [kind, kindN] = tally(t => t.primary) || [];
+  const [month, monthN] = tally(t => new Date(t.at).getMonth()) || [];
+  return { year, count: ys.length, kinds: new Set(ys.map(t => t.primary)).size, farthest, kind, kindN, month: Number(month), monthN, km: Math.round(ys.reduce((s, t) => s + (t.crowKm || 0) * 2, 0)) };
+}

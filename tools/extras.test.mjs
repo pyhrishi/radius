@@ -55,3 +55,11 @@ _t2('nearby countries are closest first and skip territories and itself', () => 
   const r = _near(idx, idx.countries[0], 3);
   _a2.deepEqual(r.map(x => x.c.c), ['NP', 'LK', 'FR']);
 });
+
+import { yearSummary as _ys } from '../js/extras.js';
+_t2('year summary counts only that year and finds the favourites', () => {
+  const at = (y, m) => new Date(y, m, 10).getTime();
+  const trips = [{ name: 'A', primary: 'hills', crowKm: 100, at: at(2026, 2) }, { name: 'B', primary: 'hills', crowKm: 250, at: at(2026, 2) }, { name: 'C', primary: 'water', crowKm: 40, at: at(2026, 7) }, { name: 'Old', primary: 'food', crowKm: 5, at: at(2025, 1) }];
+  const s = _ys(trips, 2026);
+  _a2.equal(s.count, 3); _a2.equal(s.kind, 'hills'); _a2.equal(s.month, 2); _a2.equal(s.farthest.name, 'B'); _a2.equal(s.km, 780); _a2.equal(_ys(trips, 2024), null);
+});

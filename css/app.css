@@ -797,3 +797,6 @@ button, .btn, .chip, .see, .more, .quiet-link, [role="button"], a.openin-btn { m
 .nearby .scroller { margin-top: 6px; }
 .xp-go { flex: none; padding: 6px 12px; border-radius: 999px; background: var(--amber-wash); color: var(--amber); font-weight: 700; font-size: .8rem; }
 input, select, textarea { font-size: max(16px, 1em); } /* iOS zooms into smaller fields on focus */
+
+.yearcard { margin: 14px 0; padding: 16px; border-radius: 20px; background: var(--surface); border: 1px solid var(--line); display: grid; gap: 8px; }
+.yc-big { display: flex; align-items: baseline; gap: 8px; } .yc-big b { font-size: 2.6rem; line-height: 1; } .yc-big span { color: var(--muted); }
