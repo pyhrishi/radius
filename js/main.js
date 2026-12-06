@@ -14,6 +14,7 @@ import { dialSvg, bandAt, BANDS, bandOf } from './dial.js';
 import { fetchT } from './area.js';
 import { WORLD, REGIONS, flag, fold, localMatches, fromNominatim, usable } from './worldcities.js';
 import { openNow } from './hours.js';
+import { daylightLeft, goldenHour, clock as sunClock } from './sun.js';
 import { refineDriveTimes } from './roads.js';
 import { qualityScore, seasonNotes, crowdLevel, moodsOf, MOODS, todayPicks } from './quality.js';
 import { parsePasted, fuzzyMatches, clusterPoints, groupByBand, fmtDistance, haptic } from './extras.js';
@@ -257,7 +258,7 @@ function renderAll() {
 }
 
 const passes = p => (S.cat === 'all' || p.cats.includes(S.cat)) && (S.band === 'all' || bandOf(p.crowKm) === S.band)
-  && (!S.lesser || p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known') && (!S.inSeason || p.inSeason) && (!S.dry || p.verdict?.ok);
+  && (!S.mood || moodsOf(p).includes(S.mood)) && (!S.lesser || p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known') && (!S.inSeason || p.inSeason) && (!S.dry || p.verdict?.ok);
 const trustRank = p => ({ verified: 2, likely: 1 }[p.trust] || 0);
 function filtered() {
   let ps = S.places.filter(passes);
@@ -378,9 +379,11 @@ function renderDiscover() {
       `<button class="band" data-band="${b.id}" aria-pressed="${S.band === b.id}"><b>${bandCount[b.id]}</b><span>${b.label}</span></button>`).join('')}</div>
   </section>
 
+  ${todayHtml()}
   <section aria-labelledby="all-h"><div class="rowhead"><h2 class="sec" id="all-h">Everything</h2>
     <button class="surprise" data-act="surprise" aria-label="Surprise me: open a random good place"><svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18"><rect x="4" y="4" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="9" r="1.3" fill="currentColor"/><circle cx="15" cy="15" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/></svg><span>Surprise me</span></button></div>
     <div class="filters">
+      <div class="scroller moods" role="group" aria-label="Mood">${MOODS.map(m => `<button class="chip small" data-mood="${m.id}" aria-pressed="${S.mood === m.id}">${m.label}</button>`).join('')}</div>
       <div class="scroller" role="group" aria-label="Category">${[['all', 'All', S.places.length], ...CATEGORIES.filter(c => counts[c.id]).map(c => [c.id, c.name, counts[c.id]])].map(([id, n, k]) =>
         `<button class="chip" data-cat="${id}" aria-pressed="${S.cat === id}">${id !== 'all' ? catIcon(id) : ''}${esc(n)} <span class="n">${k}</span></button>`).join('')}</div>
       <div class="scroller" role="group" aria-label="Show only">
@@ -938,12 +941,25 @@ const climateAt = p => (S.climate || []).reduce((best, c) => (!best || haversine
 const CROWD_WORD = { quiet: 'Quiet', moderate: 'Moderate crowds', busy: 'Often busy' };
 
 /** The block on a place page with everything that decides whether today is the day: open or shut, crowds, season cautions, who it suits, how sure we are. */
+/** "Today": what can be seen and got back from in the daylight that is left, right now. */
+function todayHtml() {
+  if (!S.origin) return '';
+  const left = daylightLeft(S.origin.lat, S.origin.lng), t = myTaste();
+  if (left === 0) return `<section aria-labelledby="today-h"><h2 class="sec" id="today-h">Today</h2><p class="muted small">The sun has set. Tomorrow's best are in the picks above.</p></section>`;
+  const { picks, reachMins } = todayPicks(S.places.filter(notSkipped), { taste: t, month: nowMonth, daylightMins: left });
+  if (!picks.length) return '';
+  const g = goldenHour(S.origin.lat, S.origin.lng);
+  return `<section aria-labelledby="today-h"><div class="rowhead"><h2 class="sec" id="today-h">Today</h2><span class="muted small">${left == null ? '' : `${Math.floor(left / 60)} h ${left % 60} min of daylight left. `}Up to ${reachMins} min away${g ? ` · golden hour ${sunClock(g.evening[0])}` : ''}</span></div>
+    <ul class="list today">${picks.map(p => rowHtml(p, store.saved(), store.done())).join('')}</ul></section>`;
+}
+
 function goodToKnowHtml(p) {
   const rows = [], crowd = crowdLevel(p), notes = seasonNotes(p, climateAt(p), nowMonth), moods = moodsOf(p), q = qualityScore(p);
   if (p.openNow?.open != null) rows.push(`<li class="gk ${p.openNow.open ? 'good' : 'bad'}"><b>${esc(p.openNow.label)}</b><span>From the opening hours on OpenStreetMap${p.openingHours ? `: ${esc(p.openingHours)}` : ''}. Check before a long drive.</span></li>`);
   rows.push(`<li class="gk"><b>${CROWD_WORD[crowd.level]}</b><span>${esc(crowd.tip)} <i>An estimate from how famous it is and the day.</i></span></li>`);
   for (const n of notes) rows.push(`<li class="gk warn"><b>Watch out</b><span>${esc(n)}</span></li>`);
   if (moods.length) rows.push(`<li class="gk"><b>Good for</b><span>${moods.map(m => MOODS.find(x => x.id === m).label.toLowerCase()).join(', ')}</span></li>`);
+  if (['hills', 'water', 'history', 'spiritual', 'wildlife'].includes(p.primary) && p.lat != null) { const g = goldenHour(p.lat, p.lng); if (g) rows.push(`<li class="gk"><b>Best light</b><span>Sunrise ${sunClock(g.morning[0])}, golden hour ${sunClock(g.evening[0])} to ${sunClock(g.evening[1])}. Photographers go then.</span></li>`); }
   const scanned = S.scannedAt ? new Date(S.scannedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
   return `<div class="block"><h3>Good to know</h3><ul class="gk-list">${rows.join('')}</ul>
     <details class="quality"><summary><span class="q-meter q-${q.level}" aria-hidden="true"><i style="width:${q.score}%"></i></span><span>How sure are we? <b>${q.score}/100</b></span></summary>
@@ -1545,7 +1561,7 @@ document.addEventListener('click', e => {
     if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every drive time' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
     return;
   }
-  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-exinside],[data-hidecat],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exgroup],[data-exmore],[data-explace]');
+  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-exinside],[data-mood],[data-hidecat],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exgroup],[data-exmore],[data-explace]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
   if (d.tab) return setView(d.tab);
@@ -1584,6 +1600,7 @@ document.addEventListener('click', e => {
     const h = $('#all-h'); h?.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' }); h?.setAttribute('tabindex', '-1'); h?.focus({ preventScroll: true });
     return;
   }
+  if (d.mood) { S.mood = S.mood === d.mood ? null : d.mood; S.shown = 30; return renderAll(); }
   if (d.cat) { S.cat = d.cat; S.shown = 30; S.mapSel = null; return renderAll(); }
   if (d.band) { S.band = d.band === 'all' ? 'all' : S.band === d.band ? 'all' : d.band; S.shown = 30; S.mapSel = null; return renderAll(); }
   if (d.toggle) { S[d.toggle] = !S[d.toggle]; S.shown = 30; return renderAll(); }

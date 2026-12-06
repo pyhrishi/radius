@@ -784,3 +784,6 @@ button, .btn, .chip, .see, .more, .quiet-link, [role="button"], a.openin-btn { m
 .row { content-visibility: auto; contain-intrinsic-size: auto 96px; }
 .offline { position: sticky; top: 0; z-index: 60; padding: 8px 14px; text-align: center; font-size: .85rem; background: var(--amber); color: #1a1405; }
 .offline[hidden] { display: none; }
+
+.moods { margin-bottom: 6px; }
+.today { list-style: none; margin: 8px 0 0; padding: 0; }
