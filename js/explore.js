@@ -85,7 +85,6 @@ export function exploreHtml(idx, st, progress = null) {
     <div class="searchbox exbox"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
       <input id="exq" type="search" value="${esc(st.q)}" placeholder="Search a country or territory" autocomplete="off" spellcheck="false" aria-label="Search countries and territories"></div>
     <div class="region-row" role="group" aria-label="Region">${regions.map(r => `<button class="chip" data-exregion="${esc(r)}" aria-pressed="${r === st.region}">${esc(r)} <span class="n">${regionN(r)}</span></button>`).join('')}</div>
-    ${mapView ? '' : recentHtml(idx, st.recent)}
     ${mapView ? '' : `<div class="ex-sortrow"><p class="small muted" id="ex-count" role="status">${list.length} shown</p><div class="seg sortseg" role="group" aria-label="Sort">${SORTS.map(([v, n]) => `<button data-exsort="${v}" aria-pressed="${(st.sort || 'az') === v}">${n}</button>`).join('')}</div></div>`}
     ${mapView ? `<div class="exmap-wrap"><div class="exmap" id="ex-map" role="application" aria-label="Map of countries. Tap a circle to preview a country."></div><div class="exmap-card" id="ex-card" hidden></div></div><p class="small muted" id="ex-count" role="status">${list.length} shown. Zoom in to see names.</p>`
       : `<div id="ex-list">${countryRowsHtml(list, { sort: st.sort || 'az', letters: !st.q })}</div>`}`;
