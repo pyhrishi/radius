@@ -20,6 +20,14 @@ export function toggleDone(id, place) {
   set('done', d);
 }
 
+/** The day someone went to a place (a yyyy-mm-dd string), kept with the Been entry. */
+export function setDoneDate(id, on) {
+  const d = done(); if (!d[id]) return;
+  d[id].on = on || undefined; set('done', d);
+}
+export const getNote = id => getPref('note:' + id) || '';
+export const setNote = (id, text) => setPref('note:' + id, text.trim() ? text.slice(0, 2000) : null);
+
 let dbp;
 function db() {
   if (!('indexedDB' in self)) return Promise.resolve(null);

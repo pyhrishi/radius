@@ -34,6 +34,7 @@
 <link rel="modulepreload" href="js/area.js">
 <link rel="modulepreload" href="js/store.js">
 <link rel="modulepreload" href="js/explore.js">
+<link rel="modulepreload" href="js/extras.js">
 <link rel="modulepreload" href="js/worldcities.js">
 <link rel="modulepreload" href="js/weather.js">
 <link rel="modulepreload" href="js/plan.js">
@@ -71,7 +72,7 @@
 
   <main id="main" tabindex="-1">
     <section class="view" id="view-discover" data-view="discover" aria-label="Discover"></section>
-    <section class="view" id="view-map" data-view="map" aria-label="Map" hidden><div id="map" role="application" aria-label="Map of places around you. The cards below list the best ones."></div><div class="map-top" id="mapTop"></div><div class="map-cards" id="mapCards"></div><div class="map-loading" id="mapLoading" role="status" hidden><span class="spinner" aria-hidden="true"></span>Loading the map</div></section>
+    <section class="view" id="view-map" data-view="map" aria-label="Map" hidden><div id="map" role="application" aria-label="Map of places around you. The cards below list the best ones."></div><button class="map-area" id="mapArea" data-act="maparea" hidden>Show places in this view</button><div class="map-top" id="mapTop"></div><div class="map-cards" id="mapCards"></div><div class="map-loading" id="mapLoading" role="status" hidden><span class="spinner" aria-hidden="true"></span>Loading the map</div></section>
     <section class="view" id="view-explore" data-view="explore" aria-label="Explore" hidden></section>
     <section class="view" id="view-saved" data-view="saved" aria-label="Saved" hidden></section>
     <section class="view" id="view-been" data-view="been" aria-label="Been there" hidden></section>
