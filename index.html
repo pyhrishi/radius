@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<script>window.CLOUD_SYNC={"app":"radius","prefixes":["radius:saved","radius:done","radius:pref:"],"mount":{"before":".top-row [data-act=settings]","cls":"icon-btn"}}</script><script src="cloud-sync.js"></script>
+<script>window.CLOUD_SYNC={"app":"radius","prefixes":["radius:saved","radius:done","radius:pref:"],"mount":{"before":".top-row [data-act=settings]","cls":"icon-btn"}}</script><script src="cloud-sync.js" defer></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#14171a" media="(prefers-color-scheme: dark)">
@@ -24,9 +24,36 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Overpass:wght@600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+<link rel="dns-prefetch" href="https://overpass-api.de"><link rel="dns-prefetch" href="https://query.wikidata.org"><link rel="dns-prefetch" href="https://commons.wikimedia.org">
 <link rel="stylesheet" href="css/app.css">
+<!-- fonts must never block the first paint: the page shows in a system font and swaps when they arrive -->
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Overpass:wght@600;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<noscript><link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Overpass:wght@600;800&display=swap" rel="stylesheet"></noscript>
+<!-- the script files import each other; asking for them all at once saves a chain of round trips -->
+<link rel="modulepreload" href="js/main.js">
+<link rel="modulepreload" href="js/area.js">
+<link rel="modulepreload" href="js/store.js">
+<link rel="modulepreload" href="js/explore.js">
+<link rel="modulepreload" href="js/worldcities.js">
+<link rel="modulepreload" href="js/weather.js">
+<link rel="modulepreload" href="js/plan.js">
+<link rel="modulepreload" href="js/dial.js">
+<link rel="modulepreload" href="js/photos.js">
+<link rel="modulepreload" href="js/tiles.js">
+<link rel="modulepreload" href="js/icons.js">
+<link rel="modulepreload" href="js/smart.js">
+<link rel="modulepreload" href="js/links.js">
+<link rel="modulepreload" href="js/route.js">
+<link rel="modulepreload" href="js/near.js">
+<link rel="modulepreload" href="js/engine/geo.js">
+<link rel="modulepreload" href="js/engine/config.js">
+<link rel="modulepreload" href="js/engine/merge.js">
+<link rel="modulepreload" href="js/engine/band.js">
+<link rel="modulepreload" href="js/engine/score.js">
+<link rel="modulepreload" href="js/engine/drive.js">
+<link rel="modulepreload" href="js/engine/sources/osm.js">
+<link rel="modulepreload" href="js/engine/sources/wikidata.js">
+
 </head>
 <body>
 <a class="skip" href="#main">Skip to places</a>
@@ -64,7 +91,6 @@
 <div class="toast" id="toast" hidden></div>
 <div class="sr" id="live" aria-live="polite" aria-atomic="true"></div>
 
-<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

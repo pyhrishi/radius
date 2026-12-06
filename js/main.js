@@ -16,7 +16,7 @@ import { WORLD, REGIONS, flag, fold, localMatches, fromNominatim, usable } from 
 import { cuteIcon, cuteWeather } from './icons.js';
 import { wikipediaImages, commonsPhoto, cachedPhoto } from './photos.js';
 import { googleMapsUrl, googleEarthUrl, lookupArea } from './links.js';
-import { TRIPS, tripOf, taste, smartScore, reasonFor, forYou, dayGroups, badges } from './smart.js';
+import { TRIPS, tripOf, taste, smartScore, reasonFor, forYou, diversify, dayGroups, badges } from './smart.js';
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -127,6 +127,15 @@ function applyArea(a) {
   decorate();
 }
 
+// Saving the whole area on every scan update was the heaviest thing the scan did; once every 4 s is plenty, and the end always saves.
+let saveTimer = 0, savedAt = 0;
+function saveArea(now = false) {
+  clearTimeout(saveTimer);
+  const key = S.key, origin = S.origin;
+  const go = () => { if (key !== S.key || !S.places.length) return; savedAt = Date.now(); store.putArea(key, { v: AREA_V, places: slim(S.places), city: S.city, origin, savedAt: Date.now(), partial: S.building || S.gaps > 0 }); };
+  if (now || Date.now() - savedAt > 4000) go(); else saveTimer = setTimeout(go, 4000);
+}
+
 async function build(o) {
   S.building = true; S.abort = new AbortController(); S.scanError = null; S.gaps = 0;
   try { S.wake = await navigator.wakeLock?.request('screen'); } catch { /* not allowed: the scan still runs while the app stays open */ }
@@ -153,7 +162,7 @@ async function build(o) {
         if (st.phase === 'wikidata') wikipediaImages(st.places, fetchT).then(() => { if (!signal.aborted) renderAll(); });
         const now = Date.now();
         if (st.phase !== 'osm' || now - lastRender > 1500) { lastRender = now; renderAll(); }
-        store.putArea(S.key, { v: AREA_V, places: slim(st.places), city: st.city, origin: o, savedAt: Date.now(), partial: st.phase !== 'done' || (st.gaps || 0) > 0 });
+        saveArea(st.phase === 'done');
       },
     });
   } catch (e) { console.error(e); }
@@ -163,6 +172,7 @@ async function build(o) {
     S.scanError = lastErrors.length ? 'The map services did not answer. This usually means a weak connection or that the free service is busy.' : 'No places came back for this area.';
     store.deleteArea(S.key); renderAll(); return;
   }
+  saveArea(true);
   announce(`Found ${S.places.length} places within 300 km`, false);
   wikipediaImages(S.places, fetchT).then(() => renderAll());
   await loadSky(true);
@@ -642,7 +652,22 @@ function mapRanked() {
     : S.mapSpot ? S.places.filter(p => (S.cat === 'all' || p.cats.includes(S.cat)) && haversineKm(S.mapSpot, p) <= 20)
     : S.places.filter(passes);
   pool = pool.filter(p => p.lat != null && (!S.mapLayer || S.cat === 'all' || p.cats?.includes(S.cat)));
-  return pool.map(p => ({ p, s: smartScore(p, t, nowMonth) })).sort((a, b) => b.s - a.s).map(x => x.p);
+  const scored = pool.map(p => ({ p, s: smartScore(p, t, nowMonth) })).sort((a, b) => b.s - a.s);
+  // the cards under the map are the top of the list, mixed so they do not all sit on one hill; the rest follows in score order
+  const top = diversify(scored, 20, { perKind: 5 }), seen = new Set(top);
+  return [...top, ...scored.map(x => x.p).filter(p => !seen.has(p))];
+}
+
+// The map library (about 150 KB) is only fetched when the map is first opened, so the first screen never waits for it.
+let leafletLoad;
+function ensureLeaflet() {
+  if (window.L) return Promise.resolve();
+  leafletLoad ||= new Promise((ok, no) => {
+    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css'; document.head.append(css);
+    const js = document.createElement('script'); js.src = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js';
+    js.onload = ok; js.onerror = () => { leafletLoad = null; js.remove(); no(new Error('leaflet')); }; document.head.append(js);
+  });
+  return leafletLoad;
 }
 
 function renderMap() {
@@ -650,7 +675,10 @@ function renderMap() {
   if (!S.origin) { top.innerHTML = ''; cards.innerHTML = `<div class="map-msg">${emptyHtml('Where do you start from?', 'Pick a place or use your location, and the map fills with everything within 300 km.', true)}</div>`; return; }
   if (!window.L) {
     top.innerHTML = '';
-    cards.innerHTML = `<div class="map-msg">${errorHtml('The map did not load', 'The map library could not be downloaded. Check your connection, then try again. Everything is still in Discover.', 'reload', 'Try again')}</div>`;
+    cards.innerHTML = `<div class="map-msg"><div class="xp-skel" aria-busy="true" role="status"><span class="sr">Loading the map</span><i class="skel"></i><i class="skel"></i></div></div>`;
+    ensureLeaflet().then(() => renderMap(), () => {
+      cards.innerHTML = `<div class="map-msg">${errorHtml('The map did not load', 'The map library could not be downloaded. Check your connection, then try again. Everything is still in Discover.', 'reload', 'Try again')}</div>`;
+    });
     return;
   }
   const t = myTaste(), done = store.done();
@@ -1446,5 +1474,11 @@ matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => {
   else if (last?.mode === 'place') { S.mode = 'place'; S.placeName = last.label.replace(/^Around /, ''); setOrigin(last.origin, last.label); }
   else if (last?.origin) { S.mode = 'gps'; S.placeName = last.label.replace(/^Near /, ''); setOrigin(last.origin, last.label); locate({ quiet: true }); }
   else locate();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+    // a new version was installed in the background: the next open uses it; offer it now without interrupting
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !S.building) announce('Radius was updated. Close and reopen to use the new version.'); });
+  }
+  (window.requestIdleCallback || (f => setTimeout(f, 4000)))(() => ensureLeaflet().catch(() => {}));
 })();

@@ -31,14 +31,19 @@ export function taste(saved, done, skipped = {}) {
   return { cat, names, kinds, n, gemShare: n ? gems / n : 0, ready: n >= 2 };
 }
 
-/** One number for "how good a pick is this right now, for you". */
+/** How notable a place is on its own, 0 to 1: Wikipedia languages on a log scale (6 languages is about 0.45, 40 is about 0.9). */
+export const notability = p => Math.min(1, Math.log2(1 + (p.sitelinks || 0)) / Math.log2(1 + 60));
+
+/** One number for "how good a pick is this right now, for you". Notable, in season, fine weather, a photo, sure it exists, and not a long drive. */
 export function smartScore(p, t, month) {
   let s = (p.fits ? p.fits[month] * 0.35 : 0.15)
     + (p.verdict ? (p.verdict.ok ? 0.3 : -0.3) : 0)
     + (p.image ? 0.2 : 0)
-    + (1 - (p.fame ?? 0.5)) * 0.1
+    + notability(p) * 0.3
+    + (1 - (p.fame ?? 0.5)) * 0.05
     + ({ verified: 0.1, likely: 0.05 }[p.trust] || -0.15)
-    + (p.landmark ? 0.3 : 0);
+    + (p.landmark ? 0.3 : 0)
+    - Math.min(1, (p.driveMins ?? 0) / 300) * 0.12;
   if (t?.ready) {
     s += (t.cat[p.primary] || 0) * 0.45;
     if (t.gemShare > 0.5 && (p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known')) s += 0.1;
@@ -61,17 +66,32 @@ export function reasonFor(p, t) {
   return why[h % why.length];
 }
 
-/** Picks for you: not done, not saved, sure enough, at most 3 of a kind. */
+/**
+ * Pick n from scored places so the list is a good mix, not ten waterfalls on one hillside: each pick lowers the score of
+ * what is left that is the same kind (0.12 each) or within 8 km of it (0.2 each), and a kind never fills more than `perKind` slots.
+ * Greedy and exact enough for lists of ten; runs in O(n x pool) on the top of the pool only.
+ */
+export function diversify(scored, n, { perKind = 3, kindPenalty = 0.12, nearPenalty = 0.2, nearKm = 8, pool = 120 } = {}) {
+  const left = scored.slice(0, pool).map(x => ({ ...x })), out = [], kinds = {};
+  while (out.length < n && left.length) {
+    let best = -1;
+    for (let i = 0; i < left.length; i++) if ((kinds[left[i].p.primary] || 0) < perKind && (best < 0 || left[i].s > left[best].s)) best = i;
+    if (best < 0) break;
+    const [pick] = left.splice(best, 1);
+    out.push(pick.p); kinds[pick.p.primary] = (kinds[pick.p.primary] || 0) + 1;
+    for (const x of left) {
+      if (x.p.primary === pick.p.primary) x.s -= kindPenalty;
+      if (x.p.lat != null && pick.p.lat != null && haversineKm(x.p, pick.p) <= nearKm) x.s -= nearPenalty;
+    }
+  }
+  return out;
+}
+
+/** Picks for you: not done, not saved, sure enough, and a good mix of kinds and places. */
 export function forYou(places, t, done, saved, month, n = 10) {
   const pool = places.filter(p => !done[p.id] && !saved[p.id] && p.trust !== 'unconfirmed')
     .map(p => ({ p, s: smartScore(p, t, month) })).sort((a, b) => b.s - a.s);
-  const out = [], per = {};
-  for (const { p } of pool) {
-    if (out.length >= n) break;
-    if ((per[p.primary] || 0) >= 3) continue;
-    per[p.primary] = (per[p.primary] || 0) + 1; out.push(p);
-  }
-  return out;
+  return diversify(pool, n);
 }
 
 /** Saved places close enough to each other to fit in one day out (each within 35 km of the first). */
