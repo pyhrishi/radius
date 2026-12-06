@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCountries, parsePlaces, pickTop, placesQuery, countriesQuery, fetchCountry, runQuery, regionByCoord, PER_COUNTRY, THRESHOLDS } from './build-explore.mjs';
+import { parseCountries, parsePlaces, pickTop, placesQuery, detailsQuery, countriesQuery, fetchCountry, runQuery, regionByCoord, PER_COUNTRY, THRESHOLDS } from './build-explore.mjs';
 import { KINDS, CLASS_IDS, pickKind } from './explore-kinds.mjs';
 
 const lit = v => ({ value: String(v) });
@@ -56,30 +56,50 @@ test('pickTop: most languages first, same name within 3 km is one place, capped 
 test('queries: territories also take places located inside them; sovereign states only those of the country', () => {
   assert.match(placesQuery('Q16635', { territory: true }), /UNION[\s\S]*P131\+/);
   assert.doesNotMatch(placesQuery('Q142', {}), /P131/);
-  assert.match(placesQuery('Q142', { minLinks: 30 }), /FILTER\(\?links >= 30\)[\s\S]*ORDER BY DESC\(\?links\) LIMIT 900/);
+  assert.match(placesQuery('Q142', { minLinks: 30 }), /FILTER\(\?links >= 30\)[\s\S]*ORDER BY DESC\(\?links\) LIMIT 700/);
   assert.match(countriesQuery(), /P297/);
 });
 
+// A fake Wikidata: stage 1 (no labels) returns n places; stage 2 (VALUES ?item) returns a label for each id asked.
+const fake = (counts, log = []) => async q => {
+  if (/VALUES \?item \{/.test(q)) { const ids = [...q.matchAll(/wd:(Q\d+)/g)].map(m => m[1]); log.push('details'); return { results: { bindings: ids.map(id => ({ item: lit('http://www.wikidata.org/entity/' + id), itemLabel: lit('Place ' + id) })) } }; }
+  const t = +/links >= (\d+)/.exec(q)[1]; log.push(t); const n = counts.shift() ?? 0;
+  return { results: { bindings: Array.from({ length: n }, (_, i) => ({ item: lit('http://www.wikidata.org/entity/Q' + (1000 + i)), lat: lit(i / 10), lng: lit(i / 10), links: lit(100 - i / 10), cls: lit('http://www.wikidata.org/entity/Q12518') })) } };
+};
+const quick = { pause: async () => {}, pauseMs: 0 };
+
 test('fetchCountry: stops as soon as there are enough; loosens when there are too few', async () => {
-  const asked = [];
-  const many = n => ({ results: { bindings: Array.from({ length: n }, (_, i) => pb('Q' + i, 'Place ' + i, 100 - i, 'Q12518', { lat: i / 10, lng: i / 10 })) } });
-  const run = async q => { asked.push(+/links >= (\d+)/.exec(q)[1]); return many(asked.length === 1 ? 50 : 260); };
-  const r = await fetchCountry({ iso2: 'FR', q: 'Q142', sov: true }, run, { pause: async () => {}, pauseMs: 0 });
-  assert.deepEqual(asked, [30, 15]);
+  const log = [];
+  const r = await fetchCountry({ iso2: 'FR', q: 'Q142', sov: true }, fake([50, 260], log), quick);
+  assert.deepEqual(log.filter(x => typeof x === 'number'), [30, 15]);
   assert.equal(r.rows.length, PER_COUNTRY);
+  assert.equal(r.rows[0][1].startsWith('Place Q'), true);
+});
+
+test('details query drops countries and territories inside a sovereign state, but not for a territory page', () => {
+  assert.match(detailsQuery(['Q1', 'Q2'], { exclude: 'Q142' }), /FILTER NOT EXISTS \{ \?item wdt:P131\* \?t \. \?t wdt:P297 \?code \. FILTER\(\?t != wd:Q142\)/);
+  assert.doesNotMatch(detailsQuery(['Q1']), /NOT EXISTS/);
 });
 
 test('fetchCountry: a failing loose step keeps what the strict step found; a territory is asked once', async () => {
   let n = 0;
-  const run = async () => { if (n++ === 0) return { results: { bindings: [pb('Q1', 'Famous', 90, 'Q12518')] } }; throw new Error('timeout'); };
-  const r = await fetchCountry({ iso2: 'FR', q: 'Q142', sov: true }, run, { pause: async () => {}, pauseMs: 0 });
+  const base = fake([1]);
+  const run = async q => { if (/VALUES \?item/.test(q) || n++ === 0) return base(q); throw new Error('timeout'); };
+  const r = await fetchCountry({ iso2: 'FR', q: 'Q142', sov: true }, run, quick);
   assert.ok(r.ok); assert.equal(r.rows.length, 1);
-  let t = 0; await fetchCountry({ iso2: 'GU', q: 'Q16635', sov: false }, async () => (t++, { results: { bindings: [] } }), { pause: async () => {}, pauseMs: 0 });
-  assert.equal(t, 1);
+  const log = []; await fetchCountry({ iso2: 'GU', q: 'Q16635', sov: false }, fake([0], log), quick);
+  assert.deepEqual(log, [0]);
+});
+
+test('fetchCountry: when the first step fails, stricter steps still give the best known places', async () => {
+  const log = []; const base = fake([5], log);
+  const run = async q => { if (/links >= 30\)/.test(q)) throw new Error('HTTP 504'); return base(q); };
+  const r = await fetchCountry({ iso2: 'TR', q: 'Q43', sov: true }, run, quick);
+  assert.ok(r.ok); assert.equal(r.rows.length, 5);
 });
 
 test('fetchCountry: gives up (not ok) when even the strictest queries fail', async () => {
-  const r = await fetchCountry({ iso2: 'US', q: 'Q30', sov: true }, async () => { throw new Error('boom'); }, { pause: async () => {}, pauseMs: 0 });
+  const r = await fetchCountry({ iso2: 'US', q: 'Q30', sov: true }, async () => { throw new Error('boom'); }, quick);
   assert.equal(r.ok, false);
 });
 

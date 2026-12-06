@@ -39,19 +39,34 @@ export function countriesQuery() {
 }`;
 }
 
-/** Places of one country. Territories (not sovereign states) also take everything located inside them. */
-export function placesQuery(qid, { minLinks = 0, limit = 900, territory = false } = {}) {
+/**
+ * Stage 1, kept light on purpose: only the ids, coordinates, language counts and classes of a country's places.
+ * Labels, photos and article titles are joined in stage 2 for the few hundred places that matter; joining them here is what timed out.
+ * Territories (not sovereign states) also take everything located inside them.
+ */
+export function placesQuery(qid, { minLinks = 0, limit = 700, territory = false } = {}) {
   const where = territory ? `{ ?item wdt:P17 wd:${qid} } UNION { ?item wdt:P131+ wd:${qid} }` : `?item wdt:P17 wd:${qid} .`;
-  return `SELECT ?item ?itemLabel ?lat ?lng ?links ?cls ?image ?title WHERE {
+  return `SELECT ?item ?lat ?lng ?links ?cls WHERE {
   ${where}
   ?item wdt:P31 ?cls . VALUES ?cls { ${CLASS_IDS.map(c => 'wd:' + c).join(' ')} }
   ?item wikibase:sitelinks ?links . FILTER(?links >= ${minLinks})
   ?item wdt:P625 ?loc .
+  BIND(geof:latitude(?loc) AS ?lat) BIND(geof:longitude(?loc) AS ?lng)
+} ORDER BY DESC(?links) LIMIT ${limit}`;
+}
+
+/**
+ * Stage 2: name, photo and English article title for a short list of places. For a sovereign state, a place that is itself
+ * a country or territory (Reunion, Guam) or sits inside one (Tahiti) is left out: it belongs to that territory's own page.
+ */
+export function detailsQuery(ids, { exclude = '' } = {}) {
+  return `SELECT ?item ?itemLabel ?image ?title WHERE {
+  VALUES ?item { ${ids.map(i => 'wd:' + i).join(' ')} }
+  ${exclude ? `FILTER NOT EXISTS { ?item wdt:P131* ?t . ?t wdt:P297 ?code . FILTER(?t != wd:${exclude}) }` : ''}
   OPTIONAL { ?item wdt:P18 ?image . }
   OPTIONAL { ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . }
-  BIND(geof:latitude(?loc) AS ?lat) BIND(geof:longitude(?loc) AS ?lng)
   SERVICE wikibase:label { bd:serviceParam wikibase:language "en,mul" . }
-} ORDER BY DESC(?links) LIMIT ${limit}`;
+}`;
 }
 
 // ---------- reading answers ----------
@@ -141,29 +156,57 @@ export async function runQuery(query, fetchImpl = fetch, { retries = 3, pause = 
       const text = await res.text();
       try { return JSON.parse(text); } catch { throw new Error('cut-off answer'); }   // a timed-out query can return broken JSON
     } catch (e) {
-      if (attempt >= retries) throw e;
+      if (attempt >= retries || (e.status === 504 && attempt >= 1)) throw e;
       await pause(5000 * (attempt + 1));
     }
   }
 }
 
+/** Stage 1 and 2 together for one threshold: the places of a country with names, photos and titles, territories removed. */
+async function placesAt(c, t, run, pause, pauseMs) {
+  const first = (await run(placesQuery(c.q, { minLinks: t, territory: !c.sov }))).results?.bindings || [];
+  const bestLinks = new Map();
+  for (const b of first) { const id = b.item.value.split('/').pop(); bestLinks.set(id, Number(b.links?.value || 0)); }
+  const ids = [...bestLinks.entries()].sort((x, y) => y[1] - x[1]).slice(0, 360).map(x => x[0]);
+  const info = new Map();
+  for (let i = 0; i < ids.length; i += 120) {
+    await pause(pauseMs);
+    for (const b of (await run(detailsQuery(ids.slice(i, i + 120), { exclude: c.sov ? c.q : '' }))).results?.bindings || []) {
+      const id = b.item.value.split('/').pop(), o = info.get(id) || { label: b.itemLabel?.value, image: null, title: null };
+      if (b.image?.value && !o.image) o.image = b.image.value;
+      if (b.title?.value && !o.title) o.title = b.title.value;
+      info.set(id, o);
+    }
+  }
+  const joined = [];
+  for (const b of first) {
+    const o = info.get(b.item.value.split('/').pop()); if (!o) continue;
+    joined.push({ ...b, itemLabel: o.label ? { value: o.label } : undefined, image: o.image ? { value: o.image } : undefined, title: o.title ? { value: o.title } : undefined });
+  }
+  return pickTop(parsePlaces({ results: { bindings: joined } }));
+}
+
 /**
  * Up to PER_COUNTRY famous places of one country. Starts strict (places in 30+ languages) so big countries answer fast,
  * and loosens step by step until there are enough or nothing more exists. A step that fails keeps what the stricter steps found.
+ * If the very first step fails, stricter ones are tried (60, 100) so a heavy country still gets its best known places.
  */
 export async function fetchCountry(c, run, { pause = sleep, pauseMs = 1200, log = () => {} } = {}) {
   const steps = c.sov ? THRESHOLDS : [0];
   let best = [], answered = false;
   for (const t of steps) {
     try {
-      const rows = pickTop(parsePlaces(await run(placesQuery(c.q, { minLinks: t, territory: !c.sov }))));
+      const rows = await placesAt(c, t, run, pause, pauseMs);
       answered = true; if (rows.length >= best.length) best = rows;
       log(`${c.iso2} >=${t}: ${rows.length}`);
       if (rows.length >= PER_COUNTRY) break;
     } catch (e) {
       log(`${c.iso2} >=${t} failed: ${e.message}`);
-      if (!answered) {   // even the strictest step failed: one try with a much stricter one before giving up
-        try { best = pickTop(parsePlaces(await run(placesQuery(c.q, { minLinks: Math.max(60, t * 3), territory: !c.sov })))); answered = true; } catch { return { ok: false, rows: [] }; }
+      if (!answered) {
+        for (const stricter of [60, 100, 160]) {
+          try { best = await placesAt(c, stricter, run, pause, pauseMs); answered = true; log(`${c.iso2} >=${stricter}: ${best.length}`); break; } catch (e2) { log(`${c.iso2} >=${stricter} failed: ${e2.message}`); }
+        }
+        if (!answered) return { ok: false, rows: [] };
       }
       break;
     }
