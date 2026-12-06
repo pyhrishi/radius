@@ -21,7 +21,9 @@ const OUT = join(ROOT, 'explore');
 const ENDPOINT = 'https://query.wikidata.org/sparql';
 const UA = 'RadiusExplore/1.0 (https://github.com/pyhrishi/radius; monthly build of famous places per country)';
 export const PER_COUNTRY = 200;
-export const THRESHOLDS = [30, 15, 7, 3, 1, 0];   // minimum Wikipedia languages, strictest first
+export const MIN_LINKS = 6;       // a place needs articles in this many languages to be considered
+export const BOX_LIMIT = 6000;
+export const BOX_SIZE = 10, MIN_BOX = 1.25;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ---------- queries ----------
@@ -40,33 +42,46 @@ export function countriesQuery() {
 }
 
 /**
- * Stage 1, kept light on purpose: only the ids, coordinates, language counts and classes of a country's places.
- * Labels, photos and article titles are joined in stage 2 for the few hundred places that matter; joining them here is what timed out.
- * Territories (not sovereign states) also take everything located inside them.
+ * One box of the world sweep: every place of the wanted kinds inside a lat/lng box that is in MIN_LINKS or more languages.
+ * Box queries use Wikidata's geo index, which is what keeps them fast; asking per country (by P17) timed out on big countries.
  */
-export function placesQuery(qid, { minLinks = 0, limit = 700, territory = false } = {}) {
-  const where = territory ? `{ ?item wdt:P17 wd:${qid} } UNION { ?item wdt:P131+ wd:${qid} }` : `?item wdt:P17 wd:${qid} .`;
-  return `SELECT ?item ?lat ?lng ?links ?cls WHERE {
-  ${where}
+export function boxQuery(sw, ne, minLinks = MIN_LINKS, limit = BOX_LIMIT) {
+  return `SELECT ?item ?itemLabel ?lat ?lng ?links ?cls ?image ?title WHERE {
+  SERVICE wikibase:box { ?item wdt:P625 ?loc . bd:serviceParam wikibase:cornerSouthWest "Point(${sw.lng} ${sw.lat})"^^geo:wktLiteral . bd:serviceParam wikibase:cornerNorthEast "Point(${ne.lng} ${ne.lat})"^^geo:wktLiteral . }
   ?item wdt:P31 ?cls . VALUES ?cls { ${CLASS_IDS.map(c => 'wd:' + c).join(' ')} }
   ?item wikibase:sitelinks ?links . FILTER(?links >= ${minLinks})
-  ?item wdt:P625 ?loc .
+  OPTIONAL { ?item wdt:P18 ?image . }
+  OPTIONAL { ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . }
   BIND(geof:latitude(?loc) AS ?lat) BIND(geof:longitude(?loc) AS ?lng)
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "en,mul" . }
 } ORDER BY DESC(?links) LIMIT ${limit}`;
 }
 
-/**
- * Stage 2: name, photo and English article title for a short list of places. For a sovereign state, a place that is itself
- * a country or territory (Reunion, Guam) or sits inside one (Tahiti) is left out: it belongs to that territory's own page.
- */
-export function detailsQuery(ids, { exclude = '' } = {}) {
-  return `SELECT ?item ?itemLabel ?image ?title WHERE {
+/** Which country each place is in: its P17 country, or the territory (Reunion, Guam, Tahiti) it sits inside. Cheap: a lookup by id. */
+export function countryQuery(ids) {
+  return `SELECT ?item ?iso ?tiso WHERE {
   VALUES ?item { ${ids.map(i => 'wd:' + i).join(' ')} }
-  ${exclude ? `FILTER NOT EXISTS { ?item wdt:P131* ?t . ?t wdt:P297 ?code . FILTER(?t != wd:${exclude}) }` : ''}
-  OPTIONAL { ?item wdt:P18 ?image . }
-  OPTIONAL { ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . }
-  SERVICE wikibase:label { bd:serviceParam wikibase:language "en,mul" . }
+  ?item wdt:P17 ?c . ?c wdt:P297 ?iso .
+  OPTIONAL { ?item wdt:P131* ?t . ?t wdt:P297 ?tiso . }
 }`;
+}
+
+/** id -> ISO code. A territory the place sits inside wins over the sovereign state that claims it. */
+export function parseCountryMap(json) {
+  const by = new Map();
+  for (const b of json.results?.bindings || []) {
+    const id = b.item.value.split('/').pop(), o = by.get(id) || { sov: new Set(), terr: new Set() };
+    if (b.iso?.value) o.sov.add(b.iso.value);
+    if (b.tiso?.value) o.terr.add(b.tiso.value);
+    by.set(id, o);
+  }
+  const out = new Map();
+  for (const [id, o] of by) {
+    const inside = [...o.terr].filter(t => !o.sov.has(t)).sort();
+    const iso = inside[0] || [...o.sov].sort()[0];
+    if (iso) out.set(id, iso);
+  }
+  return out;
 }
 
 // ---------- reading answers ----------
@@ -162,57 +177,74 @@ export async function runQuery(query, fetchImpl = fetch, { retries = 3, pause = 
   }
 }
 
-/** Stage 1 and 2 together for one threshold: the places of a country with names, photos and titles, territories removed. */
-async function placesAt(c, t, run, pause, pauseMs) {
-  const first = (await run(placesQuery(c.q, { minLinks: t, territory: !c.sov }))).results?.bindings || [];
-  const bestLinks = new Map();
-  for (const b of first) { const id = b.item.value.split('/').pop(); bestLinks.set(id, Number(b.links?.value || 0)); }
-  const ids = [...bestLinks.entries()].sort((x, y) => y[1] - x[1]).slice(0, 360).map(x => x[0]);
-  const info = new Map();
-  for (let i = 0; i < ids.length; i += 120) {
-    await pause(pauseMs);
-    for (const b of (await run(detailsQuery(ids.slice(i, i + 120), { exclude: c.sov ? c.q : '' }))).results?.bindings || []) {
-      const id = b.item.value.split('/').pop(), o = info.get(id) || { label: b.itemLabel?.value, image: null, title: null };
-      if (b.image?.value && !o.image) o.image = b.image.value;
-      if (b.title?.value && !o.title) o.title = b.title.value;
-      info.set(id, o);
-    }
-  }
-  const joined = [];
-  for (const b of first) {
-    const o = info.get(b.item.value.split('/').pop()); if (!o) continue;
-    joined.push({ ...b, itemLabel: o.label ? { value: o.label } : undefined, image: o.image ? { value: o.image } : undefined, title: o.title ? { value: o.title } : undefined });
-  }
-  return pickTop(parsePlaces({ results: { bindings: joined } }));
-}
+const boxKey = (s, w, size) => `${s},${w},${size}`;
 
 /**
- * Up to PER_COUNTRY famous places of one country. Starts strict (places in 30+ languages) so big countries answer fast,
- * and loosens step by step until there are enough or nothing more exists. A step that fails keeps what the stricter steps found.
- * If the very first step fails, stricter ones are tried (60, 100) so a heavy country still gets its best known places.
+ * Sweep one box into state.rows. A box that times out, or that fills the row limit (so the best-known places could be cut off),
+ * is split in four and each part asked for separately. Returns false if some part could not be read at all.
  */
-export async function fetchCountry(c, run, { pause = sleep, pauseMs = 1200, log = () => {} } = {}) {
-  const steps = c.sov ? THRESHOLDS : [0];
-  let best = [], answered = false;
-  for (const t of steps) {
-    try {
-      const rows = await placesAt(c, t, run, pause, pauseMs);
-      answered = true; if (rows.length >= best.length) best = rows;
-      log(`${c.iso2} >=${t}: ${rows.length}`);
-      if (rows.length >= PER_COUNTRY) break;
-    } catch (e) {
-      log(`${c.iso2} >=${t} failed: ${e.message}`);
-      if (!answered) {
-        for (const stricter of [60, 100, 160]) {
-          try { best = await placesAt(c, stricter, run, pause, pauseMs); answered = true; log(`${c.iso2} >=${stricter}: ${best.length}`); break; } catch (e2) { log(`${c.iso2} >=${stricter} failed: ${e2.message}`); }
-        }
-        if (!answered) return { ok: false, rows: [] };
-      }
-      break;
-    }
+export async function sweepBox(s, w, size, run, state, { pause = sleep, pauseMs = 1200, log = () => {} } = {}) {
+  if (state.done[boxKey(s, w, size)]) return true;
+  let json = null, err = null;
+  try { json = await run(boxQuery({ lat: s, lng: w }, { lat: s + size, lng: w + size })); } catch (e) { err = e; }
+  const n = json?.results?.bindings?.length ?? 0;
+  if (json && n < BOX_LIMIT) {
+    for (const r of parsePlaces(json)) state.rows[r[0]] = r;
+    state.done[boxKey(s, w, size)] = 1;
+    if (n) log(`box ${s},${w} ${size}°: ${n}`);
+    return true;
+  }
+  if (size / 2 < MIN_BOX) {
+    if (json) for (const r of parsePlaces(json)) state.rows[r[0]] = r;   // full but cannot be split further: keep what came
+    else { state.failed.push(boxKey(s, w, size)); log(`box ${s},${w} ${size}° failed for good: ${err?.message}`); }
+    state.done[boxKey(s, w, size)] = 1;
+    return !!json;
+  }
+  log(`box ${s},${w} ${size}° ${err ? err.message : 'full'}, splitting`);
+  const h = size / 2; let ok = true;
+  for (const [a, b] of [[s, w], [s, w + h], [s + h, w], [s + h, w + h]]) {
+    await pause(pauseMs);
+    ok = (await sweepBox(a, b, h, run, state, { pause, pauseMs, log })) && ok;
+  }
+  state.done[boxKey(s, w, size)] = 1;
+  return ok;
+}
+
+/** Look up the country of every place that has none yet, 150 ids per query. */
+export async function assignCountries(state, run, { pause = sleep, pauseMs = 1200, log = () => {}, stop = () => false } = {}) {
+  const todo = Object.values(state.rows).filter(r => !(r[0] in state.map)).sort((a, b) => b[4] - a[4]).map(r => r[0]);
+  let n = 0;
+  for (let i = 0; i < todo.length; i += 150) {
+    if (stop()) { log('time budget used up while assigning countries'); return false; }
+    const ids = todo.slice(i, i + 150);
+    try { for (const [id, iso] of parseCountryMap(await run(countryQuery(ids)))) { state.map[id] = iso; n++; } for (const id of ids) if (!(id in state.map)) state.map[id] = ''; }
+    catch (e) { log(`country lookup failed: ${e.message}`); }
     await pause(pauseMs);
   }
-  return { ok: answered, rows: best };
+  log(`countries assigned for ${n} places`);
+  return true;
+}
+
+/** A country is only published once the sweep has covered it: its centre and the ground 10 degrees around it. */
+export function covered(c, done) {
+  if (c.lat == null) return false;
+  for (const [dy, dx] of [[0, 0], [10, 0], [-10, 0], [0, 10], [0, -10], [10, 10], [-10, -10], [10, -10], [-10, 10]]) {
+    const lat = Math.max(-89, Math.min(89, c.lat + dy)), lng = ((c.lng + dx + 540) % 360) - 180;
+    if (!done[boxKey(Math.floor(lat / BOX_SIZE) * BOX_SIZE, Math.floor(lng / BOX_SIZE) * BOX_SIZE, BOX_SIZE)]) return false;
+  }
+  return true;
+}
+
+/** Group the places by country, keep the most famous 200 of each, and write the files of every covered country. */
+export function finalize(countries, state, { write = writeCountry, force = false } = {}) {
+  const by = new Map();
+  for (const r of Object.values(state.rows)) { const iso = state.map[r[0]]; if (iso) (by.get(iso) || by.set(iso, []).get(iso)).push(r); }
+  let n = 0;
+  for (const c of countries) {
+    const rows = by.get(c.iso2); if (!rows?.length || !(force || covered(c, state.done))) continue;
+    write(c, pickTop(rows)); n++;
+  }
+  return n;
 }
 
 // ---------- files ----------
@@ -236,30 +268,39 @@ export function writeIndex(countries, now = new Date()) {
 
 // ---------- run ----------
 
+const STATE_FILE = join(OUT, '_work', 'state.json');
+const loadState = () => { try { return JSON.parse(readFileSync(STATE_FILE, 'utf8')); } catch { return { v: 1, done: {}, failed: [], rows: {}, map: {} }; } };
+const saveState = st => { mkdirSync(dirname(STATE_FILE), { recursive: true }); writeFileSync(STATE_FILE, JSON.stringify(st)); };
+
 async function main() {
   const args = Object.fromEntries(process.argv.slice(2).reduce((a, v, i, all) => (v.startsWith('--') ? [...a, [v.slice(2), v === '--force' ? '1' : all[i + 1]]] : a), []));
-  const budgetMs = Number(args['budget-min'] || 300) * 60000, refreshDays = Number(args['refresh-days'] || 120), started = Date.now();
-  const only = args.only ? new Set(args.only.split(',').map(s => s.trim().toUpperCase())) : null;
+  const budgetMs = Number(args['budget-min'] || 300) * 60000, started = Date.now(), pauseMs = Number(args['pause-ms'] ?? 1200);
   const log = m => console.log(`[${Math.round((Date.now() - started) / 1000)}s] ${m}`);
+  const state = loadState(), out = () => Date.now() - started > budgetMs;
   mkdirSync(OUT, { recursive: true });
 
   log('listing countries and territories');
   const countries = parseCountries(await runQuery(countriesQuery()));
-  log(`${countries.length} countries and territories`);
-  let done = 0, failed = [];
-  for (const c of countries) {
-    if (only && !only.has(c.iso2)) continue;
-    const prev = readBuilt(c.iso2);
-    if (prev && !args.force && (Date.now() - Date.parse(prev.built)) / 864e5 < refreshDays) continue;
-    if (Date.now() - started > budgetMs) { log('time budget used up; the next run continues here'); break; }
-    const r = await fetchCountry(c, runQuery, { log });
-    if (!r.ok) { failed.push(c.iso2); continue; }
-    if (r.rows.length) writeCountry(c, r.rows);
-    done++; if (done % 5 === 0) writeIndex(countries);
-    await sleep(Number(args['pause-ms'] ?? 1200));
+  log(`${countries.length} countries and territories; ${Object.keys(state.rows).length} places so far`);
+
+  // 1. sweep the world in boxes (roughly 70% of the time; the rest goes to country lookups)
+  const sweepUntil = () => Date.now() - started > budgetMs * 0.7;
+  let sweptAll = true, count = 0;
+  for (let s = -60; s < 80 && sweptAll; s += BOX_SIZE) for (let w = -180; w < 180; w += BOX_SIZE) {
+    if (state.done[boxKey(s, w, BOX_SIZE)]) continue;
+    if (sweepUntil()) { sweptAll = false; log('sweep paused; the next run continues here'); break; }
+    await sweepBox(s, w, BOX_SIZE, runQuery, state, { log, pauseMs });
+    await sleep(pauseMs);
+    if (++count % 15 === 0) saveState(state);
   }
-  const n = writeIndex(countries);
-  log(`done: ${done} built this run, ${n} countries in the index${failed.length ? `, failed: ${failed.join(' ')}` : ''}`);
+  saveState(state);
+
+  // 2. country of each place, 3. files
+  await assignCountries(state, runQuery, { log, pauseMs, stop: out });
+  saveState(state);
+  const n = finalize(countries, state, { force: !!args.all });
+  const listed = writeIndex(countries);
+  log(`done: ${n} countries written, ${listed} in the index, ${Object.keys(state.rows).length} places, ${state.failed.length} unreadable boxes${sweptAll ? ', sweep complete' : ''}`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main().catch(e => { console.error(e); process.exit(1); });
