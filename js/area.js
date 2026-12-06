@@ -21,6 +21,24 @@ export const CAT_NAME = Object.fromEntries(CATEGORIES.map(c => [c.id, c.name]));
 // OpenStreetMap has many places whose "name" is just their kind ("Viewpoint", "Waterfall"): not findable, so not shown.
 const GENERIC = /^(the )?(view ?point|view|waterfalls?|falls|temple|lake|dam|peak|hill|hills|fort|ruins?|cave|church|mosque|reservoir|park|attraction|picnic (spot|site|area)|sun(set|rise) point|camp ?site|campsite|museum|shrine|monument|tank|pond|rock|cliff|spring|beach|summit|top|tower|statue|garden|unnamed|no name|[0-9 .-]+)$/i;
 
+/**
+ * One place from Explore, made ready like a scanned place but without the 300 km band: it can be anywhere in the world.
+ * Explore places are famous by definition, so they are labelled "classic".
+ */
+export function prepareFar(merged, origin) {
+  const p = { ...merged };
+  const has = origin && Number.isFinite(origin.lat);
+  p.crowKm = has ? Math.round(haversineKm(origin, p) * 10) / 10 : null;
+  p.driveMins = has ? estimateMins(p.crowKm) : null;
+  p.bearing = has ? Math.round(bearingDeg(origin, p)) : 0;
+  p.dir = DIRS[Math.round(p.bearing / 45) % 8];
+  Object.assign(p, categorise(p));
+  const t = trust(p); p.trust = t.trust; p.trustWhy = t.why;
+  p.id = p.wikidata || p.refs[0].src + ':' + p.refs[0].id;
+  p.fame = 1; p.gemLabel = 'classic'; p.far = !has || p.crowKm > 600;
+  return p;
+}
+
 /** fetch with a time limit, so one slow server can't stall the scan */
 export function fetchT(url, init = {}, ms = 30000) {
   const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);

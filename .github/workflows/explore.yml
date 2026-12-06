@@ -1,0 +1,52 @@
+name: Build Explore data
+
+# For every country and territory (ISO 3166-1, about 250): up to 200 of its most famous places, from Wikidata.
+# Resumable: a run builds what is missing or older than 120 days and the next run continues. Refreshes monthly.
+on:
+  push:                       # ONE-TIME: pushing this file starts the first build. Remove this block afterwards.
+    paths: ['.github/workflows/explore.yml']
+  schedule:
+    - cron: '41 20 1 * *'     # 1st of each month, 20:41 UTC
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'Only these ISO codes, e.g. FR,IN,JP (blank = everything not built yet)'
+        required: false
+        default: ''
+      force:
+        description: 'Rebuild even if fresh (type yes)'
+        required: false
+        default: ''
+      budget_min:
+        description: 'Stop after this many minutes'
+        required: false
+        default: '300'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: explore
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build Explore data
+        run: node tools/build-explore.mjs ${{ github.event.inputs.only && format('--only {0}', github.event.inputs.only) || '' }} ${{ github.event.inputs.force == 'yes' && '--force' || '' }} --budget-min ${{ github.event.inputs.budget_min || '300' }}
+      - name: Commit data
+        if: always()
+        run: |
+          git config user.name "radius-explore-bot"
+          git config user.email "radius-explore-bot@users.noreply.github.com"
+          git add explore
+          git diff --cached --quiet && echo "No changes" && exit 0
+          git commit -m "Explore data: $(date -u +%Y-%m-%d)"
+          git pull --rebase --autostash
+          git push

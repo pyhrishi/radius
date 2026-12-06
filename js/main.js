@@ -1,5 +1,7 @@
 // Radius: things worth doing within 300 km of wherever you are.
-import { buildAreaLive, CAT_NAME } from './area.js';
+import { mergeCandidates } from './engine/merge.js';
+import { buildAreaLive, CAT_NAME, prepareFar } from './area.js';
+import { loadIndex, loadCountry, exploreHtml, countryHtml, countryRowsHtml, filterCountries, matchingRows, placeRowsHtml, rowToCandidate, PAGE } from './explore.js';
 import { areaKey, haversineKm, bearingDeg, offset } from './engine/geo.js';
 import { estimateMins } from './engine/drive.js';
 import { CATEGORIES } from './engine/config.js';
@@ -776,8 +778,9 @@ function onCardsScroll(e) {
 }
 
 // ---------- sheets (dialogs) ----------
-function openSheet(html, labelId) {
+function openSheet(html, labelId, edge = 'bottom') {
   const sh = $('#sheet');
+  sh.classList.toggle('sheet-top', edge === 'top');
   if (sh.hidden) S.lastFocus = document.activeElement;
   sh.innerHTML = `<button class="close" data-act="close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>${html}`;
   if (labelId) sh.setAttribute('aria-labelledby', labelId); else sh.removeAttribute('aria-labelledby');
@@ -849,7 +852,8 @@ async function openPlace(id) {
     </div>
     <div class="pad">
       <div class="glance" role="list" aria-label="At a glance">
-        <div role="listitem"><b>${fmtMins(p.driveMins)}</b><span>drive, ${Math.round(p.crowKm)} km ${esc(DIRWORD[p.dir] || p.dir)}</span></div>
+        ${p.far ? `<div role="listitem"><b>${p.crowKm != null ? Math.round(p.crowKm).toLocaleString('en-US') + ' km' : '—'}</b><span>${p.crowKm != null ? `from you, ${esc(DIRWORD[p.dir] || p.dir)}` : 'set where you start to see'}</span></div>`
+          : `<div role="listitem"><b>${fmtMins(p.driveMins)}</b><span>drive, ${Math.round(p.crowKm)} km ${esc(DIRWORD[p.dir] || p.dir)}</span></div>`}
         <div role="listitem"><b>${fmt(stayFor(p))}</b><span>usual time there</span></div>
         <div role="listitem"><b>${p.best?.length ? esc(monthRange(p.best)) : '—'}</b><span>best months</span></div>
         <div role="listitem"><b>${esc(FAME[p.gemLabel] || '')}</b><span>${p.landmark ? `${esc(p.landmark)} is known for it` : 'A place to explore'}</span></div>
@@ -870,7 +874,7 @@ async function openPlace(id) {
         <p class="small" style="display:flex;gap:8px;align-items:center;margin-top:10px"><span class="trust-dot t-${p.trust}" aria-hidden="true"></span><span class="muted">${esc(p.trustWhy || '')}</span></p>
       </div>
 
-      ${(() => { const pair = S.origin ? suggestStops(tripOrigin(), p, S.places, { done: store.done() }).slice(0, 3) : [];
+      ${(() => { const pair = S.origin && !p.far ? suggestStops(tripOrigin(), p, S.places, { done: store.done() }).slice(0, 3) : [];
         return pair.length ? `<div class="block"><h3>Pair it with</h3><p class="small muted">Close enough to see on the same day.</p><ul class="trip-sug">${pair.map(c => `<li><span class="tthumb sm">${media(c.p, photo(c.p, 120), 80)}</span>
           <button class="tc-txt linkish" data-open="${esc(c.p.id)}"><b>${esc(c.p.name)}</b><span>${esc(CAT_NAME[c.p.primary])} · ${esc(c.why)}</span></button></li>`).join('')}</ul></div>` : ''; })()}
       <div class="block" id="pl-food"><h3>Food nearby</h3><span class="skel skel-line w70"></span></div>
@@ -1145,7 +1149,7 @@ function askPlace(msg) {
       </div>
       ${S.origin && !S.building ? `<button class="quiet-link" data-act="rescan">Scan ${esc(here)} again for the latest places</button>` : ''}
     </div>
-  </div>`, 'where-title');
+  </div>`, 'where-title', 'top');
 }
 
 let searchTimer, searchSeq = 0;
@@ -1264,11 +1268,49 @@ async function hardRefresh() {
 const reduced = () => document.documentElement.dataset.motion === 'reduce' || matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ---------- events ----------
+// ---------- Explore: every country and territory, and its most famous places ----------
+S.ex = { region: 'All', q: '', iso: null, group: 'all', q2: '', shown: PAGE, idx: null, data: null };
+const SKEL = n => '<div class="xp-skel" aria-busy="true" role="status"><span class="sr">Loading</span>' + '<i class="skel"></i>'.repeat(n) + '</div>';
+const exFail = (v, msg) => { v.innerHTML = `<h1 class="title">Explore</h1><p class="lede">${esc(msg)}</p><button class="btn" data-act="exretry">Try again</button>`; };
+
+async function renderExplore() {
+  const v = $('#view-explore'), ex = S.ex;
+  if (!ex.idx) {
+    v.innerHTML = `<h1 class="title">Explore</h1>${SKEL(8)}`;
+    ex.idx = await loadIndex(fetchT);
+    if (S.view !== 'explore') return;
+    if (!ex.idx) return exFail(v, 'The country list did not load. It is built in the background and may not be ready yet, or you may be offline.');
+  }
+  if (ex.iso) return renderCountry();
+  v.innerHTML = exploreHtml(ex.idx, ex);
+}
+async function renderCountry() {
+  const v = $('#view-explore'), ex = S.ex, c = ex.idx.countries.find(x => x.c === ex.iso);
+  if (!c) { ex.iso = null; return renderExplore(); }
+  const have = ex.data?.c === c.c;
+  v.innerHTML = countryHtml(ex.idx, c, have ? ex.data : null, ex, S.origin);
+  if (!have) {
+    const d = await loadCountry(c.c, fetchT);
+    if (ex.iso !== c.c || S.view !== 'explore') return;
+    if (!d) { v.querySelector('.xp-skel')?.replaceWith(Object.assign(document.createElement('p'), { className: 'lede', textContent: `The places for ${c.n} did not load. Check your connection.` })); return; }
+    ex.data = d; v.innerHTML = countryHtml(ex.idx, c, d, ex, S.origin);
+  }
+  $('#ex-title')?.focus({ preventScroll: true });
+}
+function openExplorePlace(qid) {
+  const row = S.ex.data?.p.find(r => r[0] === qid); if (!row) return;
+  const merged = mergeCandidates([rowToCandidate(row, S.ex.idx.kinds)])[0];
+  const p = prepareFar(merged, S.origin);
+  if (!S.places.some(x => x.id === p.id)) S.extra.set(p.id, liven(p));
+  openPlace(p.id);
+}
+
 function setView(v) {
   S.view = v;
   document.querySelectorAll('.tab').forEach(b => { if (b.dataset.tab === v) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   document.querySelectorAll('.view').forEach(x => { x.hidden = x.dataset.view !== v; });
   renderAll();
+  if (v === 'explore') renderExplore();
 }
 
 document.addEventListener('click', e => {
@@ -1278,10 +1320,17 @@ document.addEventListener('click', e => {
     if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every drive time' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
     return;
   }
-  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx]');
+  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exregion],[data-exgroup],[data-exmore],[data-explace]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
   if (d.tab) return setView(d.tab);
+  if (d.excountry) { Object.assign(S.ex, { iso: d.excountry, group: 'all', q2: '', shown: PAGE, data: null }); window.scrollTo(0, 0); return renderCountry(); }
+  if (d.exregion) { S.ex.region = d.exregion; return renderExplore(); }
+  if (d.exgroup) { S.ex.group = d.exgroup; S.ex.shown = PAGE; return renderCountry(); }
+  if (d.exmore) { S.ex.shown += PAGE; $('#ex-places').innerHTML = placeRowsHtml(matchingRows(S.ex.data, S.ex.idx.kinds, S.ex), S.ex.idx.kinds, S.origin, S.ex.shown); return; }
+  if (d.explace) return openExplorePlace(d.explace);
+  if (d.act === 'exback') { S.ex.iso = null; window.scrollTo(0, 0); return renderExplore(); }
+  if (d.act === 'exretry') return renderExplore();
   if (d.see) {
     const c = COLLECTIONS.find(x => x.id === d.see); if (!c) return;
     Object.assign(S, { cat: 'all', band: 'all', lesser: false, inSeason: false, dry: false, sort: 'near', shown: 30 }, c.see);
@@ -1367,7 +1416,13 @@ document.addEventListener('click', e => {
   if (d.act === 'clear') { store.clearAreas().then(() => announce('Saved areas cleared')); }
 });
 document.addEventListener('change', e => { if (e.target.dataset.sort) { S.sort = e.target.value; S.shown = 30; renderAll(); } });
-document.addEventListener('input', e => { if (e.target.id === 'q') search(e.target.value); });
+document.addEventListener('input', e => {
+  if (e.target.id === 'q') search(e.target.value);
+  if (e.target.id === 'exq') { S.ex.q = e.target.value; const list = filterCountries(S.ex.idx, S.ex); $('#ex-list').innerHTML = countryRowsHtml(list); $('#ex-count').textContent = `${list.length} countries and territories`; }
+  if (e.target.id === 'exq2') { S.ex.q2 = e.target.value; S.ex.shown = PAGE; $('#ex-places').innerHTML = placeRowsHtml(matchingRows(S.ex.data, S.ex.idx.kinds, S.ex), S.ex.idx.kinds, S.origin, S.ex.shown); }
+});
+// a photo that does not load is simply left out of its row
+document.addEventListener('error', e => { if (e.target?.matches?.('img.xp-thumb')) e.target.remove(); }, true);
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'q') { e.preventDefault(); document.querySelector('#results .hit')?.click(); } });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeSheet();
