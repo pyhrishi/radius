@@ -729,14 +729,58 @@ function mapRanked() {
 
 // The map library (about 150 KB) is only fetched when the map is first opened, so the first screen never waits for it.
 let leafletLoad;
+const loadScript = src => new Promise((ok, no) => { const j = document.createElement('script'); j.src = src; j.onload = ok; j.onerror = () => { j.remove(); no(new Error(src)); }; document.head.append(j); });
 function ensureLeaflet() {
   if (window.L) return Promise.resolve();
   leafletLoad ||= new Promise((ok, no) => {
     const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css'; document.head.append(css);
     const js = document.createElement('script'); js.src = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js';
-    js.onload = ok; js.onerror = () => { leafletLoad = null; js.remove(); no(new Error('leaflet')); }; document.head.append(js);
+    // OpenFreeMap's vector map (MapLibre) is loaded beside Leaflet. It is optional: if it cannot load, the plain OpenStreetMap tiles are used.
+    js.onload = () => { vectorLoad().then(ok, ok); }; js.onerror = () => { leafletLoad = null; js.remove(); no(new Error('leaflet')); }; document.head.append(js);
   });
   return leafletLoad;
+}
+let vecLoad;
+function vectorLoad() {
+  vecLoad ||= (async () => {
+    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.css'; document.head.append(css);
+    await loadScript('https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.js');
+    await loadScript('https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js');
+  })().catch(() => {});
+  return vecLoad;
+}
+const OFM_STYLE = 'https://tiles.openfreemap.org/styles/positron';
+const OFM_ATTR = '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
+const OSM_ATTR = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+function hasWebGL() { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; } }
+
+/**
+ * The base map: OpenFreeMap vector tiles (free, no key, OpenStreetMap data) drawn by MapLibre inside Leaflet, so every pin, ring and
+ * popup stays plain Leaflet. If the vector map cannot start (no WebGL, blocked, style down) it falls back to the OpenStreetMap
+ * raster tiles. The dark look is the same grey style, inverted. Returns the layer; onLoad fires once something is on screen.
+ */
+function addBaseMap(map, { maxZoom = 18, onLoad } = {}) {
+  const dark = theme() !== 'light';
+  map.setMaxZoom(maxZoom);
+  if (!map._loaded) { map.once('load', () => addBaseMap(map, { maxZoom, onLoad })); return null; } // MapLibre needs a centre first
+  const raster = () => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, className: 'osm-tiles', attribution: OSM_ATTR }).addTo(map);
+  if (!(window.maplibregl && L.maplibreGL && hasWebGL())) {
+    const r = raster(); r.on('load', () => onLoad?.()); return r;
+  }
+  let layer = L.maplibreGL({ style: OFM_STYLE, attribution: OFM_ATTR }).addTo(map), shown = false, fell = false;
+  layer.getContainer()?.classList.toggle('vec-dark', dark);
+  const gl = layer.getMaplibreMap();
+  const done = () => { if (!shown) { shown = true; onLoad?.(); } };
+  const fallBack = () => {
+    if (fell || shown) return; fell = true;
+    try { layer.remove(); } catch {}
+    layer = raster(); layer.on('load', () => onLoad?.()); out.layer = layer;
+  };
+  gl?.once('load', done);
+  gl?.on('error', e => { if (!gl.isStyleLoaded?.() && !shown) fallBack(); });
+  setTimeout(() => { if (!shown && !gl?.isStyleLoaded?.()) fallBack(); }, 8000);
+  const out = { layer, remove() { try { out.layer.remove(); } catch {} } };
+  return new Proxy(out, { get: (t, k) => k in t ? t[k] : t.layer[k] });
 }
 
 function renderMap() {
@@ -792,22 +836,9 @@ function renderMap() {
     cards.addEventListener('scroll', onCardsScroll, { passive: true, capture: true });
   }
   if (S.tileStyle !== style) {
-    S.tiles?.remove(); S.labels?.remove();
+    S.tiles?.remove();
     $('#mapLoading').hidden = false;
-    // Esri's grey canvas maps: free, no key, quiet enough for the pins to stand out. CARTO now answers
-    // keyless requests with an "API key required" picture, so it is no longer used.
-    const tone = style === 'light_all' ? 'Light' : 'Dark';
-    const esri = layer => `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_${tone}_Gray_${layer}/MapServer/tile/{z}/{y}/{x}`;
-    const opts = { maxNativeZoom: 16, maxZoom: 17 };
-    S.tiles = L.tileLayer(esri('Base'), { ...opts, attribution: 'Tiles © Esri, HERE, Garmin, © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(S.map);
-    S.labels = L.tileLayer(esri('Reference'), { ...opts, pane: 'overlayPane', opacity: .9 }).addTo(S.map);
-    let fails = 0;
-    S.tiles.on('tileerror', () => {
-      if (++fails !== 6) return; // Esri down: switch to the standard OpenStreetMap map
-      S.tiles.remove(); S.labels.remove();
-      S.tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, className: 'osm-tiles', attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(S.map);
-    });
-    S.tiles.on('load', () => { $('#mapLoading').hidden = true; });
+    S.tiles = addBaseMap(S.map, { maxZoom: 17, onLoad: () => { $('#mapLoading').hidden = true; } });
     setTimeout(() => { $('#mapLoading').hidden = true; }, 10000);
     S.tileStyle = style;
   }
@@ -1415,8 +1446,7 @@ function previewMap(h) {
     if (!S.pmap || S.pmap.getContainer() !== el2) {
       S.pmap?.remove();
       S.pmap = L.map(el2, { zoomControl: false, attributionControl: false, dragging: false, scrollWheelZoom: false, touchZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false });
-      const tone = theme() === 'light' ? 'Light' : 'Dark';
-      L.tileLayer(`https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_${tone}_Gray_Base/MapServer/tile/{z}/{y}/{x}`, { maxNativeZoom: 16, maxZoom: 17 }).addTo(S.pmap);
+      addBaseMap(S.pmap, { maxZoom: 17 });
       S.pdot = L.circleMarker([h.lat, h.lng], { radius: 8, color: '#fff', weight: 2, fillColor: '#e0a63a', fillOpacity: 1 }).addTo(S.pmap);
     }
     S.pmap.invalidateSize(); S.pdot.setLatLng([h.lat, h.lng]); S.pmap.setView([h.lat, h.lng], h.kind === 'Country' ? 4 : h.kind === 'Region' ? 6 : 9, { animate: false });
@@ -1509,7 +1539,7 @@ function openSettings() {
     <div class="block"><h3>Saved areas</h3><p class="muted small">Areas you have looked at stay on this phone for 30 days so they open instantly. Clearing them makes the next visit scan again; your Saved and Been lists stay.</p>
       <button class="btn quiet" data-act="clear">Clear saved areas</button></div>
     <div class="block"><h3>App data</h3><p class="muted small">A complete reset permanently deletes this phone's Saved and Been places, trips, preferences, recent searches, hidden-place choices, scanned areas and cached app files. Radius will restart with its welcome guide.</p><button class="btn danger" data-act="resetapp">Reset the entire app</button></div>
-    <div class="block"><h3>Where the data comes from</h3><p class="muted small">Places: OpenStreetMap contributors and Wikidata. Photos: Wikimedia Commons. Summaries: Wikipedia. Weather and climate: Open-Meteo. Place search: Nominatim. Map: Esri and OpenStreetMap. Your location stays on this phone.</p></div>
+    <div class="block"><h3>Where the data comes from</h3><p class="muted small">Places: OpenStreetMap contributors and Wikidata. Photos: Wikimedia Commons. Summaries: Wikipedia. Weather and climate: Open-Meteo. Place search: Nominatim. Map: OpenFreeMap, OpenMapTiles and OpenStreetMap. Your location stays on this phone.</p></div>
   </div>`, 'set-title');
 }
 function showOnboarding() {
@@ -1585,7 +1615,6 @@ function exploreProgress() {
   const set = new Set(ps.map(p => p.cc).filter(Boolean));
   return ps.length ? { n: set.size, total: S.ex.idx.countries.length, pct: Math.round(set.size / S.ex.idx.countries.length * 100) } : null;
 }
-const tileUrl = () => `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_${theme() === 'light' ? 'Light' : 'Dark'}_Gray_Base/MapServer/tile/{z}/{y}/{x}`;
 const accent = () => getComputedStyle(document.documentElement).getPropertyValue('--amber').trim() || '#e0a63a';
 const youDot = (m) => { if (S.origin) L.circleMarker([S.origin.lat, S.origin.lng], { radius: 6, color: '#fff', weight: 2, fillColor: '#4a9eff', fillOpacity: 1, interactive: false }).addTo(m); };
 
@@ -1596,7 +1625,7 @@ function drawExploreMap() {
     S.exmap?.remove();
     const m = S.exmap = L.map(el, { zoomControl: false, attributionControl: false, worldCopyJump: true, minZoom: 1, maxZoom: 9, zoomSnap: 0.5 }).setView([22, 12], 1.5);
     L.control.zoom({ position: 'bottomright' }).addTo(m);
-    L.tileLayer(tileUrl(), { maxNativeZoom: 16, maxZoom: 9 }).addTo(m);
+    addBaseMap(m, { maxZoom: 9 });
     const amber = accent(), list = filterCountries(S.ex.idx, S.ex).filter(c => c.lat != null);
     const dots = L.layerGroup().addTo(m), flags = L.layerGroup();
     const pick = c => {
@@ -1627,7 +1656,7 @@ function drawCountryMap() {
     S.cmap?.remove();
     const m = S.cmap = L.map(el, { zoomControl: false, attributionControl: false, minZoom: 2, maxZoom: 12 });
     L.control.zoom({ position: 'bottomright' }).addTo(m);
-    L.tileLayer(tileUrl(), { maxNativeZoom: 16, maxZoom: 12 }).addTo(m);
+    addBaseMap(m, { maxZoom: 12 });
     const card = $('#ex-ccard'), pins = [];
     const show = i => { S.ex.csel = i; card.hidden = false; card.innerHTML = cityCardHtml(d.p[i], i + 1, S.origin); pins.forEach((p, j) => p.getElement()?.classList.toggle('on', j === i)); haptic(8); };
     d.p.slice(0, 120).forEach((r, i) => {

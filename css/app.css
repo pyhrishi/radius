@@ -464,6 +464,7 @@ html, body { touch-action: manipulation; } /* no double-tap zoom */
 .map-zoom { display: flex; gap: 8px; margin-left: auto; }
 .map-recenter svg path { fill: none; }
 .osm-tiles { filter: var(--osm-filter, none); }
+.vec-dark canvas { filter: invert(.92) hue-rotate(180deg) brightness(.9) saturate(.5); }
 [data-theme="dark"] .osm-tiles, :root:not([data-theme="light"]) .osm-tiles { --osm-filter: invert(.92) hue-rotate(180deg) brightness(.9) saturate(.4); }
 @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .osm-tiles { --osm-filter: none; } }
 .kicker-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
