@@ -6,12 +6,15 @@ import { haversineKm } from './engine/geo.js';
 import { estimateMins } from './engine/drive.js';
 import { stayFor, localLeg } from './plan.js';
 import { worth } from './pockets.js';
+import { openNow } from './hours.js';
 
 /** How long the person has. total = minutes from leaving to being back; stops = most places worth fitting in; away = how far (minutes one way) the main place should be, so a full day gets you out of town. */
 export const LENGTHS = {
-  eve: { id: 'eve', label: 'Evening', total: 4 * 60, stops: 3, away: 0, note: 'about 4 hours' },
-  half: { id: 'half', label: 'Half day', total: 7 * 60, stops: 4, away: 40, note: 'about 7 hours' },
-  day: { id: 'day', label: 'Full day', total: 11 * 60, stops: 6, away: 80, note: 'about 11 hours' },
+  eve: { id: 'eve', label: 'Evening', days: 1, total: 4 * 60, stops: 3, away: 0, note: 'about 4 hours' },
+  half: { id: 'half', label: 'Half day', days: 1, total: 7 * 60, stops: 4, away: 40, note: 'about 7 hours' },
+  day: { id: 'day', label: 'Full day', days: 1, total: 11 * 60, stops: 6, away: 80, note: 'about 11 hours' },
+  wkd: { id: 'wkd', label: 'Weekend', days: 2, total: 16 * 60, stops: 7, away: 110, share: 0.5, note: 'two days and a night away' },
+  d3: { id: 'd3', label: '3 days', days: 3, total: 24 * 60, stops: 10, away: 130, share: 0.5, note: 'three days and two nights away' },
 };
 
 const gem = p => (p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known' ? 0.5 : 0);
@@ -26,18 +29,40 @@ const usable = p => p && Number.isFinite(p.lat) && Number.isFinite(p.lng) && p.t
 const stayOf = (p, anchor) => (p.id === anchor.id ? stayFor(p) : Math.min(stayFor(p), 90));
 
 /** Total minutes of a route: home → stops → home, with stays. Also returns driving minutes. */
-export function routeCost(origin, route) {
+export function routeCost(origin, route, loop = true) {
   let prev = origin, drive = 0, stay = 0;
   for (const s of route) { drive += (prev === origin ? estimateMins(haversineKm(origin, s.p)) : localLeg(haversineKm(prev, s.p))); stay += s.stay; prev = s.p; }
-  drive += prev === origin ? 0 : estimateMins(haversineKm(prev, origin));
+  if (loop && prev !== origin) drive += estimateMins(haversineKm(prev, origin));
   return { total: drive + stay, drive };
+}
+/** The share of the time that may be spent driving: longer trips may drive more, and the easy profile always drives least. */
+const shareOf = (len, prof) => (len.share ? len.share * (prof.share / 0.45) : prof.share);
+
+/** Cut a trip into days: stops go into a day until it holds its share of the time, then the night is spent near the last stop. */
+export function splitDays(origin, route, nDays, loop = true) {
+  const { total } = routeCost(origin, route, loop), per = total / nDays, days = [];
+  let cur = [], m = 0, prev = origin;
+  const leg = (a, b) => (a === origin || b === origin ? estimateMins(haversineKm(a, b)) : localLeg(haversineKm(a, b)));
+  for (const s of route) {
+    const lm = leg(prev, s.p);
+    if (days.length < nDays - 1 && cur.length && m + lm + s.stay > per) { days.push(cur); cur = []; m = 0; prev = days[days.length - 1].at(-1).p; }
+    const l2 = leg(prev, s.p); cur.push(s); m += l2 + s.stay; prev = s.p;
+  }
+  days.push(cur);
+  return days.map((stops, i) => {
+    let from = i === 0 ? origin : days[i - 1].at(-1).p, drive = 0, stay = 0;
+    for (const s of stops) { drive += leg(from, s.p); stay += s.stay; from = s.p; }
+    if (loop && i === days.length - 1) drive += leg(from, origin);
+    return { stops, drive, stay, minutes: drive + stay };
+  });
 }
 
 /** Grow one trip from an anchor. Returns { route, total, drive, value } or null if the anchor alone does not fit. */
-function grow(origin, anchor, pool, len, prof, done) {
+function grow(origin, anchor, pool, len, prof, done, loop = true) {
+  const cap = shareOf(len, prof) * len.total;
   let route = [{ p: anchor, stay: stayOf(anchor, anchor) }];
-  let cost = routeCost(origin, route);
-  if (cost.total > len.total || cost.drive > prof.share * len.total) return null; // share = most of the day that may be spent driving
+  let cost = routeCost(origin, route, loop);
+  if (cost.total > len.total || cost.drive > cap) return null; // cap = most of the time that may be spent driving
   const used = new Set([anchor.id]), kinds = new Set([anchor.primary]);
   while (route.length < len.stops) {
     let best = null;
@@ -45,8 +70,8 @@ function grow(origin, anchor, pool, len, prof, done) {
       if (used.has(c.id) || done[c.id]) continue;
       const item = { p: c, stay: stayOf(c, anchor) };
       for (let i = 0; i <= route.length; i++) {
-        const cand = [...route.slice(0, i), item, ...route.slice(i)], k = routeCost(origin, cand);
-        if (k.total > len.total || k.drive > prof.share * len.total) continue;
+        const cand = [...route.slice(0, i), item, ...route.slice(i)], k = routeCost(origin, cand, loop);
+        if (k.total > len.total || k.drive > cap) continue;
         const extra = Math.max(10, k.total - cost.total);
         const ratio = (prof.value(c) + (kinds.has(c.primary) ? 0 : 0.12)) / extra;
         if (!best || ratio > best.ratio) best = { ratio, cand, k, c };
@@ -65,22 +90,27 @@ function grow(origin, anchor, pool, len, prof, done) {
  */
 export function buildTrips(origin, places, len, opts = {}) {
   const done = opts.done || {}, want = opts.kinds?.size ? opts.kinds : null;
-  const ok = places.filter(p => usable(p) && !p.far && (!want || want.has(p.primary)));
+  const loop = !opts.oneWay;
+  // a place known to be closed at midday on the chosen day is left out (hours we cannot read count as open)
+  const openOk = p => !opts.when || !p.openingHours || openNow(p.openingHours, opts.when).open !== false;
+  const ok = places.filter(p => usable(p) && !p.far && (!want || want.has(p.primary)) && openOk(p));
   const out = [];
   for (const prof of Object.values(PROFILES)) {
     const reach = p => estimateMins(haversineKm(origin, p));
-    const pick = away => ok.filter(p => !done[p.id] && reach(p) >= away && reach(p) * 2 <= prof.share * len.total && reach(p) * 2 + stayFor(p) <= len.total)
+    const cap = shareOf(len, prof) * len.total, back = loop ? 2 : 1;
+    const pick = away => ok.filter(p => !done[p.id] && reach(p) >= away && reach(p) * back <= cap && reach(p) * back + stayFor(p) <= len.total)
       .map(p => ({ p, s: prof.value(p) + (opts.idx ? opts.idx.density(p) * 0.3 : 0) })).sort((a, b) => b.s - a.s).slice(0, 36).map(x => x.p);
-    let anchors = pick(Math.min(len.away || 0, (prof.share * len.total) / 2 * 0.6)); // the easy drive may not leave much driving to spend
+    let anchors = pick(Math.min(len.away || 0, cap / 2 * 0.6)); // the easy drive may not leave much driving to spend
     if (!anchors.length) anchors = pick(0); // nothing far enough to be worth it: stay closer rather than offer nothing
     let best = null;
     for (const a of anchors) {
       if (out.some(t => t.stops.some(s => s.id === a.id))) continue;
       const near = (opts.idx ? opts.idx.near(a, 40) : ok.filter(q => haversineKm(a, q) <= 40)).filter(q => (!want || want.has(q.primary)) && usable(q) && !out.some(t => t.stops.some(s => s.id === q.id)));
-      const t = grow(origin, a, near, len, prof, done);
+      const t = grow(origin, a, near, len, prof, done, loop);
       if (t && t.route.length >= Math.min(2, len.stops) && (!best || t.value > best.value)) best = { ...t, anchor: a };
     }
     if (best) out.push({ profile: prof.id, name: prof.name, why: prof.why, anchor: best.anchor, total: best.total, drive: best.drive, kinds: best.kinds,
+      loop, oneWay: !loop, nights: len.days - 1, days: splitDays(origin, best.route, len.days, loop).map(d => ({ drive: d.drive, minutes: d.minutes, stops: d.stops.map(r => ({ id: r.p.id, stay: r.stay, place: r.p })) })),
       stops: best.route.map(r => ({ id: r.p.id, stay: r.stay, place: r.p })) });
   }
   return out;

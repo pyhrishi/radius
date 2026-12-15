@@ -7,7 +7,7 @@ import { estimateMins } from './engine/drive.js';
 import { CATEGORIES } from './engine/config.js';
 import * as store from './store.js';
 import { fetchForecast, fetchClimate, dayFor, dayVerdict, wmo, weekendDates, seasonFit } from './weather.js';
-import { draftTrip, timeline, suggestStops, nextStops, rainPlan, carryList, stayFor, STAY_STEPS, bestHour, mapsRoute, planText, clock, fmt } from './plan.js';
+import { localLeg, draftTrip, timeline, suggestStops, nextStops, rainPlan, carryList, stayFor, STAY_STEPS, bestHour, mapsRoute, planText, clock, fmt } from './plan.js';
 import { roadLegs } from './route.js';
 import { buildIndex, potentialLine } from './pockets.js';
 import { buildTrips, LENGTHS } from './autotrip.js';
@@ -24,7 +24,7 @@ import { yearSummary } from './extras.js';
 import { parsePasted, fuzzyMatches, clusterPoints, groupByBand, fmtDistance, haptic } from './extras.js';
 import { cuteIcon, cuteWeather } from './icons.js';
 import { wikipediaImages, commonsPhoto, cachedPhoto } from './photos.js';
-import { googleMapsUrl, googleEarthUrl, lookupArea, isIPad, instagramAppUrl } from './links.js';
+import { googleMapsUrl, googleEarthUrl, lookupArea, isIPad, instagramAppUrl, gpx, mapsThrough } from './links.js';
 import { TRIPS, tripOf, taste, smartScore, reasonFor, forYou, diversify, notability, dayGroups, badges } from './smart.js';
 
 const $ = s => document.querySelector(s);
@@ -573,7 +573,7 @@ function forYouHtml(pk, saved, done) {
 function renderSaved() {
   const v = $('#view-saved'), saved = store.saved(), done = store.done(), t = myTaste();
   const all = Object.values(saved).sort((a, b) => b.savedAt - a.savedAt).map(x => liven(x.place));
-  if (!all.length) {
+  if (!all.length && !store.trips().length) { // with saved trips but no saved places, the full page below still shows the trips
     const starters = S.places.length ? forYou(S.places, t, done, saved, nowMonth, 6) : [];
     v.innerHTML = `<h1 class="title">Saved</h1>
       <div class="empty-hero">${cuteIcon('hills', 40, true)}<div><h2>Keep the places you like</h2>
@@ -1237,25 +1237,122 @@ let autoMemo = { k: '', v: [] };
 function autoTrips() {
   const idx = tripIndex(); if (!idx || !S.origin) return [];
   const kinds = [...(S.autoKinds || [])].sort().join(',');
-  const k = `${tripIdx.k}|${S.autoLen || 'day'}|${kinds}|${Object.keys(store.done()).length}`;
-  if (autoMemo.k !== k) autoMemo = { k, v: buildTrips(tripOrigin(), S.places, LENGTHS[S.autoLen || 'day'], { idx, done: store.done(), kinds: S.autoKinds?.size ? S.autoKinds : null }) };
+  const k = `${tripIdx.k}|${S.autoLen || 'day'}|${S.autoWay || 'loop'}|${S.day}|${kinds}|${Object.keys(store.done()).length}`;
+  if (autoMemo.k !== k) autoMemo = { k, v: buildTrips(tripOrigin(), S.places, LENGTHS[S.autoLen || 'day'], { idx, done: store.done(), kinds: S.autoKinds?.size ? S.autoKinds : null,
+    oneWay: S.autoWay === 'oneway', when: S.day ? new Date(`${S.day}T11:00:00`) : null }) };
   return autoMemo.v;
 }
 function autoHtml() {
   if (!tripIndex() || !S.origin) return '';
   const len = S.autoLen || 'day', trips = autoTrips(), kinds = S.autoKinds || new Set();
   const present = CATEGORIES.filter(c => S.places.some(p => p.primary === c.id));
+  queueMicrotask(fillAutoWeather); // the forecast arrives after the cards are on screen
   return `<section aria-labelledby="auto-h"><h2 class="sec" id="auto-h">Build me a trip</h2>
     <p class="sec-note">Tell Radius how long you have. It picks places that fit together and keeps the driving in check.</p>
     <div class="seg" role="group" aria-label="How long do you have">${Object.values(LENGTHS).map(l => `<button data-autolen="${l.id}" aria-pressed="${len === l.id}">${esc(l.label)}</button>`).join('')}</div>
+    <div class="scroller" role="group" aria-label="Where the trip ends"><button class="chip small" data-autoway="loop" aria-pressed="${S.autoWay !== 'oneway'}">Back home</button><button class="chip small" data-autoway="oneway" aria-pressed="${S.autoWay === 'oneway'}">One way</button></div>
     <div class="scroller" role="group" aria-label="What you like">${present.map(c => `<button class="chip small" data-autokind="${esc(c.id)}" aria-pressed="${kinds.has(c.id)}">${catIcon(c.id)}${esc(c.name)}</button>`).join('')}</div>
     ${trips.length ? `<div class="autos">${trips.map((t, i) => `<article class="auto"><div class="auto-h"><b>${esc(t.name)}</b><span>${esc(t.why)}</span></div>
-      <ol class="auto-stops">${t.stops.map(x => `<li><span class="n">${esc(CAT_NAME[x.place.primary])}</span>${esc(x.place.name)}</li>`).join('')}</ol>
-      <p class="small muted">${t.stops.length} stops · ${fmtMins(t.drive)} driving · back in about ${fmtMins(t.total)}</p>
+      <ol class="auto-stops">${t.days.map((d, di) => (t.days.length > 1 ? `<li class="auto-day">Day ${di + 1}</li>` : '') + d.stops.map(x => `<li><span class="n">${esc(CAT_NAME[x.place.primary])}</span>${esc(x.place.name)}</li>`).join('')).join('')}</ol>
+      <p class="small muted">${t.stops.length} stops · ${fmtMins(t.drive)} driving · ${t.days.length > 1 ? `${t.nights} ${t.nights === 1 ? 'night' : 'nights'} away` : t.oneWay ? `ends at ${esc(t.stops.at(-1).place.name)}` : `back in about ${fmtMins(t.total)}`}</p>
+      <p class="small auto-wx" data-wx="${i}"></p>
       <button class="btn quiet" data-autoopen="${i}">Open this trip</button></article>`).join('')}</div>`
       : `<p class="small muted auto-none">Nothing fits ${esc(LENGTHS[len].note)} from here${kinds.size ? ' with those kinds' : ''}. Try a longer time${kinds.size ? ' or clear the kinds' : ''}.</p>`}
   </section>`;
 }
+/** Fill each trip card with the forecast at its main place, and say when another day is clearly drier. Free Open-Meteo, cached an hour. */
+function fillAutoWeather() {
+  const trips = autoTrips();
+  trips.forEach((t, i) => hourlyAt(t.anchor).then(h => {
+    const el = document.querySelector(`[data-wx="${i}"]`); if (!el || !h || autoTrips() !== trips) return;
+    const day = h.days.find(d => d.date === S.day) || h.days[0], best = h.days.filter(d => d.rp != null).sort((a, b) => a.rp - b.rp)[0];
+    let line = `${dayName(day.date)} at ${t.anchor.name}: ${dayLine(day)}`;
+    if (day.rp >= 50 && best && best.date !== day.date && best.rp + 20 <= day.rp) line += `. Drier on ${dayName(best.date)} (${best.rp}% rain).`;
+    el.textContent = line;
+  }));
+}
+
+/** Multi-day and one-way trips: a day-by-day plan with the nights, a map and exports. */
+function legMins(a, b, home) { const km = haversineKm(a, b); return a === home || b === home ? estimateMins(km) : localLeg(km); }
+function openMulti(t) {
+  S.multi = t;
+  openSheet(`<div class="pad trip"><h2 class="sheet-title" id="multi-title">${esc(t.name)}${t.days.length > 1 ? ` · ${t.days.length} days` : t.oneWay ? ' · one way' : ''}</h2><p class="small muted">Built around ${esc(t.anchor.name)}</p><div id="multi"></div></div>`, 'multi-title');
+  renderMulti();
+}
+function multiPoints(t) { const o = S.origin; return [o, ...t.days.flatMap(d => d.stops.map(x => x.place)), ...(t.oneWay ? [] : [o])]; }
+function renderMulti() {
+  const t = S.multi, box = $('#multi'); if (!t || !box) return;
+  const home = S.origin, label = tripOrigin().label || 'home';
+  let prev = home, n = 0, drive = 0, stay = 0;
+  const days = t.days.map((d, di) => {
+    const start = prev, dayPts = [start];
+    let dDrive = 0;
+    const rows = d.stops.map(x => {
+      const m = legMins(prev, x.place, home); dDrive += m; drive += m; stay += x.stay; prev = x.place; dayPts.push(x.place); n++;
+      return `<li class="mrow"><span class="mleg">${cuteIcon('drives', 14)} ${fmt(m)} drive</span><div class="mstop"><span class="mnum" style="--dc:${DAY_COLORS[di % 3]}">${n}</span>
+        <span class="tthumb sm">${media(x.place, photo(x.place, 120), 80)}</span>
+        <button class="tc-txt linkish" data-open="${esc(x.place.id)}"><b>${esc(x.place.name)}</b><span>${esc(CAT_NAME[x.place.primary])} · about ${fmt(x.stay)} there</span></button></div></li>`;
+    });
+    const last = di === t.days.length - 1;
+    let tail = '';
+    if (!last) tail = `<li class="mnight"><b>Night ${di + 1}</b> Sleep near ${esc(prev.name)} <a class="chip small" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`hotels near ${prev.lat.toFixed(4)},${prev.lng.toFixed(4)}`)}">Find a place to stay</a></li>`;
+    else if (!t.oneWay) { const m = legMins(prev, home, home); dDrive += m; drive += m; dayPts.push(home); tail = `<li class="mnight"><b>Home</b> ${fmt(m)} drive back to ${esc(label)}</li>`; }
+    else tail = `<li class="mnight"><b>The end</b> You finish at ${esc(prev.name)}, not at home.</li>`;
+    return `<section class="mday"><h3 class="trip-h">Day ${di + 1} <small>${fmt(dDrive)} driving</small></h3>
+      <ol class="mlist">${di === 0 ? `<li class="mnight"><b>Start</b> Leave ${esc(label)}</li>` : ''}${rows.join('')}${tail}</ol>
+      <a class="btn quiet" target="_blank" rel="noopener" href="${esc(mapsThrough(dayPts))}">Day ${di + 1} in Google Maps</a></section>`;
+  }).join('');
+  const nn = t.days.length - 1;
+  box.innerHTML = `
+    <div class="trip-sum" role="group" aria-label="Summary">
+      <div><b>${t.days.length}</b><span>${t.days.length === 1 ? 'day' : 'days'}</span></div>
+      <div><b>${n}</b><span>${n === 1 ? 'stop' : 'stops'}</span></div>
+      <div><b>${fmt(drive)}</b><span>driving</span></div>
+      <div><b>${nn}</b><span>${nn === 1 ? 'night' : 'nights'}</span></div></div>
+    <p class="small muted trip-basis">Drive times are estimates, from straight-line distance. ${t.oneWay ? 'One way: the trip ends at the last stop.' : 'The trip loops back home.'}</p>
+    <div class="tripmap" id="multimap" role="img" aria-label="Map of the route"></div>
+    ${days}
+    <div class="cta">
+      <a class="btn wide" target="_blank" rel="noopener" href="${esc(mapsThrough(multiPoints(t)))}">Whole route in Google Maps</a>
+      <button class="btn quiet" data-multi="gpx">Download GPX</button>
+      <button class="btn quiet" data-multi="share">Send the plan</button>
+      <button class="btn quiet" data-multi="save" aria-pressed="${!!t.saved}">${t.saved ? 'Trip saved' : 'Save this trip'}</button></div>
+    <p class="note">Check opening hours and book somewhere to stay before you set off. Turn back if a road looks unsafe.</p>`;
+  observePhotos(box);
+  ensureLeaflet().then(() => {
+    const el = $('#multimap'); if (!el) return;
+    try { S.mmap?.remove(); } catch {}
+    const m = S.mmap = L.map(el, { zoomControl: false, attributionControl: false, dragging: false, scrollWheelZoom: false, touchZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false });
+    const o = [home.lat, home.lng]; m.setView(o, 8, { animate: false }); addBaseMap(m, { maxZoom: 17 });
+    let from = home, k = 0; const all = [o];
+    t.days.forEach((d, di) => {
+      const pts = [[from.lat, from.lng], ...d.stops.map(x => [x.place.lat, x.place.lng])];
+      if (di === t.days.length - 1 && !t.oneWay) pts.push(o);
+      L.polyline(pts, { color: DAY_COLORS[di % 3], weight: 4, opacity: .95, dashArray: '8 8' }).addTo(m);
+      d.stops.forEach(x => { k++; all.push([x.place.lat, x.place.lng]); L.marker([x.place.lat, x.place.lng], { icon: L.divIcon({ className: 'cpin big', html: `<span>${k}</span>`, iconSize: [30, 30] }), title: x.place.name, keyboard: false }).on('click', () => openPlace(x.place.id)).addTo(m); });
+      from = d.stops.at(-1).place;
+    });
+    L.marker(o, { icon: L.divIcon({ className: 'me-pin', html: '<i></i>', iconSize: [22, 22], iconAnchor: [11, 11] }), interactive: false, keyboard: false, zIndexOffset: 900 }).addTo(m);
+    m.fitBounds(L.latLngBounds(all), { padding: [28, 28], maxZoom: 12, animate: false }); m.invalidateSize();
+  }, () => { $('#multimap')?.setAttribute('hidden', ''); });
+}
+const DAY_COLORS = ['#f2a541', '#5fb7e6', '#7fcf8f'];
+function multiAct(d) {
+  const t = S.multi; if (!t) return;
+  const pts = multiPoints(t), title = `${t.name}: ${t.anchor.name}`;
+  if (d.multi === 'gpx') {
+    const blob = new Blob([gpx(title, pts.map((q, i) => ({ name: q.name || (i === 0 ? tripOrigin().label : 'Home'), lat: q.lat, lng: q.lng })))], { type: 'application/gpx+xml' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${title.replace(/[^\p{L}\p{N} ]/gu, '').trim() || 'Trip'}.gpx`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    return announce('GPX file ready. Open it in your navigation app.');
+  }
+  if (d.multi === 'share') return share(title, [`${title} (Radius)`, ...t.days.flatMap((dy, i) => [`Day ${i + 1}:`, ...dy.stops.map(x => `  ${x.place.name}`)])].join('\n'), mapsThrough(pts));
+  if (d.multi === 'save') {
+    const flat = t.days.flatMap((dy, i) => dy.stops.map(x => ({ id: x.id, stay: x.stay, day: i, place: slim([x.place])[0] })));
+    store.saveTrip({ key: `multi|${t.anchor.id}|${flat.map(x => x.id).join('>')}`, title, multi: true, name: t.name, oneWay: !!t.oneWay, nights: t.days.length - 1, date: S.day, at: Date.now(), origin: tripOrigin(), anchorId: t.anchor.id, stops: flat });
+    t.saved = true; renderMulti(); return announce('Trip saved. Find it in Saved.');
+  }
+}
+
 /** "Trips that work": clusters of good places, each one a ready outing. */
 function pocketsHtml() {
   const idx = tripIndex(); if (!idx || !S.origin) return '';
@@ -1463,6 +1560,10 @@ function tripAct(d) {
 function openSavedTrip(key) {
   const t = store.trips().find(x => x.key === key); if (!t) return;
   for (const s of t.stops) if (!findPlace(s.id)) S.extra.set(s.id, liven(s.place));
+  if (t.multi) {
+    const nd = Math.max(...t.stops.map(s => s.day || 0)) + 1, byDay = Array.from({ length: nd }, (_, i) => t.stops.filter(s => (s.day || 0) === i).map(s => ({ id: s.id, stay: s.stay, place: findPlace(s.id) || liven(s.place) })));
+    return openMulti({ name: t.name || 'Trip', anchor: findPlace(t.anchorId) || byDay[0][0].place, oneWay: t.oneWay, saved: true, days: byDay.map(stops => ({ stops })) });
+  }
   openPlan(t.anchorId, t.date, null, t.stops.map(s => ({ id: s.id, stay: s.stay })));
   S.trip.start = t.start; S.trip.saved = true; renderTrip();
 }
@@ -1807,7 +1908,7 @@ document.addEventListener('click', e => {
     if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every drive time' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
     return;
   }
-  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-autolen],[data-autokind],[data-autoopen]');
+  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-autolen],[data-autokind],[data-autoopen],[data-autoway],[data-multi]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
   if (d.tab) return setView(d.tab);
@@ -1886,9 +1987,11 @@ document.addEventListener('click', e => {
   if (d.act === 'moretext') { const m = document.querySelector('#sheet .more-text'); if (m) { m.hidden = !m.hidden; t.textContent = m.hidden ? 'Read more' : 'Show less'; } return; }
   if (d.opentrip) return openSavedTrip(d.opentrip);
   if (d.plan) return openPlan(d.plan, $('#sheet [data-placeday][aria-pressed="true"]')?.dataset.placeday || S.day, null);
+  if (d.multi) return multiAct(d);
+  if (d.autoway) { S.autoWay = d.autoway; return renderDiscover(); }
   if (d.autolen) { S.autoLen = d.autolen; return renderDiscover(); }
   if (d.autokind) { S.autoKinds = new Set(S.autoKinds || []); S.autoKinds.has(d.autokind) ? S.autoKinds.delete(d.autokind) : S.autoKinds.add(d.autokind); return renderDiscover(); }
-  if (d.autoopen != null) { const t = autoTrips()[Number(d.autoopen)]; return t ? openPlan(t.anchor.id, S.day, null, t.stops.map(x => ({ id: x.id, stay: x.stay }))) : undefined; }
+  if (d.autoopen != null) { const t = autoTrips()[Number(d.autoopen)]; if (!t) return; return t.days.length > 1 || t.oneWay ? openMulti(t) : openPlan(t.anchor.id, S.day, null, t.stops.map(x => ({ id: x.id, stay: x.stay }))); }
   if (d.plangroup) { const ids = d.plangroup.split('|'); return openPlan(ids[0], S.day, new Set(ids.slice(1))); }
   if (d.mapsel) return selectOnMap(d.mapsel, true);
   if (d.share) { const p = findPlace(d.share); return share(p.name, `${p.name}: ${CAT_NAME[p.primary]}, about ${fmtMins(p.driveMins)} away. Found with Radius.`, placeLink(p)); }

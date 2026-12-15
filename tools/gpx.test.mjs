@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import { gpx, mapsThrough } from '../js/links.js';
+const g = gpx('Day & "night" <out>', [{ name: 'Home', lat: 12.97, lng: 77.59 }, { name: "Nandi's Hill", lat: 13.37, lng: 77.68 }]);
+assert.match(g, /<name>Day &amp; &quot;night&quot; &lt;out&gt;<\/name>/);
+assert.equal((g.match(/<wpt /g) || []).length, 2); assert.equal((g.match(/<rtept /g) || []).length, 2);
+assert.match(g, /lat="13.37000" lon="77.68000"/); assert.match(g, /Nandi&apos;s Hill/);
+const u = mapsThrough([{ lat: 1, lng: 2 }, { lat: 3, lng: 4 }, { lat: 5, lng: 6 }]);
+assert.match(u, /origin=1.00000,2.00000&destination=5.00000,6.00000&waypoints=3.00000,4.00000/);
+assert.doesNotMatch(mapsThrough([{ lat: 1, lng: 2 }, { lat: 3, lng: 4 }]), /waypoints/);
+console.log('gpx: ok');

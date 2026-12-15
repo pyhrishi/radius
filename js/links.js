@@ -42,3 +42,17 @@ export function instagramAppUrl(webUrl) {
   const m = /instagram\.com\/explore\/tags\/([^/?#]+)/.exec(webUrl || '');
   return m ? `instagram://tag?name=${m[1]}` : null;
 }
+
+const xml = t => String(t).replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
+/** A GPX file (waypoints plus a route in order) that opens in Google Earth, Komoot, OsmAnd, Garmin and most navigation apps. */
+export function gpx(title, points) {
+  const pt = (tag, q, i) => `<${tag} lat="${q.lat.toFixed(5)}" lon="${q.lng.toFixed(5)}"><name>${xml(q.name || `Stop ${i + 1}`)}</name></${tag}>`;
+  return ['<?xml version="1.0" encoding="UTF-8"?>', '<gpx version="1.1" creator="Radius" xmlns="http://www.topografix.com/GPX/1/1">',
+    `<metadata><name>${xml(title)}</name></metadata>`, ...points.map((q, i) => pt('wpt', q, i)),
+    `<rte><name>${xml(title)}</name>${points.map((q, i) => pt('rtept', q, i)).join('')}</rte>`, '</gpx>'].join('\n');
+}
+/** Google Maps directions through points in order (first is the start, last the destination). Works without a key. */
+export function mapsThrough(points) {
+  const f = q => `${q.lat.toFixed(5)},${q.lng.toFixed(5)}`;
+  return `https://www.google.com/maps/dir/?api=1&origin=${f(points[0])}&destination=${f(points.at(-1))}${points.length > 2 ? `&waypoints=${points.slice(1, -1).map(f).join('%7C')}` : ''}&travelmode=driving`;
+}

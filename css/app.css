@@ -867,3 +867,16 @@ input, select, textarea { font-size: max(16px, 1em); } /* iOS zooms into smaller
 .auto-stops .n { order: 2; margin-left: auto; font-size: .76rem; color: var(--faint); white-space: nowrap; }
 .auto-none { margin: 12px 0 0; }
 #view-discover .seg + .scroller { margin-top: 10px; }
+
+.auto-day { font-size: .74rem; letter-spacing: .08em; text-transform: uppercase; color: var(--amber-text); margin-top: 4px; }
+.auto-day::before { display: none; }
+.auto-wx { margin: 0; color: var(--muted); }
+.mlist { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 8px; }
+.mleg { display: flex; gap: 6px; align-items: center; font-size: .8rem; color: var(--muted); margin: 0 0 6px 34px; }
+.mstop { display: flex; gap: 10px; align-items: center; padding: 8px 8px 8px 10px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); }
+.mstop .tc-txt { flex: 1; text-align: left; }
+.mnum { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--dc, var(--amber)); color: #14171a; font-weight: 700; font-size: .8rem; display: grid; place-items: center; }
+.mnight { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 10px 12px; border-radius: 14px; background: var(--amber-wash); font-size: .9rem; }
+.mday .trip-h small { font-weight: 400; color: var(--muted); margin-left: 6px; }
+.mday > .btn { width: 100%; }
+#view-discover .seg button { padding-inline: 4px; font-size: .82rem; }

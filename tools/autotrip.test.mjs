@@ -41,4 +41,29 @@ const only = buildTrips(home, places, LENGTHS.day, { idx, kinds: new Set(['water
 assert.ok(only.every(t => t.stops.every(s => s.place.primary === 'water')));
 const doneAll = Object.fromEntries(places.map(p => [p.id, true]));
 assert.equal(buildTrips(home, places, LENGTHS.day, { idx, done: doneAll }).length, 0);
+
+// Multi-day: a weekend has two days, every stop is in exactly one day, and the whole trip fits its budget.
+const wk = buildTrips(home, places, LENGTHS.wkd, { idx });
+assert.ok(wk.length >= 1, 'a weekend trip exists');
+for (const t of wk) {
+  assert.equal(t.days.length, 2); assert.equal(t.nights, 1);
+  assert.deepEqual(t.days.flatMap(d => d.stops.map(s => s.id)), t.stops.map(s => s.id), 'days keep the order and lose nothing');
+  assert.ok(t.days.every(d => d.stops.length >= 1), 'each day has a stop');
+  assert.ok(t.total <= LENGTHS.wkd.total);
+}
+// One way: it ends where it ends, so it costs less than the same stops as a loop, and is flagged.
+const ow = buildTrips(home, places, LENGTHS.day, { idx, oneWay: true });
+assert.ok(ow.length >= 1 && ow.every(t => t.oneWay && !t.loop));
+for (const t of ow) {
+  const route = t.stops.map(s => ({ p: s.place, stay: s.stay }));
+  assert.equal(routeCost(home, route, false).total, t.total);
+  assert.ok(routeCost(home, route, false).total < routeCost(home, route, true).total);
+}
+// Opening hours: a place known to be closed on a Sunday at 11 is left out; unreadable or missing hours count as open.
+const sunday = new Date('2026-12-20T11:00:00');
+const closed = mk(offset(home, 50, 20), 'Weekday Museum', 'history', { sitelinks: 200, landmark: 'x', openingHours: 'Mo-Fr 09:00-17:00' });
+const withClosed = [...places, closed];
+const idx2 = buildIndex(withClosed);
+const onSunday = buildTrips(home, withClosed, LENGTHS.day, { idx: idx2, when: sunday });
+assert.ok(!onSunday.some(t => t.stops.some(s => s.id === closed.id)), 'closed places are not offered');
 console.log('auto-trips: ok');
