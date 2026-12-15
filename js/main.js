@@ -1169,16 +1169,8 @@ async function openPlace(id) {
         </ul></div>
     </div>
     <div class="pad">
-      <nav class="pl-nav" aria-label="Sections"><button data-jump="s-when">When</button><button data-jump="s-how">Plan</button><button data-jump="s-place">The place</button><button data-jump="s-near">Nearby</button></nav>
+      <nav class="pl-nav" aria-label="Sections"><button data-jump="s-place">Place</button><button data-jump="s-tools">Yours</button><button data-jump="s-when">When</button><button data-jump="s-how">Plan</button><button data-jump="s-near">Nearby</button></nav>
       <div id="pl-intel" data-id="${esc(p.id)}" hidden></div>
-      <section class="pl-sec" id="s-when" aria-labelledby="s-when-h"><h3 class="pl-h" id="s-when-h"><span>When to go</span><small>pick a day</small></h3>
-      <div id="pi-week"></div><div id="pi-verdict"></div><div id="pi-when"></div>
-      ${p.far || !p.driveMins ? `<p class="besthour">${cuteIcon('night-sky', 18)}<span><b>Best time of day:</b> ${esc(bestHour(p))}</span></p>` : ''}
-      <div class="block" id="pl-wx" aria-busy="true"><h3>Hour by hour</h3><span class="skel skel-line w90"></span><span class="skel skel-line w70"></span></div>
-      </section>
-      <section class="pl-sec" id="s-how" aria-labelledby="s-how-h"><h3 class="pl-h" id="s-how-h"><span>Getting there</span><small>your day, door to door</small></h3>
-      <div id="pi-plan"></div><div id="pi-how"></div><div id="pl-here"></div>
-      </section>
       <section class="pl-sec" id="s-place" aria-labelledby="s-place-h"><h3 class="pl-h" id="s-place-h"><span>The place</span><small>what it is like</small></h3>
       <div class="block about-block"><div class="about-heading"><h3>About</h3>${p.enwiki ? `<a class="wiki-mark" target="_blank" rel="noopener" href="https://en.wikipedia.org/wiki/${encodeURIComponent(p.enwiki.replace(/ /g, '_'))}" aria-label="Read this place on Wikipedia" title="Read on Wikipedia"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 11h4l3.2 10L16 9l3.8 12L23 11h4M8 11l4.2 10M20 21 24 11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>` : ''}</div>
         <div id="extract" aria-busy="${!!p.enwiki}">${p.enwiki ? '<span class="sr">Loading the Wikipedia summary</span><span class="skel skel-line w100" aria-hidden="true"></span><span class="skel skel-line w90" aria-hidden="true"></span><span class="skel skel-line w70" aria-hidden="true"></span>' : ''}</div>
@@ -1194,17 +1186,6 @@ async function openPlace(id) {
       ${p.aliases?.length ? `<p class="small muted" style="margin:12px 0 0">Also called ${p.aliases.slice(0, 3).map(esc).join(', ')}</p>` : ''}
 
       ${rankWhy(p) ? `<p class="small muted rankwhy">${esc(rankWhy(p))}</p>` : ''}
-      </section>
-      <section class="pl-sec" id="s-near" aria-labelledby="s-near-h"><h3 class="pl-h" id="s-near-h"><span>Nearby</span><small>what else is worth it</small></h3>
-      <div id="pi-near"></div>
-      ${(() => { const idx = S.origin && !p.far ? tripIndex() : null, pair = idx ? nextStops(tripOrigin(), [p], S.places, { done: store.done(), density: idx.density }).slice(0, 14)
-          .map(c => { const stay = Math.min(stayFor(c.p), 90), ins = bestInsertion(tripOrigin(), [{ p }], c.p, stay, true); return { ...c, ins, per: c.score / (ins.delta + 20) }; })
-          .sort((x, y) => y.per - x.per).slice(0, 4) : [];
-        return pair.length ? `<div class="block"><h3>Then where?</h3><p class="small muted">${esc(potentialLine(idx, p))} Next stops from here, best for the time they add first.</p><ul class="trip-sug">${pair.map(c => `<li><span class="tthumb sm">${media(c.p, photo(c.p, 120), 80)}</span>
-          <button class="tc-txt linkish" data-open="${esc(c.p.id)}"><b>${esc(c.p.name)}</b><span>${esc(CAT_NAME[c.p.primary])} · ${esc(c.why)}</span><small class="addinfo">Adds ${fmt(Math.round(c.ins.delta))} to a trip here</small></button></li>`).join('')}</ul></div>` : ''; })()}
-      ${moreLike(p)}
-      <div class="block" id="pl-food"><h3>Food nearby</h3><span class="skel skel-line w70"></span></div>
-
       </section>
       <section class="pl-sec pl-tools" id="s-tools" aria-label="Open elsewhere and your own notes"><h3 class="pl-h"><span>Yours</span><small>open elsewhere, notes, history</small></h3>
       <div class="openin" role="group" aria-label="Explore this place">
@@ -1233,6 +1214,25 @@ async function openPlace(id) {
           <li><button data-reportopen="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 5h13l-3 4 3 4H5"/></svg><span class="lbl">Report a problem</span></button></li>
         </ul>
       </div>
+      </section>
+      <section class="pl-sec" id="s-when" aria-labelledby="s-when-h"><h3 class="pl-h" id="s-when-h"><span>When to go</span><small>pick a day</small></h3>
+      <div id="pi-week"></div><div id="pi-verdict"></div><div id="pi-when"></div>
+      ${p.far || !p.driveMins ? `<p class="besthour">${cuteIcon('night-sky', 18)}<span><b>Best time of day:</b> ${esc(bestHour(p))}</span></p>` : ''}
+      <div class="block" id="pl-wx" aria-busy="true"><h3>Hour by hour</h3><span class="skel skel-line w90"></span><span class="skel skel-line w70"></span></div>
+      </section>
+      <section class="pl-sec" id="s-how" aria-labelledby="s-how-h"><h3 class="pl-h" id="s-how-h"><span>Getting there</span><small>your day, door to door</small></h3>
+      <div id="pi-plan"></div><div id="pi-how"></div><div id="pl-here"></div>
+      </section>
+      <section class="pl-sec" id="s-near" aria-labelledby="s-near-h"><h3 class="pl-h" id="s-near-h"><span>Nearby</span><small>what else is worth it</small></h3>
+      <div id="pi-near"></div>
+      ${(() => { const idx = S.origin && !p.far ? tripIndex() : null, pair = idx ? nextStops(tripOrigin(), [p], S.places, { done: store.done(), density: idx.density }).slice(0, 14)
+          .map(c => { const stay = Math.min(stayFor(c.p), 90), ins = bestInsertion(tripOrigin(), [{ p }], c.p, stay, true); return { ...c, ins, per: c.score / (ins.delta + 20) }; })
+          .sort((x, y) => y.per - x.per).slice(0, 4) : [];
+        return pair.length ? `<div class="block"><h3>Then where?</h3><p class="small muted">${esc(potentialLine(idx, p))} Next stops from here, best for the time they add first.</p><ul class="trip-sug">${pair.map(c => `<li><span class="tthumb sm">${media(c.p, photo(c.p, 120), 80)}</span>
+          <button class="tc-txt linkish" data-open="${esc(c.p.id)}"><b>${esc(c.p.name)}</b><span>${esc(CAT_NAME[c.p.primary])} · ${esc(c.why)}</span><small class="addinfo">Adds ${fmt(Math.round(c.ins.delta))} to a trip here</small></button></li>`).join('')}</ul></div>` : ''; })()}
+      ${moreLike(p)}
+      <div class="block" id="pl-food"><h3>Food nearby</h3><span class="skel skel-line w70"></span></div>
+
       </section>
       <div class="stickybar"><a class="btn quiet dirs" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}" aria-label="Directions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8z"/></svg><span>Directions</span></a><button class="btn plan" data-plan="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M5 6h11l-2 3.5 2 3.5H5"/></svg>Plan a day<span class="ai">&nbsp;around it</span></button></div>
     </div>`, 'place-title');
