@@ -1299,3 +1299,17 @@ input, select, textarea { font-size: max(16px, 1em); } /* iOS zooms into smaller
 .pl-nav { overflow: hidden; gap: 2px; }
 .pl-nav button { flex: 1 1 auto; padding: 0 8px; white-space: nowrap; }
 .sheet { overflow-x: hidden; }
+/* Yours: notes and history, at the bottom */
+.pl-mine .block { padding: 0; border: 0; }
+.pl-mine .block h3 { font-size: .78rem; font-weight: 700; color: var(--muted); margin: 0 0 8px; }
+.pl-mine .note-box { border-radius: 16px; min-height: 84px; background: var(--surface); }
+.pl-mine .cta2 { padding: 0; }
+.pl-mine .rowacts { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; background: none; border: 0; border-radius: 0; overflow: visible; }
+.pl-mine .rowacts li + li { border-top: 0; }
+.pl-mine .rowacts li { min-width: 0; }
+.pl-mine .rowacts button { min-height: 56px; padding: 0 14px; gap: 10px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); font-size: .9rem; }
+.pl-mine .rowacts button[aria-pressed="true"] { border-color: color-mix(in srgb, var(--good) 55%, var(--line)); background: color-mix(in srgb, var(--good) 10%, var(--surface)); }
+.pl-mine .rowacts #pl-datewrap { grid-column: 1 / -1; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+.pl-mine .rowacts li:last-child { grid-column: 1 / -1; }
+.pl-mine .rowacts li:last-child button { min-height: 44px; background: none; border: 0; justify-content: center; color: var(--muted); font-weight: 600; font-size: .84rem; }
+.pl-mine .rowacts li:last-child svg { width: 17px; height: 17px; }

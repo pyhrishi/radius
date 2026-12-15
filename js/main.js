@@ -1169,7 +1169,7 @@ async function openPlace(id) {
         </ul></div>
     </div>
     <div class="pad">
-      <nav class="pl-nav" aria-label="Sections"><button data-jump="s-place">Place</button><button data-jump="s-tools">Yours</button><button data-jump="s-when">When</button><button data-jump="s-how">Plan</button><button data-jump="s-near">Nearby</button></nav>
+      <nav class="pl-nav" aria-label="Sections"><button data-jump="s-place">Place</button><button data-jump="s-when">When</button><button data-jump="s-how">Plan</button><button data-jump="s-near">Nearby</button><button data-jump="s-mine">Yours</button></nav>
       <div id="pl-intel" data-id="${esc(p.id)}" hidden></div>
       <section class="pl-sec" id="s-place" aria-labelledby="s-place-h"><h3 class="pl-h" id="s-place-h"><span>The place</span><small>what it is like</small></h3>
       <div class="block about-block"><div class="about-heading"><h3>About</h3>${p.enwiki ? `<a class="wiki-mark" target="_blank" rel="noopener" href="https://en.wikipedia.org/wiki/${encodeURIComponent(p.enwiki.replace(/ /g, '_'))}" aria-label="Read this place on Wikipedia" title="Read on Wikipedia"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 11h4l3.2 10L16 9l3.8 12L23 11h4M8 11l4.2 10M20 21 24 11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>` : ''}</div>
@@ -1187,7 +1187,7 @@ async function openPlace(id) {
 
       ${rankWhy(p) ? `<p class="small muted rankwhy">${esc(rankWhy(p))}</p>` : ''}
       </section>
-      <section class="pl-sec pl-tools" id="s-tools" aria-label="Open elsewhere and your own notes"><h3 class="pl-h"><span>Yours</span><small>open elsewhere, notes, history</small></h3>
+      <section class="pl-sec pl-tools" id="s-tools" aria-label="Open elsewhere and your own notes"><h3 class="pl-h"><span>Open elsewhere</span><small>maps, videos, photos</small></h3>
       <div class="openin" role="group" aria-label="Explore this place">
         <a class="openin-btn" data-glink="maps" target="_blank" rel="noopener" href="${googleMapsUrl(p)}">
           <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3.5c-5.7 0-10.3 4.6-10.3 10.3 0 7.4 10.3 14.7 10.3 14.7s10.3-7.3 10.3-14.7C26.3 8.1 21.7 3.5 16 3.5Z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="13.8" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
@@ -1203,17 +1203,6 @@ async function openPlace(id) {
           <span><b>Instagram</b><small>Search place hashtag</small></span></a>
       </div>
       <p class="small muted" style="margin:8px 0 0;text-align:center"><a target="_blank" rel="noopener" href="https://www.google.com/search?q=${encodeURIComponent('site:instagram.com "' + p.name + '"')}">Search Instagram posts and reels</a></p>
-      <div class="block"><h3><label for="pl-note">Your notes</label></h3><textarea id="pl-note" class="note-box" rows="3" maxlength="2000" placeholder="Parking, who to bring, what to order…" data-noteid="${esc(p.id)}">${esc(store.getNote(p.id))}</textarea><p class="small muted">Saved on this phone and synced if you are signed in.</p></div>
-      <div class="cta2">
-        <ul class="rowacts">
-          <li><button data-done="${esc(p.id)}" aria-pressed="${done}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg><span class="lbl">${done ? 'Been there' : 'Mark as been'}</span></button></li>
-          <li id="pl-datewrap" ${done ? '' : 'hidden'}><label class="datewrap"><span>When did you go?</span><input type="date" id="pl-date" data-doneid="${esc(p.id)}" value="${esc(store.done()[p.id]?.on || '')}" max="${new Date().toISOString().slice(0, 10)}"></label></li>
-          ${S.origin && !p.far ? `<li><button data-from="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V5M5 7h12l-3 4 3 4H5"/></svg><span class="lbl">Trips from here</span></button></li>` : ''}
-          <li><button data-cal="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span class="lbl">Add to calendar</span></button></li>
-          <li><button data-skip="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></svg><span class="lbl">Not for me</span></button></li>
-          <li><button data-reportopen="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 5h13l-3 4 3 4H5"/></svg><span class="lbl">Report a problem</span></button></li>
-        </ul>
-      </div>
       </section>
       <section class="pl-sec" id="s-when" aria-labelledby="s-when-h"><h3 class="pl-h" id="s-when-h"><span>When to go</span><small>pick a day</small></h3>
       <div id="pi-week"></div><div id="pi-verdict"></div><div id="pi-when"></div>
@@ -1233,6 +1222,19 @@ async function openPlace(id) {
       ${moreLike(p)}
       <div class="block" id="pl-food"><h3>Food nearby</h3><span class="skel skel-line w70"></span></div>
 
+      </section>
+      <section class="pl-sec pl-mine" id="s-mine" aria-label="Your notes and history"><h3 class="pl-h"><span>Yours</span><small>notes and history</small></h3>
+      <div class="block"><h3><label for="pl-note">Your notes</label></h3><textarea id="pl-note" class="note-box" rows="3" maxlength="2000" placeholder="Parking, who to bring, what to order…" data-noteid="${esc(p.id)}">${esc(store.getNote(p.id))}</textarea><p class="small muted">Saved on this phone and synced if you are signed in.</p></div>
+      <div class="cta2">
+        <ul class="rowacts">
+          <li><button data-done="${esc(p.id)}" aria-pressed="${done}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg><span class="lbl">${done ? 'Been there' : 'Mark as been'}</span></button></li>
+          <li id="pl-datewrap" ${done ? '' : 'hidden'}><label class="datewrap"><span>When did you go?</span><input type="date" id="pl-date" data-doneid="${esc(p.id)}" value="${esc(store.done()[p.id]?.on || '')}" max="${new Date().toISOString().slice(0, 10)}"></label></li>
+          ${S.origin && !p.far ? `<li><button data-from="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V5M5 7h12l-3 4 3 4H5"/></svg><span class="lbl">Trips from here</span></button></li>` : ''}
+          <li><button data-cal="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span class="lbl">Add to calendar</span></button></li>
+          <li><button data-skip="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></svg><span class="lbl">Not for me</span></button></li>
+          <li><button data-reportopen="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 5h13l-3 4 3 4H5"/></svg><span class="lbl">Report a problem</span></button></li>
+        </ul>
+      </div>
       </section>
       <div class="stickybar"><a class="btn quiet dirs" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}" aria-label="Directions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8z"/></svg><span>Directions</span></a><button class="btn plan" data-plan="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M5 6h11l-2 3.5 2 3.5H5"/></svg>Plan a day<span class="ai">&nbsp;around it</span></button></div>
     </div>`, 'place-title');
