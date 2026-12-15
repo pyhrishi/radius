@@ -1170,9 +1170,11 @@ async function openPlace(id) {
         <p class="small" style="display:flex;gap:8px;align-items:center;margin-top:10px"><span class="trust-dot t-${p.trust}" aria-hidden="true"></span><span class="muted">${esc(p.trustWhy || '')}</span></p>
       </div>
 
-      ${(() => { const idx = S.origin && !p.far ? tripIndex() : null, pair = idx ? nextStops(tripOrigin(), [p], S.places, { done: store.done(), density: idx.density }).slice(0, 4) : [];
-        return pair.length ? `<div class="block"><h3>Then where?</h3><p class="small muted">${esc(potentialLine(idx, p))} Next stops from here, nearest and best first.</p><ul class="trip-sug">${pair.map(c => `<li><span class="tthumb sm">${media(c.p, photo(c.p, 120), 80)}</span>
-          <button class="tc-txt linkish" data-open="${esc(c.p.id)}"><b>${esc(c.p.name)}</b><span>${esc(CAT_NAME[c.p.primary])} · ${esc(c.why)}</span></button></li>`).join('')}</ul></div>` : ''; })()}
+      ${(() => { const idx = S.origin && !p.far ? tripIndex() : null, pair = idx ? nextStops(tripOrigin(), [p], S.places, { done: store.done(), density: idx.density }).slice(0, 14)
+          .map(c => { const stay = Math.min(stayFor(c.p), 90), ins = bestInsertion(tripOrigin(), [{ p }], c.p, stay, true); return { ...c, ins, per: c.score / (ins.delta + 20) }; })
+          .sort((x, y) => y.per - x.per).slice(0, 4) : [];
+        return pair.length ? `<div class="block"><h3>Then where?</h3><p class="small muted">${esc(potentialLine(idx, p))} Next stops from here, best for the time they add first.</p><ul class="trip-sug">${pair.map(c => `<li><span class="tthumb sm">${media(c.p, photo(c.p, 120), 80)}</span>
+          <button class="tc-txt linkish" data-open="${esc(c.p.id)}"><b>${esc(c.p.name)}</b><span>${esc(CAT_NAME[c.p.primary])} · ${esc(c.why)}</span><small class="addinfo">Adds ${fmt(Math.round(c.ins.delta))} to a trip here</small></button></li>`).join('')}</ul></div>` : ''; })()}
       ${moreLike(p)}
       <div class="block" id="pl-food"><h3>Food nearby</h3><span class="skel skel-line w70"></span></div>
 
