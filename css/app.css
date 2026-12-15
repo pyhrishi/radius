@@ -1296,3 +1296,6 @@ input, select, textarea { font-size: max(16px, 1em); } /* iOS zooms into smaller
 .pl-h > span { color: var(--text); }
 @media (max-width: 440px) { .stickybar .btn.plan .ai { display: none; } }
 .stickybar .btn.plan { white-space: nowrap; }
+.pl-nav { overflow: hidden; gap: 2px; }
+.pl-nav button { flex: 1 1 auto; padding: 0 8px; white-space: nowrap; }
+.sheet { overflow-x: hidden; }
