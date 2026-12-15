@@ -107,16 +107,19 @@ export function buildTrips(origin, places, len, opts = {}) {
     const cap = shareOf(len, prof) * len.total, back = loop ? 2 : 1;
     const pick = away => ok.filter(p => !done[p.id] && reach(p) >= away && reach(p) * back <= cap && reach(p) * back + stayFor(p) <= len.total)
       .map(p => ({ p, s: val(p) + (opts.idx ? opts.idx.density(p) * 0.3 : 0) })).sort((a, b) => b.s - a.s).slice(0, 36).map(x => x.p);
-    let anchors = pick(Math.min(len.away || 0, cap / 2 * 0.6)); // the easy drive may not leave much driving to spend
+    let anchors = opts.anchor ? [opts.anchor] : pick(Math.min(len.away || 0, cap / 2 * 0.6)); // the easy drive may not leave much driving to spend
     if (!anchors.length) anchors = pick(0); // nothing far enough to be worth it: stay closer rather than offer nothing
     let best = null;
     for (const a of anchors) {
-      if (out.some(t => t.stops.some(s => s.id === a.id))) continue;
-      const near = (opts.idx ? opts.idx.near(a, 40) : ok.filter(q => haversineKm(a, q) <= 40)).filter(q => okIds.has(q.id) && !out.some(t => t.stops.some(s => s.id === q.id))); // only places that passed every filter (kinds, hours, hidden)
+      if (!opts.anchor && out.some(t => t.stops.some(s => s.id === a.id))) continue;
+      const near = (opts.idx ? opts.idx.near(a, 40) : ok.filter(q => haversineKm(a, q) <= 40)).filter(q => okIds.has(q.id) && (opts.anchor || !out.some(t => t.stops.some(s => s.id === q.id)))); // only places that passed every filter (kinds, hours, hidden)
       const t = grow(origin, a, near, len, prof, done, loop, val);
       if (t && t.route.length >= Math.min(2, len.stops) && (!best || t.value > best.value)) best = { ...t, anchor: a };
     }
-    if (best) out.push({ profile: prof.id, name: prof.name, why: prof.why, anchor: best.anchor, total: best.total, drive: best.drive, kinds: best.kinds,
+    // building from one chosen place, three profiles can land on the same trip: keep it once
+    const sig = best && best.route.map(r => r.p.id).sort().join();
+    if (best && opts.anchor && out.some(t => t.sig === sig)) best = null;
+    if (best) out.push({ sig, profile: prof.id, name: prof.name, why: prof.why, anchor: best.anchor, total: best.total, drive: best.drive, kinds: best.kinds,
       loop, oneWay: !loop, nights: len.days - 1, days: splitDays(origin, best.route, len.days, loop).map(d => ({ drive: d.drive, minutes: d.minutes, stops: d.stops.map(r => ({ id: r.p.id, stay: r.stay, place: r.p })) })),
       stops: best.route.map(r => ({ id: r.p.id, stay: r.stay, place: r.p })) });
   }

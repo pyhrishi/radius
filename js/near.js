@@ -88,3 +88,44 @@ export async function foodNear(p) {
   console.warn('Radius food lookup: all Overpass providers failed', failures);
   const unavailable = []; unavailable.error = true; unavailable.providers = failures; return unavailable;
 }
+
+const stayMem = new Map();
+const STAY_KINDS = { hotel: 'Hotel', guest_house: 'Guest house', hostel: 'Hostel', resort: 'Resort', motel: 'Motel', apartment: 'Apartments', chalet: 'Chalet', camp_site: 'Campsite' };
+
+/** Turn Overpass elements into places to sleep (best first) and the nearest town. Pure, so it can be tested. */
+export function parseStays(elements, c) {
+  const seen = new Set(), out = []; let town = null;
+  for (const e of elements || []) {
+    const t = e.tags || {}, lat = Number(e.lat ?? e.center?.lat), lng = Number(e.lon ?? e.center?.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || !t.name) continue;
+    const km = haversineKm(c, { lat, lng });
+    if (/^(city|town)$/.test(t.place || '')) { if (!town || km < town.km) town = { name: t['name:en'] || t.name, km: Math.round(km), lat, lng }; continue; }
+    const kind = STAY_KINDS[t.tourism]; if (!kind) continue;
+    const id = e.type + '/' + e.id; if (seen.has(id)) continue; seen.add(id);
+    const score = (t.stars ? Number(t.stars) * 0.15 : 0) + (t.website || t['contact:website'] ? 0.2 : 0) + (t.phone || t['contact:phone'] ? 0.1 : 0)
+      + (1 - Math.min(km, 12) / 12) * 0.5 + (t.tourism === 'hotel' || t.tourism === 'resort' ? 0.1 : 0);
+    out.push({ name: t['name:en'] || t.name, kind, km: Math.round(km * 10) / 10, lat, lng, stars: t.stars || '', score });
+  }
+  out.sort((a, b) => b.score - a.score || a.km - b.km);
+  return { stays: out.slice(0, 5), town };
+}
+
+/** Places to sleep within 12 km of a stop, and the nearest town within 25 km. Free (OpenStreetMap), cached. */
+export async function staysNear(p) {
+  const lat = Number(p?.lat), lng = Number(p?.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return { stays: [], town: null };
+  const k = cell({ lat, lng }), hit = stayMem.get(k);
+  if (hit && Date.now() - hit.at < 10 * 60e3) return hit.v;
+  const q = '[out:json][timeout:25];(nwr(around:12000,' + lat.toFixed(5) + ',' + lng.toFixed(5) + ')["tourism"~"^(hotel|guest_house|hostel|resort|motel|apartment|chalet|camp_site)$"]["name"];'
+    + 'node(around:25000,' + lat.toFixed(5) + ',' + lng.toFixed(5) + ')["place"~"^(city|town)$"]["name"];);out center tags;';
+  const bases = ['https://overpass.kumi.systems/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+  for (const base of bases) {
+    try {
+      const r = await fetchT(base + '?data=' + encodeURIComponent(q), { method: 'GET', headers: { Accept: 'application/json' }, mode: 'cors', cache: 'no-store' }, 32000);
+      if (!r.ok) continue;
+      const j = await r.json(); if (!Array.isArray(j.elements)) continue;
+      const v = parseStays(j.elements, { lat, lng }); stayMem.set(k, { at: Date.now(), v }); return v;
+    } catch { /* try the next mirror */ }
+  }
+  return { stays: [], town: null, error: true };
+}

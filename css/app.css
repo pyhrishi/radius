@@ -880,3 +880,8 @@ input, select, textarea { font-size: max(16px, 1em); } /* iOS zooms into smaller
 .mday .trip-h small { font-weight: 400; color: var(--muted); margin-left: 6px; }
 .mday > .btn { width: 100%; }
 #view-discover .seg button { padding-inline: 4px; font-size: .82rem; }
+
+.mnight.stay { display: grid; gap: 8px; }
+.stays { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.stays a { display: flex; flex-direction: column; padding: 8px 10px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); color: var(--text); text-decoration: none; }
+.stays a span { font-size: .8rem; color: var(--muted); }
