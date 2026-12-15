@@ -42,7 +42,7 @@ export const piIcon = (n, s = 18) => `<svg class="pi-i" width="${s}" height="${s
 const timeParts = (m, clock) => { const s = clock(m); const mt = /^(.*) (am|pm)$/.exec(s); return mt ? `${mt[1]}<small>${mt[2]}</small>` : s; };
 
 /** The hero: verdict, reasons, when to leave, the day on a bar. */
-export function piHero(it, env) {
+export function piHero(it, env, part = 'verdict') {
   const { esc, clock, fmt, dayName } = env;
   const v = it.verdict, pl = it.plan;
   const icon = v.level === 'good' ? 'check' : v.level === 'warn' ? 'alert' : 'x';
@@ -67,11 +67,13 @@ export function piHero(it, env) {
       <ul class="pi-key" aria-hidden="true"><li class="d">Drive</li><li class="s">At the place, ${fmt(pl.stay)}</li><li class="l">Daylight</li></ul>
       <p class="pi-why">${piIcon('sun', 16)}<span>${esc(pl.why.replace(/\.$/, ''))}${pl.note ? `. ${esc(pl.note)}` : ''}</span></p>`;
   }
-  return `<section class="pi-day ${v.level}" aria-label="Your day there">
+  if (part === 'plan') return pl ? `<section class="pi-day pi-plan ${v.level}" aria-label="Your day, door to door">
+    <div class="pi-head"><span class="pi-status">${piIcon('clock', 22)}</span><div><h3>Your day, door to door</h3></div></div>
+    ${plan}<button class="pi-share" data-shareplan="${esc(env.id || '')}">${piIcon('share', 16)}Share this plan</button></section>` : '';
+  return `<section class="pi-day ${v.level}" aria-label="Verdict for the day">
     <div class="pi-head"><span class="pi-status">${piIcon(icon, 22)}</span><div><h3>${esc(v.headline)}</h3></div></div>
     ${reasons ? `<ul class="pi-reasons">${reasons}</ul>` : ''}
-    ${better}${instead}${plan}
-    ${pl ? `<button class="pi-share" data-shareplan="${esc(env.id || '')}">${piIcon('share', 16)}Share this plan</button>` : ''}</section>`;
+    ${better}${instead}</section>`;
 }
 
 /** "A day here": this place and the nearest good company, as a trip you can open in one tap. */
@@ -94,7 +96,7 @@ const head = (icon, label, est) => `<header>${piIcon(icon, 16)}<h4>${label}</h4>
 const CARDS = {
   dry(c, e) {
     const bars = c.bars.map(x => `<i class="${x.rp >= 50 ? 'wet' : x.rp >= 30 ? 'mid' : 'dry'}${c.from != null && x.h >= c.from && x.h < c.to ? ' pick' : ''}"><span>${x.h % 3 === 0 ? `${x.h % 12 || 12}${x.h < 12 ? 'a' : 'p'}` : ''}</span></i>`).join('');
-    return { cls: '', html: `${head(c.kind === 'wet' ? 'rain' : 'sun', 'Weather')}<p class="pi-big">${e.esc(c.title)}</p><p class="pi-sub">${e.esc(c.sub)}${c.lo != null ? `, ${c.lo}° to ${c.hi}°` : ''}</p><div class="pi-rain" aria-hidden="true">${bars}</div>` };
+    return { cls: 'wide', html: `${head(c.kind === 'wet' ? 'rain' : 'sun', 'Weather')}<p class="pi-big">${e.esc(c.title)}</p><p class="pi-sub">${e.esc(c.sub)}${c.lo != null ? `, ${c.lo}° to ${c.hi}°` : ''}</p><div class="pi-rain" aria-hidden="true">${bars}</div>` };
   },
   crowd(c, e) {
     const bars = c.bars.map(x => `<i class="${x.v > .7 ? 'hi' : x.v > .45 ? 'md' : 'lo'}${x.h >= c.quiet.from && x.h < c.quiet.to ? ' pick' : ''}" style="height:${Math.max(8, Math.round(x.v * 100))}%"><span>${x.h % 3 === 0 ? `${x.h % 12 || 12}${x.h < 12 ? 'a' : 'p'}` : ''}</span></i>`).join('');
@@ -142,12 +144,12 @@ const CARDS = {
 };
 
 /** The cards, the first few open and the rest under "More about this place". */
-export function piCards(it, env, open = 6) {
-  const skip = it.verdict.level !== 'good' ? 'backup' : '';
-  const html = it.cards.map(c => { const f = CARDS[c.id]; if (!f || c.id === skip) return null; const r = f(c, env); return `<section class="pi-card ${r.cls} k-${c.id}" data-pi="${c.id}">${r.html}</section>`; }).filter(Boolean);
+export function piCards(it, env, open = 6, ids = null) {
+  const skip = ids ? '' : it.verdict.level !== 'good' ? 'backup' : '';
+  const html = it.cards.map(c => { const f = CARDS[c.id]; if (!f || c.id === skip || (ids && !ids.includes(c.id))) return null; const r = f(c, env); return `<section class="pi-card ${r.cls} k-${c.id}" data-pi="${c.id}">${r.html}</section>`; }).filter(Boolean);
   if (!html.length) return '';
   const first = html.slice(0, open), rest = html.slice(open);
-  return `<div class="pi-grid">${first.join('')}</div>${rest.length ? `<details class="pi-more"><summary><span>More about this place</span><em>${rest.length}</em></summary><div class="pi-grid">${rest.join('')}</div></details>` : ''}`;
+  return `<div class="pi-grid">${first.join('')}</div>${rest.length ? `<details class="pi-more"><summary><span>${env.more || 'More about this place'}</span><em>${rest.length}</em></summary><div class="pi-grid">${rest.join('')}</div></details>` : ''}`;
 }
 
 /** The days side by side: tap one to see the plan for it. */

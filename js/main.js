@@ -1154,18 +1154,59 @@ async function openPlace(id) {
       ${media(p, ph, 600)}
       ${p.image ? `<a class="credit" href="https://commons.wikimedia.org/wiki/File:${esc(decodeURIComponent(p.image.split('/').pop()))}" target="_blank" rel="noopener">Photo: Wikimedia Commons</a>` : ph ? '<span class="credit">Photo: Wikimedia Commons</span>' : ''}
       <div class="shade"></div>
-      <div class="ttl"><div class="kicker">${catIcon(p.primary)}<span>${esc(CAT_NAME[p.primary])}${p.cats.length > 1 ? `, ${p.cats.slice(1, 3).map(c => esc(CAT_NAME[c].toLowerCase())).join(', ')}` : ''}</span></div>
-        <h2 id="place-title">${esc(p.name)}</h2></div>
+      <div class="hact" role="group" aria-label="Save or share">
+        <button data-save="${esc(p.id)}" aria-pressed="${saved}" aria-label="Save"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12v17l-6-4-6 4z"/></svg><span class="sr lbl">${saved ? 'Saved' : 'Save'}</span></button>
+        <button data-share="${esc(p.id)}" aria-label="Share"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7"/></svg></button>
+      </div>
+      <div class="ttl"><div class="kicker">${catIcon(p.primary)}<span>${esc(CAT_NAME[p.primary])}${p.cats.length > 1 ? `, ${p.cats.slice(1, 3).map(c => esc(CAT_NAME[c].toLowerCase())).join(', ')}` : ''}</span>${FAME[p.gemLabel] ? `<em class="fame">${esc(FAME[p.gemLabel])}</em>` : ''}</div>
+        <h2 id="place-title">${esc(p.name)}</h2>
+        ${p.landmark ? `<p class="hwhy">${esc(p.landmark)} is known for it</p>` : ''}
+        <ul class="hmeta" aria-label="At a glance">
+          ${p.far ? `<li><b>${p.crowKm != null ? fmtDistance(Math.round(p.crowKm), S.unit) : '—'}</b><span>${p.crowKm != null ? `${esc(DIRWORD[p.dir] || p.dir)} of you` : 'set where you start'}</span></li>`
+            : `<li><b>${fmtMins(p.driveMins)}</b><span>${p.road ? 'by road' : 'drive'}, ${fmtDistance(Math.round(p.crowKm), S.unit)} ${esc(DIRWORD[p.dir] || p.dir)}</span></li>`}
+          <li><b>${fmt(stayFor(p))}</b><span>usual stay</span></li>
+          ${p.best?.length ? `<li><b>${esc(monthRange(p.best))}</b><span>best months</span></li>` : ''}
+        </ul></div>
     </div>
     <div class="pad">
-      <div class="glance" role="list" aria-label="At a glance">
-        ${p.far ? `<div role="listitem"><b>${p.crowKm != null ? fmtDistance(Math.round(p.crowKm), S.unit) : '—'}</b><span>${p.crowKm != null ? `from you, ${esc(DIRWORD[p.dir] || p.dir)}` : 'set where you start to see'}</span></div>`
-          : `<div role="listitem"><b>${fmtMins(p.driveMins)}</b><span>${p.road ? 'by road' : 'drive, about'}, ${fmtDistance(Math.round(p.crowKm), S.unit)} ${esc(DIRWORD[p.dir] || p.dir)}</span></div>`}
-        <div role="listitem"><b>${fmt(stayFor(p))}</b><span>usual time there</span></div>
-        ${p.best?.length ? `<div role="listitem"><b>${esc(monthRange(p.best))}</b><span>best months</span></div>` : ''}
-        ${FAME[p.gemLabel] ? `<div role="listitem"><b>${esc(FAME[p.gemLabel])}</b><span>${p.landmark ? `${esc(p.landmark)} is known for it` : 'A place to explore'}</span></div>` : ''}
+      <nav class="pl-nav" aria-label="Sections"><button data-jump="s-when">When</button><button data-jump="s-how">Plan</button><button data-jump="s-place">The place</button><button data-jump="s-near">Nearby</button></nav>
+      <div id="pl-intel" data-id="${esc(p.id)}" hidden></div>
+      <section class="pl-sec" id="s-when" aria-labelledby="s-when-h"><h3 class="pl-h" id="s-when-h"><span>When to go</span><small>pick a day</small></h3>
+      <div id="pi-week"></div><div id="pi-verdict"></div><div id="pi-when"></div>
+      ${p.far || !p.driveMins ? `<p class="besthour">${cuteIcon('night-sky', 18)}<span><b>Best time of day:</b> ${esc(bestHour(p))}</span></p>` : ''}
+      <div class="block" id="pl-wx" aria-busy="true"><h3>Hour by hour</h3><span class="skel skel-line w90"></span><span class="skel skel-line w70"></span></div>
+      </section>
+      <section class="pl-sec" id="s-how" aria-labelledby="s-how-h"><h3 class="pl-h" id="s-how-h"><span>Getting there</span><small>your day, door to door</small></h3>
+      <div id="pi-plan"></div><div id="pi-how"></div><div id="pl-here"></div>
+      </section>
+      <section class="pl-sec" id="s-place" aria-labelledby="s-place-h"><h3 class="pl-h" id="s-place-h"><span>The place</span><small>what it is like</small></h3>
+      <div class="block about-block"><div class="about-heading"><h3>About</h3>${p.enwiki ? `<a class="wiki-mark" target="_blank" rel="noopener" href="https://en.wikipedia.org/wiki/${encodeURIComponent(p.enwiki.replace(/ /g, '_'))}" aria-label="Read this place on Wikipedia" title="Read on Wikipedia"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 11h4l3.2 10L16 9l3.8 12L23 11h4M8 11l4.2 10M20 21 24 11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>` : ''}</div>
+        <div id="extract" aria-busy="${!!p.enwiki}">${p.enwiki ? '<span class="sr">Loading the Wikipedia summary</span><span class="skel skel-line w100" aria-hidden="true"></span><span class="skel skel-line w90" aria-hidden="true"></span><span class="skel skel-line w70" aria-hidden="true"></span>' : ''}</div>
+        ${p.ele || p.fee || p.openingHours ? `<p class="small muted">${[p.ele ? `Elevation ${Math.round(p.ele)} m` : '', p.fee ? `Entry fee: ${esc(p.fee)}` : '', p.openingHours ? `Hours on OpenStreetMap: ${esc(p.openingHours)}` : ''].filter(Boolean).join(' · ')}</p>` : ''}
+        <p class="small" style="display:flex;gap:8px;align-items:center;margin-top:10px"><span class="trust-dot t-${p.trust}" aria-hidden="true"></span><span class="muted">${esc(p.trustWhy || '')}</span></p>
       </div>
-      <div class="pi-wrap" id="pl-intel" data-id="${esc(p.id)}">${p.far || !p.driveMins ? `<p class="besthour">${cuteIcon('night-sky', 18)}<span><b>Best time of day:</b> ${esc(bestHour(p))}</span></p>` : ''}</div>
+
+      <div class="gallery" id="pl-gallery" hidden aria-label="More photos"></div>
+      <div id="pi-like"></div>
+      <details class="pl-fold"><summary><span>Good to know</span><small>hours, light, how sure</small></summary>
+      ${goodToKnowHtml(p)}
+      </details>
+      ${p.aliases?.length ? `<p class="small muted" style="margin:12px 0 0">Also called ${p.aliases.slice(0, 3).map(esc).join(', ')}</p>` : ''}
+
+      ${rankWhy(p) ? `<p class="small muted rankwhy">${esc(rankWhy(p))}</p>` : ''}
+      </section>
+      <section class="pl-sec" id="s-near" aria-labelledby="s-near-h"><h3 class="pl-h" id="s-near-h"><span>Nearby</span><small>what else is worth it</small></h3>
+      <div id="pi-near"></div>
+      ${(() => { const idx = S.origin && !p.far ? tripIndex() : null, pair = idx ? nextStops(tripOrigin(), [p], S.places, { done: store.done(), density: idx.density }).slice(0, 14)
+          .map(c => { const stay = Math.min(stayFor(c.p), 90), ins = bestInsertion(tripOrigin(), [{ p }], c.p, stay, true); return { ...c, ins, per: c.score / (ins.delta + 20) }; })
+          .sort((x, y) => y.per - x.per).slice(0, 4) : [];
+        return pair.length ? `<div class="block"><h3>Then where?</h3><p class="small muted">${esc(potentialLine(idx, p))} Next stops from here, best for the time they add first.</p><ul class="trip-sug">${pair.map(c => `<li><span class="tthumb sm">${media(c.p, photo(c.p, 120), 80)}</span>
+          <button class="tc-txt linkish" data-open="${esc(c.p.id)}"><b>${esc(c.p.name)}</b><span>${esc(CAT_NAME[c.p.primary])} · ${esc(c.why)}</span><small class="addinfo">Adds ${fmt(Math.round(c.ins.delta))} to a trip here</small></button></li>`).join('')}</ul></div>` : ''; })()}
+      ${moreLike(p)}
+      <div class="block" id="pl-food"><h3>Food nearby</h3><span class="skel skel-line w70"></span></div>
+
+      </section>
+      <section class="pl-sec pl-tools" id="s-tools" aria-label="Open elsewhere and your own notes"><h3 class="pl-h"><span>Yours</span><small>open elsewhere, notes, history</small></h3>
       <div class="openin" role="group" aria-label="Explore this place">
         <a class="openin-btn" data-glink="maps" target="_blank" rel="noopener" href="${googleMapsUrl(p)}">
           <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3.5c-5.7 0-10.3 4.6-10.3 10.3 0 7.4 10.3 14.7 10.3 14.7s10.3-7.3 10.3-14.7C26.3 8.1 21.7 3.5 16 3.5Z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="13.8" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
@@ -1181,33 +1222,8 @@ async function openPlace(id) {
           <span><b>Instagram</b><small>Search place hashtag</small></span></a>
       </div>
       <p class="small muted" style="margin:8px 0 0;text-align:center"><a target="_blank" rel="noopener" href="https://www.google.com/search?q=${encodeURIComponent('site:instagram.com "' + p.name + '"')}">Search Instagram posts and reels</a></p>
-      ${rankWhy(p) ? `<p class="small muted rankwhy">${esc(rankWhy(p))}</p>` : ''}
-      <div class="gallery" id="pl-gallery" hidden aria-label="More photos"></div>
-      ${goodToKnowHtml(p)}
-      ${p.aliases?.length ? `<p class="small muted" style="margin:12px 0 0">Also called ${p.aliases.slice(0, 3).map(esc).join(', ')}</p>` : ''}
-
-      <div class="block" id="pl-wx" aria-busy="true"><h3>Weather there</h3><span class="skel skel-line w90"></span><span class="skel skel-line w70"></span></div>
-      <div class="block about-block"><div class="about-heading"><h3>About</h3>${p.enwiki ? `<a class="wiki-mark" target="_blank" rel="noopener" href="https://en.wikipedia.org/wiki/${encodeURIComponent(p.enwiki.replace(/ /g, '_'))}" aria-label="Read this place on Wikipedia" title="Read on Wikipedia"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 11h4l3.2 10L16 9l3.8 12L23 11h4M8 11l4.2 10M20 21 24 11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>` : ''}</div>
-        <div id="extract" aria-busy="${!!p.enwiki}">${p.enwiki ? '<span class="sr">Loading the Wikipedia summary</span><span class="skel skel-line w100" aria-hidden="true"></span><span class="skel skel-line w90" aria-hidden="true"></span><span class="skel skel-line w70" aria-hidden="true"></span>' : ''}</div>
-        ${p.ele || p.fee || p.openingHours ? `<p class="small muted">${[p.ele ? `Elevation ${Math.round(p.ele)} m` : '', p.fee ? `Entry fee: ${esc(p.fee)}` : '', p.openingHours ? `Hours on OpenStreetMap: ${esc(p.openingHours)}` : ''].filter(Boolean).join(' · ')}</p>` : ''}
-        <p class="small" style="display:flex;gap:8px;align-items:center;margin-top:10px"><span class="trust-dot t-${p.trust}" aria-hidden="true"></span><span class="muted">${esc(p.trustWhy || '')}</span></p>
-      </div>
-
-      ${(() => { const idx = S.origin && !p.far ? tripIndex() : null, pair = idx ? nextStops(tripOrigin(), [p], S.places, { done: store.done(), density: idx.density }).slice(0, 14)
-          .map(c => { const stay = Math.min(stayFor(c.p), 90), ins = bestInsertion(tripOrigin(), [{ p }], c.p, stay, true); return { ...c, ins, per: c.score / (ins.delta + 20) }; })
-          .sort((x, y) => y.per - x.per).slice(0, 4) : [];
-        return pair.length ? `<div class="block"><h3>Then where?</h3><p class="small muted">${esc(potentialLine(idx, p))} Next stops from here, best for the time they add first.</p><ul class="trip-sug">${pair.map(c => `<li><span class="tthumb sm">${media(c.p, photo(c.p, 120), 80)}</span>
-          <button class="tc-txt linkish" data-open="${esc(c.p.id)}"><b>${esc(c.p.name)}</b><span>${esc(CAT_NAME[c.p.primary])} · ${esc(c.why)}</span><small class="addinfo">Adds ${fmt(Math.round(c.ins.delta))} to a trip here</small></button></li>`).join('')}</ul></div>` : ''; })()}
-      ${moreLike(p)}
-      <div class="block" id="pl-food"><h3>Food nearby</h3><span class="skel skel-line w70"></span></div>
-
       <div class="block"><h3><label for="pl-note">Your notes</label></h3><textarea id="pl-note" class="note-box" rows="3" maxlength="2000" placeholder="Parking, who to bring, what to order…" data-noteid="${esc(p.id)}">${esc(store.getNote(p.id))}</textarea><p class="small muted">Saved on this phone and synced if you are signed in.</p></div>
       <div class="cta2">
-        <div class="acts3" role="group" aria-label="Quick actions">
-          <button class="act" data-save="${esc(p.id)}" aria-pressed="${saved}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12v17l-6-4-6 4z"/></svg><span class="lbl">${saved ? 'Saved' : 'Save'}</span></button>
-          <a class="act" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8z"/></svg><span class="lbl">Directions</span></a>
-          <button class="act" data-share="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7"/></svg><span class="lbl">Share</span></button>
-        </div>
         <ul class="rowacts">
           <li><button data-done="${esc(p.id)}" aria-pressed="${done}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg><span class="lbl">${done ? 'Been there' : 'Mark as been'}</span></button></li>
           <li id="pl-datewrap" ${done ? '' : 'hidden'}><label class="datewrap"><span>When did you go?</span><input type="date" id="pl-date" data-doneid="${esc(p.id)}" value="${esc(store.done()[p.id]?.on || '')}" max="${new Date().toISOString().slice(0, 10)}"></label></li>
@@ -1217,10 +1233,12 @@ async function openPlace(id) {
           <li><button data-reportopen="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 5h13l-3 4 3 4H5"/></svg><span class="lbl">Report a problem</span></button></li>
         </ul>
       </div>
-      <div class="stickybar"><button class="btn wide" data-plan="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M5 6h11l-2 3.5 2 3.5H5"/></svg>Plan a day around it</button></div>
+      </section>
+      <div class="stickybar"><a class="btn quiet dirs" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}" aria-label="Directions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8z"/></svg><span>Directions</span></a><button class="btn plan" data-plan="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M5 6h11l-2 3.5 2 3.5H5"/></svg>Plan a day<span class="ai">&nbsp;around it</span></button></div>
     </div>`, 'place-title');
   S.placeDay = S.placeDay && S.placeDay >= new Date().toISOString().slice(0, 10) ? S.placeDay : S.day;
   S.dayHere = null;
+  navSpy();
   requestAnimationFrame(() => paintIntel(p, true));
   hourlyAt(p).then(h => { fillPlaceWeather(p, h); paintIntel(p, false); loadRoute(p); });
   loadGallery(p);
@@ -1287,18 +1305,34 @@ function paintIntel(p, pending = false) {
   S.lastIntel = { id: p.id, it };
   const env = { ...intelEnv(), id: p.id };
   const k = S.dayHere?.id === p.id && S.dayHere.t ? piDayHere(S.dayHere.t, env) : piDayHereLoading();
-  root.innerHTML = piHero(it, env) + piWeek(it, env) + `<div id="pl-here">${S.origin && !p.far ? k : ''}</div>` + piCards(it, env);
+  const put = (id, html) => { const el = document.querySelector('#sheet #' + id); if (el) el.innerHTML = html; };
+  const een = { ...env, more: 'More about this place' };
+  put('pi-week', piWeek(it, env)); put('pi-verdict', piHero(it, env, 'verdict'));
+  put('pi-when', piCards(it, env, 9, ['festival', 'dry']));
+  put('pi-plan', piHero(it, env, 'plan')); put('pi-how', piCards(it, env, 9, ['cost', 'drive', 'bring']));
+  put('pi-like', piCards(it, een, 4, ['effort', 'crowd', 'season', 'access', 'suits', 'rank', 'novelty']));
+  put('pi-near', piCards(it, env, 9, ['backup']));
+  const hereEl = document.querySelector('#sheet #pl-here');
+  if (hereEl) hereEl.innerHTML = S.origin && !p.far ? (S.dayHere?.id === p.id && S.dayHere.t ? piDayHere(S.dayHere.t, env) : piDayHereLoading()) : '';
   if (S.origin && !p.far && !(S.dayHere?.id === p.id && S.dayHere.k.startsWith(p.id + '|' + date))) {
     setTimeout(() => { const t = dayHereFor(p), el = document.querySelector('#sheet #pl-here'); if (el && root.dataset.id === p.id) el.innerHTML = t ? piDayHere(t, env) : ''; }, 40);
-  } else if (S.dayHere?.id === p.id && !S.dayHere.t) { const el = root.querySelector('#pl-here'); if (el) el.innerHTML = ''; }
+  } else if (S.dayHere?.id === p.id && !S.dayHere.t && hereEl) hereEl.innerHTML = '';
 }
 
+/** Highlights the section you are reading in the sheet's quick-jump bar. */
+function navSpy() {
+  const sh = $('#sheet'), btns = [...sh.querySelectorAll('.pl-nav [data-jump]')]; if (!btns.length) return;
+  const secs = btns.map(b => document.getElementById(b.dataset.jump));
+  const on = () => { const y = sh.scrollTop + 90; let cur = 0; secs.forEach((el, i) => { if (el && el.offsetTop <= y + 0) cur = i; }); btns.forEach((b, i) => b.classList.toggle('on', i === cur)); };
+  if (sh._spy) sh.removeEventListener('scroll', sh._spy);
+  sh._spy = () => { cancelAnimationFrame(sh._spyf); sh._spyf = requestAnimationFrame(on); };
+  sh.addEventListener('scroll', sh._spy, { passive: true }); on();
+}
 function fillPlaceWeather(p, h) {
   const el = document.querySelector('#sheet #pl-wx'); if (!el) return;
-  if (!h) { el.innerHTML = '<h3>Weather there</h3><p class="small muted">The forecast did not load. Check your connection.</p>'; el.setAttribute('aria-busy', 'false'); return; }
+  if (!h) { el.innerHTML = '<h3>Hour by hour</h3><p class="small muted">The forecast did not load. Check your connection.</p>'; el.setAttribute('aria-busy', 'false'); return; }
   const day = h.days.find(d => d.date === S.placeDay) || h.days.find(d => d.date >= S.placeDay) || h.days[0];
-  el.innerHTML = `<h3>Weather there</h3>
-    <div class="scroller trip-days" role="group" aria-label="Which day">${h.days.map(d => `<button class="chip" data-placeday="${d.date}" aria-pressed="${d.date === day.date}">${cuteWeather(wmo(d.code).icon)}<span>${esc(dayName(d.date))}<small>${d.tmax}° · ${d.rp ?? 0}% rain</small></span></button>`).join('')}</div>
+  el.innerHTML = `<h3>Hour by hour</h3>
     <div class="hourly"><p class="hour-line">${esc(dayLine(day))}</p>
       <div class="hours" aria-hidden="true">${day.hours.filter(x => x.h >= 5 && x.h <= 21).map(x => `<i class="in"><b style="height:${Math.max(4, x.rp)}%"></b><span>${x.h % 3 === 0 ? `${(x.h % 12) || 12}${x.h < 12 ? 'a' : 'p'}` : ''}</span></i>`).join('')}</div>
       <p class="small muted">Chance of rain each hour. Sunrise ${esc(day.sunrise || '?')}, sunset ${esc(day.sunset || '?')}.</p></div>`;
@@ -2299,7 +2333,7 @@ document.addEventListener('click', e => {
     if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every drive time' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
     return;
   }
-  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-tlen],[data-tkind],[data-topen],[data-tway],[data-mapmode],[data-gotrips],[data-tsel],[data-multi],[data-from],[data-fromlen],[data-fromway],[data-fromopen],[data-ppl],[data-dayhere]');
+  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-tlen],[data-tkind],[data-topen],[data-tway],[data-mapmode],[data-gotrips],[data-tsel],[data-multi],[data-from],[data-fromlen],[data-fromway],[data-fromopen],[data-ppl],[data-dayhere],[data-jump]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
   if (d.tab) return setView(d.tab);
@@ -2374,6 +2408,7 @@ document.addEventListener('click', e => {
   }
   if (d.deltrip) { store.deleteTrip(d.deltrip); renderAll(); return announce('Trip deleted'); }
   if (d.layer) { S.mapLayer = S.mapLayer === d.layer ? null : d.layer; S.mapSel = null; S.mapSpot = null; return renderMap(); }
+  if (d.jump) { const el = document.getElementById(d.jump); if (el) el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); return; }
   if (d.placeday) { S.placeDay = d.placeday; if (S.placeHourly) { fillPlaceWeather(S.placeHourly.p, S.placeHourly.h); paintIntel(S.placeHourly.p, false); } return; }
   if (d.ppl) { const n = Math.max(1, Math.min(8, (Number(store.getPref('people')) || 2) + Number(d.ppl))); store.setPref('people', n); const p = S.placeHourly?.p || findPlace(document.querySelector('#pl-intel')?.dataset.id); if (p) paintIntel(p, false); return; }
   if (d.dayhere) return openAutoTrip(S.dayHere?.t);
