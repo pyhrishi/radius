@@ -17,6 +17,8 @@ import { dialSvg, bandAt, BANDS, bandOf } from './dial.js';
 import { fetchT } from './area.js';
 import { WORLD, REGIONS, flag, fold, localMatches, fromNominatim, usable } from './worldcities.js';
 import { placeLink, parsePlaceLink, icsEvent, fuelCost } from './share.js';
+import { placeIntel } from './placeintel.js';
+import { piHero, piCards, piDayHere, piDayHereLoading } from './placeui.js';
 import { openNow } from './hours.js';
 import { daylightLeft, goldenHour, clock as sunClock } from './sun.js';
 import { refineDriveTimes } from './roads.js';
@@ -1142,7 +1144,7 @@ async function openPlace(id) {
         ${p.best?.length ? `<div role="listitem"><b>${esc(monthRange(p.best))}</b><span>best months</span></div>` : ''}
         ${FAME[p.gemLabel] ? `<div role="listitem"><b>${esc(FAME[p.gemLabel])}</b><span>${p.landmark ? `${esc(p.landmark)} is known for it` : 'A place to explore'}</span></div>` : ''}
       </div>
-      <p class="besthour">${cuteIcon('night-sky', 18)}<span><b>Best time of day:</b> ${esc(bestHour(p))}</span></p>
+      <div class="pi-wrap" id="pl-intel" data-id="${esc(p.id)}">${p.far || !p.driveMins ? `<p class="besthour">${cuteIcon('night-sky', 18)}<span><b>Best time of day:</b> ${esc(bestHour(p))}</span></p>` : ''}</div>
       <div class="openin" role="group" aria-label="Explore this place">
         <a class="openin-btn" data-glink="maps" target="_blank" rel="noopener" href="${googleMapsUrl(p)}">
           <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3.5c-5.7 0-10.3 4.6-10.3 10.3 0 7.4 10.3 14.7 10.3 14.7s10.3-7.3 10.3-14.7C26.3 8.1 21.7 3.5 16 3.5Z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="13.8" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
@@ -1164,12 +1166,6 @@ async function openPlace(id) {
       ${p.aliases?.length ? `<p class="small muted" style="margin:12px 0 0">Also called ${p.aliases.slice(0, 3).map(esc).join(', ')}</p>` : ''}
 
       <div class="block" id="pl-wx" aria-busy="true"><h3>Weather there</h3><span class="skel skel-line w90"></span><span class="skel skel-line w70"></span></div>
-      ${p.fits ? `<div class="block"><h3>Best time to go</h3>
-        <p>${p.best.length ? `Best from ${esc(monthRange(p.best))}.` : ''} ${p.inSeason ? '<strong>This month is one of the best.</strong>' : `${MON[nowMonth]} is ${p.fits[nowMonth] >= .55 ? 'fine' : 'not ideal'}.`}</p>
-        <div class="months" role="img" aria-label="${esc(`How good each month is. Best: ${monthRange(p.best)}.`)}">${p.fits.map((f, m) => `<i class="${p.best.includes(m + 1) ? 'best' : ''} ${m === nowMonth ? 'now' : ''}" style="height:${Math.max(10, Math.round(f * 100))}%"></i>`).join('')}</div>
-        <div class="mlabels" aria-hidden="true">${MON.map((m, i) => `<span class="${i === nowMonth ? 'now' : ''}">${m[0]}</span>`).join('')}</div>
-        <p class="small muted" style="margin-top:10px">${p.isFall ? 'Waterfalls run strongest in and just after the wettest months. ' : ''}Worked out from the last 3 years of local rain and heat: a rule of thumb, not a promise.</p></div>` : ''}
-
       <div class="block about-block"><div class="about-heading"><h3>About</h3>${p.enwiki ? `<a class="wiki-mark" target="_blank" rel="noopener" href="https://en.wikipedia.org/wiki/${encodeURIComponent(p.enwiki.replace(/ /g, '_'))}" aria-label="Read this place on Wikipedia" title="Read on Wikipedia"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 11h4l3.2 10L16 9l3.8 12L23 11h4M8 11l4.2 10M20 21 24 11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>` : ''}</div>
         <div id="extract" aria-busy="${!!p.enwiki}">${p.enwiki ? '<span class="sr">Loading the Wikipedia summary</span><span class="skel skel-line w100" aria-hidden="true"></span><span class="skel skel-line w90" aria-hidden="true"></span><span class="skel skel-line w70" aria-hidden="true"></span>' : ''}</div>
         ${p.ele || p.fee || p.openingHours ? `<p class="small muted">${[p.ele ? `Elevation ${Math.round(p.ele)} m` : '', p.fee ? `Entry fee: ${esc(p.fee)}` : '', p.openingHours ? `Hours on OpenStreetMap: ${esc(p.openingHours)}` : ''].filter(Boolean).join(' · ')}</p>` : ''}
@@ -1203,7 +1199,9 @@ async function openPlace(id) {
       <div class="stickybar"><button class="btn wide" data-plan="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M5 6h11l-2 3.5 2 3.5H5"/></svg>Plan a day around it</button></div>
     </div>`, 'place-title');
   S.placeDay = S.placeDay && S.placeDay >= new Date().toISOString().slice(0, 10) ? S.placeDay : S.day;
-  hourlyAt(p).then(h => fillPlaceWeather(p, h));
+  S.dayHere = null;
+  requestAnimationFrame(() => paintIntel(p, true));
+  hourlyAt(p).then(h => { fillPlaceWeather(p, h); paintIntel(p, false); });
   loadGallery(p);
   const foodFallback = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('restaurants near ' + p.name + ' ' + p.lat + ',' + p.lng)}`;
   foodNear(p).then(f => {
@@ -1227,6 +1225,39 @@ async function openPlace(id) {
       }
     } catch { const el = $('#extract'); if (el) { el.innerHTML = '<p class="muted">The Wikipedia summary did not load. Check your connection.</p>'; el.setAttribute('aria-busy', 'false'); } }
   }
+}
+
+
+// ---------- place sheet: your day there (verdict, when to leave, a day here, cards that fit the kind of place) ----------
+const longDay = date => {
+  const d = new Date(date + 'T12:00:00'), t = new Date(); t.setHours(12, 0, 0, 0);
+  const diff = Math.round((d - t) / 864e5);
+  return diff === 0 ? 'today' : diff === 1 ? 'tomorrow' : d.toLocaleDateString('en-IN', { weekday: 'long' });
+};
+const inIndia = o => !!o && o.lat > 6 && o.lat < 37.5 && o.lng > 68 && o.lng < 98;
+const intelEnv = () => ({ esc, clock, fmt, dayName, media, photo, CAT_NAME, monthRange });
+function dayHereFor(p) {
+  if (!S.origin || p.far || !tripIndex()) return null;
+  const k = `${p.id}|${S.placeDay || S.day}|${tripIdx.k}`;
+  if (S.dayHere?.k === k) return S.dayHere.t;
+  let t = null;
+  try { t = buildTrips(tripOrigin(), S.places, LENGTHS.half, planOpts({ anchor: p }))[0] || buildTrips(tripOrigin(), S.places, LENGTHS.day, planOpts({ anchor: p }))[0] || null; } catch (e) { console.warn('day here', e); }
+  if (t && (t.stops.length < 2 || !t.stops.some(x => x.id === p.id))) t = null;
+  S.dayHere = { k, t, id: p.id };
+  return t;
+}
+/** Everything here comes from data already on the phone, so it paints at once; the forecast fills in when it arrives. */
+function paintIntel(p, pending = false) {
+  const root = document.querySelector('#sheet #pl-intel'); if (!root || root.dataset.id !== p.id) return;
+  const date = S.placeDay || S.day, h = S.placeHourly?.p === p ? S.placeHourly.h : null;
+  const wx = h?.days.find(d => d.date === date) || null;
+  const it = placeIntel(p, { origin: S.origin, places: S.places, date, dayLabel: longDay(date), wx, days: h?.days || null, weatherPending: pending, month: new Date(date + 'T12:00:00').getMonth(), people: Number(store.getPref('people')) || 2, done: store.done(), india: inIndia(S.origin) });
+  const env = intelEnv();
+  const k = S.dayHere?.id === p.id && S.dayHere.t ? piDayHere(S.dayHere.t, env) : piDayHereLoading();
+  root.innerHTML = piHero(it, env) + `<div id="pl-here">${S.origin && !p.far ? k : ''}</div>` + piCards(it, env);
+  if (S.origin && !p.far && !(S.dayHere?.id === p.id && S.dayHere.k.startsWith(p.id + '|' + date))) {
+    setTimeout(() => { const t = dayHereFor(p), el = document.querySelector('#sheet #pl-here'); if (el && root.dataset.id === p.id) el.innerHTML = t ? piDayHere(t, env) : ''; }, 40);
+  } else if (S.dayHere?.id === p.id && !S.dayHere.t) { const el = root.querySelector('#pl-here'); if (el) el.innerHTML = ''; }
 }
 
 function fillPlaceWeather(p, h) {
@@ -2235,7 +2266,7 @@ document.addEventListener('click', e => {
     if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every drive time' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
     return;
   }
-  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-tlen],[data-tkind],[data-topen],[data-tway],[data-mapmode],[data-gotrips],[data-tsel],[data-multi],[data-from],[data-fromlen],[data-fromway],[data-fromopen]');
+  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-tlen],[data-tkind],[data-topen],[data-tway],[data-mapmode],[data-gotrips],[data-tsel],[data-multi],[data-from],[data-fromlen],[data-fromway],[data-fromopen],[data-ppl],[data-dayhere]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
   if (d.tab) return setView(d.tab);
@@ -2310,7 +2341,9 @@ document.addEventListener('click', e => {
   }
   if (d.deltrip) { store.deleteTrip(d.deltrip); renderAll(); return announce('Trip deleted'); }
   if (d.layer) { S.mapLayer = S.mapLayer === d.layer ? null : d.layer; S.mapSel = null; S.mapSpot = null; return renderMap(); }
-  if (d.placeday) { S.placeDay = d.placeday; if (S.placeHourly) fillPlaceWeather(S.placeHourly.p, S.placeHourly.h); return; }
+  if (d.placeday) { S.placeDay = d.placeday; if (S.placeHourly) { fillPlaceWeather(S.placeHourly.p, S.placeHourly.h); paintIntel(S.placeHourly.p, false); } return; }
+  if (d.ppl) { const n = Math.max(1, Math.min(8, (Number(store.getPref('people')) || 2) + Number(d.ppl))); store.setPref('people', n); const p = S.placeHourly?.p || findPlace(document.querySelector('#pl-intel')?.dataset.id); if (p) paintIntel(p, false); return; }
+  if (d.dayhere) return openAutoTrip(S.dayHere?.t);
   if (d.act === 'moretext') { const m = document.querySelector('#sheet .more-text'); if (m) { m.hidden = !m.hidden; t.textContent = m.hidden ? 'Read more' : 'Show less'; } return; }
   if (d.opentrip) return openSavedTrip(d.opentrip);
   if (d.plan) return openPlan(d.plan, $('#sheet [data-placeday][aria-pressed="true"]')?.dataset.placeday || S.day, null);
