@@ -77,7 +77,7 @@ export function bestInsertion(origin, route, cand, stay = 60, loop = true) {
 
 // ---------- time of day ----------
 /** The best window (minutes of the day) to be at a kind of place. */
-function windowFor(p, c) {
+export function windowFor(p, c) {
   const rise = c.sunrise, set = c.sunset;
   switch (p.primary) {
     case 'hills': return [rise - 25, rise + 150];          // be on top for sunrise, off the rock before the heat

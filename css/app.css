@@ -985,3 +985,12 @@ input, select, textarea { font-size: max(16px, 1em); } /* iOS zooms into smaller
 .tr-rail .tc-facts span { font-size: .74rem; padding: 3px 8px; }
 .tr-rail .tcard2 .btn { min-height: 38px; font-size: .9rem; }
 #view-map:has(.modeswitch [data-mapmode="trips"][aria-pressed="true"]) .leaflet-top { top: 190px; }
+
+/* per-stop intelligence chips */
+.intel { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 5px; }
+.intel li { font-size: .74rem; line-height: 1.25; padding: 3px 9px; border-radius: 999px; background: var(--raised); color: var(--muted); }
+.intel li.good { background: color-mix(in srgb, var(--good) 20%, var(--raised)); color: var(--text); }
+.intel li.warn { background: color-mix(in srgb, var(--warn) 24%, var(--raised)); color: var(--text); font-weight: 600; }
+.t-stop .tcard { flex-wrap: wrap; } .t-stop .tcard .intel { flex: 1 0 100%; order: 5; }
+.mstop + .intel { margin: 6px 0 4px 34px; }
+.addinfo { display: block; margin-top: 2px; font-size: .74rem; color: var(--muted); } .addinfo.warn { color: var(--warn); } .addinfo.good { color: var(--moss); }

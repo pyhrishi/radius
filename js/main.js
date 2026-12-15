@@ -10,6 +10,7 @@ import { fetchForecast, fetchClimate, dayFor, dayVerdict, wmo, weekendDates, sea
 import { localLeg, draftTrip, timeline, suggestStops, nextStops, rainPlan, carryList, stayFor, STAY_STEPS, bestHour, mapsRoute, planText, clock, fmt } from './plan.js';
 import { roadLegs } from './route.js';
 import { buildIndex, potentialLine } from './pockets.js';
+import { stopIntel, detourOf, addVerdict } from './stopintel.js';
 import { buildTrips, tasteBonus, bestInsertion, LENGTHS } from './autotrip.js';
 import { hourlyAt, rainBetween, dayLine, foodNear, staysNear } from './near.js';
 import { dialSvg, bandAt, BANDS, bandOf } from './dial.js';
@@ -198,7 +199,7 @@ async function build(o) {
         if (!skyStarted && st.places.length) { skyStarted = true; loadSky(); }
         if (st.phase === 'wikidata') wikipediaImages(st.places, fetchT).then(() => { if (!signal.aborted) renderAll(); });
         const now = Date.now();
-        if (st.phase !== 'osm' || now - lastRender > 1500) { lastRender = now; renderAll(); }
+        if (st.phase !== 'osm' || now - lastRender > (S.view === 'discover' ? 4000 : 2500)) { lastRender = now; renderAll(); }
         saveArea(st.phase === 'done');
       },
     });
@@ -1526,7 +1527,8 @@ function renderMulti() {
       n++; const p = s.x.place;
       return `<li class="mrow"><span class="mleg">${cuteIcon('drives', 14)} ${fmt(s.leg.mins)} drive${s.leg.km ? `, ${s.leg.km} km` : ''}${s.leg.est ? ' (est.)' : ''}</span>
         <div class="mstop"><span class="mnum" style="--dc:${DAY_COLORS[pl.di % 3]}">${n}</span><span class="tthumb sm">${media(p, photo(p, 120), 80)}</span>
-        <button class="tc-txt linkish" data-open="${esc(p.id)}"><b>${esc(p.name)}</b><span>${clock12(s.arrive)} · ${esc(CAT_NAME[p.primary])} · about ${fmt(s.x.stay)} there</span></button></div></li>`;
+        <button class="tc-txt linkish" data-open="${esc(p.id)}"><b>${esc(p.name)}</b><span>${clock12(s.arrive)} · ${esc(CAT_NAME[p.primary])} · about ${fmt(s.x.stay)} there</span></button></div>
+        ${chipsHtml(stopIntel(p, { arrive: s.arrive, stay: s.x.stay, date: addDays(t.date, pl.di), wx: pl.wx, sunrise: hhmm(pl.wx?.sunrise) ?? undefined, sunset: hhmm(pl.wx?.sunset) ?? undefined, month: new Date(`${addDays(t.date, pl.di)}T12:00:00`).getMonth(), detour: t.days[pl.di].stops.length > 1 ? detourOf(t.days[pl.di].stops.map(x => x.place), s.i, pl.pts[0], legFn(pl.pts[0])) : null }))}</li>`;
     }).join('');
     let tail;
     if (pl.home) tail = `<li class="mnight"><b>${clock12(pl.end)}</b> Home: ${fmt(pl.home.leg.mins)} drive back to ${esc(label)}</li>`;
@@ -1654,6 +1656,10 @@ function openPlan(id, date = S.day, prefer = null, stops = null) {
   });
 }
 
+/** Minutes between two points for a trip's own legs: long to or from the start, short hops between stops. */
+const legFn = o => (a, b) => { const km = haversineKm(a, b); return a === o || b === o ? estimateMins(km) : localLeg(km); };
+const chipsHtml = chips => chips.length ? `<ul class="intel" aria-label="About this stop">${chips.map(c => `<li class="${c.tone}">${esc(c.text)}</li>`).join('')}</ul>` : '';
+
 function tripModel() {
   const tr = S.trip, a = findPlace(tr.anchorId);
   const stops = tr.stops.map(s => ({ ...s, place: findPlace(s.id) })).filter(s => s.place);
@@ -1671,7 +1677,10 @@ function tripModel() {
   const swaps = day ? rainPlan(tl, S.places, (p, from, to) => rainBetween(day, from, to)) : [];
   const hrs = day?.hours.filter(h => h.h * 60 >= tl.leave - 60 && h.h * 60 <= tl.back) || null;
   const chain = stops.map(s => s.place), idx = tripIndex();
-  const sug = nextStops(tripOrigin(), chain.length ? chain : [a], tr.pool || S.places, { exclude: tr.stops.map(s => s.id), done: store.done(), prefer: tr.prefer, density: idx ? idx.density : null }).slice(0, 6);
+  const org = tripOrigin(), route = stops.map(s => ({ p: s.place }));
+  const sug = nextStops(org, chain.length ? chain : [a], tr.pool || S.places, { exclude: tr.stops.map(s => s.id), done: store.done(), prefer: tr.prefer, density: idx ? idx.density : null }).slice(0, 14)
+    .map(c => { const stay = Math.min(stayFor(c.p), 90), ins = bestInsertion(org, route, c.p, stay, true); return { ...c, stay, ins, verdict: addVerdict(ins, { endNow: tl.back, sunset: tl.sunset }), after: ins.index === 0 ? 'before stop 1' : `after stop ${ins.index}` }; })
+    .sort((x, y) => (y.verdict.fits - x.verdict.fits) || (y.score / (y.ins.delta + 20) - x.score / (x.ins.delta + 20))).slice(0, 6);
   return { tr, a, stops, day, tl, swaps, carry: carryList(tl, hrs), sug };
 }
 
@@ -1739,9 +1748,11 @@ function renderTrip() {
       if (s.kind === 'drive') return `<li class="t-drive"><span class="dline" aria-hidden="true"></span><span>${cuteIcon('drives', 16)} ${esc(s.title)}${s.detail ? `, ${esc(s.detail)}` : ''}${s.leg?.est ? ' (est.)' : ''}</span></li>`;
       if (s.kind === 'stop') {
         const i = s.index, p = s.place;
+        const chips = chipsHtml(stopIntel(p, { arrive: s.t, stay: s.stay, date: tr.date, wx: day, sunrise: tl.sunrise, sunset: tl.sunset, month: new Date(`${tr.date}T12:00:00`).getMonth(), detour: n > 1 ? detourOf(stops.map(x => x.place), i, tripOrigin(), legFn(tripOrigin())) : null }));
         return `<li class="t-stop"><div class="tcard"><div class="tc-time"><time>${clock(s.t)}</time><span>Stop ${i + 1}</span></div>
           <button class="tc-main" data-open="${esc(p.id)}"><span class="tthumb">${media(p, photo(p, 200), 120)}</span>
             <span class="tc-txt"><b>${esc(p.name)}</b><span>${esc(CAT_NAME[p.primary])}${i === 0 && p.id === a.id ? ' · your pick' : ''}</span>${s.detail ? `<small>${esc(s.detail)}</small>` : ''}</span></button>
+          ${chips}
           <div class="tc-acts">
             <button class="chip small stay" data-trip="stay" data-i="${i}" aria-label="Time at ${esc(p.name)}: ${fmt(s.stay)}. Tap to change"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>${fmt(s.stay).replace(' min', 'm')}</button>
             <button class="ib" data-trip="up" data-i="${i}" aria-label="Move ${esc(p.name)} earlier" ${i === 0 ? 'disabled' : ''}><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
@@ -1760,7 +1771,7 @@ function renderTrip() {
     }).join('')}</ol>
 
     ${sug.length ? `<h3 class="trip-h">Add a stop</h3><ul class="trip-sug">${sug.map(c => `<li><span class="tthumb sm">${media(c.p, photo(c.p, 120), 80)}</span>
-      <span class="tc-txt"><b>${esc(c.p.name)}</b><span>${esc(CAT_NAME[c.p.primary])} · ${esc(c.why)}</span></span>
+      <span class="tc-txt"><b>${esc(c.p.name)}</b><span>${esc(CAT_NAME[c.p.primary])} · ${esc(c.why)}</span><small class="addinfo ${c.verdict.tone}">+${fmt(Math.round(c.ins.delta))} on the day · goes ${esc(c.after)} · ${esc(c.verdict.text)}</small></span>
       <button class="ib add" data-trip="add" data-id="${esc(c.p.id)}" aria-label="Add ${esc(c.p.name)}"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></li>`).join('')}</ul>` : ''}
 
     <h3 class="trip-h">What to carry</h3>
@@ -1797,7 +1808,12 @@ function tripAct(d) {
       st[i] = { id: next.p.id, stay: Math.min(stayFor(next.p), 120) }; announce(`Swapped in ${next.p.name}`, false); return done();
     }
     case 'swapin': st[i] = { id: d.id, stay: stayFor(findPlace(d.id)) }; return done();
-    case 'add': { const p = findPlace(d.id); st.push({ id: d.id, stay: Math.min(stayFor(p), 90) }); announce(`Added ${p.name}`, false); return done(); }
+    case 'add': {
+      const p = findPlace(d.id), stay = Math.min(stayFor(p), 90), route = st.map(x => ({ p: findPlace(x.id) })).filter(x => x.p);
+      const ins = bestInsertion(tripOrigin(), route, p, stay, true);  // it goes where it costs the least, not at the end
+      st.splice(ins.index, 0, { id: d.id, stay });
+      announce(`Added ${p.name} as stop ${ins.index + 1}, +${fmt(Math.round(ins.delta))} on the day`, false); return done();
+    }
     case 'share': { const tl = S.tripLast; return share('Day out', planText(tl, dayName(tr.date)), mapsRoute(S.origin, st.map(s => findPlace(s.id)).filter(Boolean))); }
     case 'save': {
       const a = findPlace(tr.anchorId);
