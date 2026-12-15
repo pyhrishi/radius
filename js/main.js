@@ -799,19 +799,20 @@ function renderMap() {
     });
     return;
   }
-  let ranked = [];
+  let ranked = [], fp = '';
   if (S.mapMode === 'trips') tripsPanel(); else {
   $('#mapCards').dataset.mode = 'places';
   const t = myTaste(), done = store.done();
   const ringCount = Object.fromEntries(BANDS.map(b => [b.id, S.places.filter(p => (S.cat === 'all' || p.cats.includes(S.cat)) && bandOf(p.crowKm) === b.id).length]));
   const catCount = {}; for (const p of S.places) for (const c of p.cats) catCount[c] = (catCount[c] || 0) + 1;
-  top.innerHTML = `${modeSwitch()}<div class="scroller" role="group" aria-label="Trip length">
+  fp = `<h3 class="fh">How far</h3><div class="fwrap" role="group" aria-label="Distance">
       <button class="chip" data-band="all" aria-pressed="${S.band === 'all'}">Anything <span class="n">${S.places.length}</span></button>
       ${BANDS.map(b => `<button class="chip" data-band="${b.id}" aria-pressed="${S.band === b.id}">${esc(b.label)} <span class="n">${ringCount[b.id]}</span></button>`).join('')}</div>
-    <div class="scroller" role="group" aria-label="Kind of place">
+    ${Object.keys(store.saved()).length || Object.keys(store.done()).length ? `<h3 class="fh">Only show</h3><div class="fwrap" role="group" aria-label="Only show">
+      ${Object.keys(store.saved()).length ? `<button class="chip" data-layer="saved" aria-pressed="${S.mapLayer === 'saved'}">${cuteIcon('hills', 18)}Saved <span class="n">${Object.keys(store.saved()).length}</span></button>` : ''}
+      ${Object.keys(store.done()).length ? `<button class="chip" data-layer="been" aria-pressed="${S.mapLayer === 'been'}">${cuteIcon('drives', 18)}Been <span class="n">${Object.keys(store.done()).length}</span></button>` : ''}</div>` : ''}
+    <h3 class="fh">Kinds of place</h3><div class="fwrap" role="group" aria-label="Kind of place">
       <button class="chip small" data-cat="all" aria-pressed="${S.cat === 'all'}">All kinds</button>
-      ${Object.keys(store.saved()).length ? `<button class="chip small" data-layer="saved" aria-pressed="${S.mapLayer === 'saved'}">${cuteIcon('hills', 18)}Saved <span class="n">${Object.keys(store.saved()).length}</span></button>` : ''}
-      ${Object.keys(store.done()).length ? `<button class="chip small" data-layer="been" aria-pressed="${S.mapLayer === 'been'}">${cuteIcon('drives', 18)}Been <span class="n">${Object.keys(store.done()).length}</span></button>` : ''}
       ${CATEGORIES.filter(c => catCount[c.id]).map(c => `<button class="chip small" data-cat="${c.id}" aria-pressed="${S.cat === c.id}">${catIcon(c.id, 18)}${esc(c.name)}</button>`).join('')}</div>`;
 
   ranked = mapRanked();
@@ -820,10 +821,10 @@ function renderMap() {
   const sel = S.mapSel ? ranked.find(p => p.id === S.mapSel) : null;
   if (sel && !shown.includes(sel)) shown.unshift(sel);
   const tr = S.band === 'all' ? null : BANDS.find(x => x.id === S.band);
-  const recenter = `<span class="map-zoom"><button class="map-recenter" data-act="zoomin" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button><button class="map-recenter" data-act="zoomout" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button></span><button class="map-recenter" data-act="recenter" aria-label="Fit the whole ring on screen"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>`;
+  const recenter = `<span class="map-ctrls"><span class="map-zoom"><button class="map-recenter" data-act="zoomin" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button><button class="map-recenter" data-act="zoomout" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button></span><button class="map-recenter" data-act="recenter" aria-label="Fit the whole ring on screen"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button></span>`;
   const what = S.mapView ? 'in the part of the map you chose' : S.mapLayer === 'saved' ? 'you saved' : S.mapLayer === 'been' ? 'you have been to' : S.mapSpot ? 'within 20 km of the spot you tapped' : tr ? esc(tr.label.replace('Under', 'under')) : 'within 300 km';
   const clear = S.mapSpot || S.mapView ? '<button class="see" data-act="clearspot">Clear</button>' : '';
-  cards.innerHTML = shown.length ? `<div class="map-head"><p aria-live="polite"><b>${ranked.length} ${ranked.length === 1 ? 'place' : 'places'}</b> ${what}${S.building ? ', still scanning' : ''}. ${S.gaps && !S.building ? 'Some areas did not answer, so the map may have gaps. <button class="see" data-act="rescan">Scan again</button> ' : ''}${S.mapSpot ? '' : 'Tap the map to look around any spot.'} ${clear}</p>${recenter}</div>
+  cards.innerHTML = shown.length ? `<div class="map-head"><p aria-live="polite"><b>${ranked.length.toLocaleString('en-IN')} ${ranked.length === 1 ? 'place' : 'places'}</b> ${what}${S.building ? ' · scanning' : ''}${S.gaps && !S.building ? ' · <button class="see" data-act="rescan">Scan again</button>' : ''} ${clear}</p>${recenter}</div>
     <div class="mcards" id="mcards">${shown.map(p => `<div class="mcard${p.id === S.mapSel ? ' sel' : ''}" data-id="${esc(p.id)}">
       <button class="mcard-open" data-open="${esc(p.id)}"><span class="mthumb">${media(p, photo(p, 200), 120)}</span>
         <span class="mbody"><b>${esc(p.name)}</b><span>${fmtMins(p.driveMins)} ${esc(p.dir)} · ${esc(CAT_NAME[p.primary])}</span>
@@ -833,13 +834,14 @@ function renderMap() {
     : `<div class="map-head"><p>${S.mapSpot ? 'Nothing within 20 km of that spot.' : 'Nothing here with these filters. Try Anything or All kinds.'} ${clear}</p>${recenter}</div>`;
 
   }
+  mapChrome(S.mapMode === 'trips' ? tripFilters() : fp);
 
   // the map itself
   const el = $('#map'), style = theme() === 'light' ? 'light_all' : 'dark_all';
   if (!S.map) {
     S.map = L.map(el, { zoomControl: false, attributionControl: false }).setView([S.origin.lat, S.origin.lng], 8);
-    L.control.attribution({ position: 'topright', prefix: false }).addTo(S.map);
-    S.map.on('click', e => { S.mapSpot = { lat: e.latlng.lat, lng: e.latlng.lng }; S.mapLayer = null; S.mapSel = null; renderMap(); });
+    L.control.attribution({ position: 'bottomleft', prefix: false }).addTo(S.map);
+    S.map.on('click', e => { if (S.mapFiltersOpen) { S.mapFiltersOpen = false; return renderMap(); } S.mapSpot = { lat: e.latlng.lat, lng: e.latlng.lng }; S.mapLayer = null; S.mapSel = null; renderMap(); });
     S.layer = L.layerGroup().addTo(S.map); S.plLayer = L.layerGroup().addTo(S.map);
     S.map.on('zoomend', () => drawMarkers());
     S.map.on('dragend', () => { const b = $('#mapArea'); if (b && !S.mapView) b.hidden = false; });
@@ -1337,17 +1339,13 @@ function tripsKey() {
 function lenIcon(id) { return { eve: '<path d="M4 16h16M7 16a5 5 0 0110 0M12 6v2M5.5 9.5L7 11M18.5 9.5L17 11"/>', half: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/>', day: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', wkd: '<path d="M4 18l5-9 4 6 3-4 4 7z"/><circle cx="17" cy="6" r="1.8"/>', d3: '<path d="M3 18l5-10 4 7 3-5 6 8z"/><path d="M12 3l1 2 2 .3-1.5 1.4.4 2L12 7.7 10.1 8.7l.4-2L9 5.3l2-.3z"/>' }[id]; }
 const lenSub = { eve: '4 hours', half: '7 hours', day: '11 hours', wkd: '2 days', d3: '3 days' };
 
-function plannerHtml() {
+const lenRow = () => `<div class="lenpick" role="group" aria-label="How long">${Object.values(LENGTHS).map(l => `<button data-tlen="${l.id}" aria-pressed="${S.tv.len === l.id}" title="${lenSub[l.id]}"><svg viewBox="0 0 24 24" aria-hidden="true">${lenIcon(l.id)}</svg><b>${esc(l.label)}</b></button>`).join('')}</div>`;
+const tripFilters = () => {
   const tv = S.tv, present = CATEGORIES.filter(c => S.places.some(p => p.primary === c.id));
-  return `<section class="planner" aria-label="Plan a trip">
-    <div class="scroller prefs" role="group" aria-label="Mode and preferences">${modeSwitch()}
-      <button class="chip small" data-tway="loop" aria-pressed="${tv.way !== 'oneway'}">Back home</button><button class="chip small" data-tway="oneway" aria-pressed="${tv.way === 'oneway'}">One way</button>
-      <span class="chip-sep" aria-hidden="true"></span>
-      ${present.map(c => `<button class="chip small" data-tkind="${esc(c.id)}" aria-pressed="${tv.kinds.has(c.id)}">${catIcon(c.id)}${esc(c.name)}</button>`).join('')}</div>
-    <div class="lenpick" role="group" aria-label="How long">${Object.values(LENGTHS).map(l => `<button data-tlen="${l.id}" aria-pressed="${tv.len === l.id}" title="${lenSub[l.id]}"><svg viewBox="0 0 24 24" aria-hidden="true">${lenIcon(l.id)}</svg><b>${esc(l.label)}</b></button>`).join('')}</div>
-    <div class="scroller daypick" id="tr-days" role="group" aria-label="Which day">${daysHtml()}</div>
-  </section>`;
-}
+  return `<h3 class="fh">Which day</h3><div class="fwrap daypick" id="tr-days" role="group" aria-label="Which day">${daysHtml()}</div>
+    <h3 class="fh">The trip</h3><div class="fwrap" role="group" aria-label="Where it ends"><button class="chip" data-tway="loop" aria-pressed="${tv.way !== 'oneway'}">Back home</button><button class="chip" data-tway="oneway" aria-pressed="${tv.way === 'oneway'}">One way</button></div>
+    <h3 class="fh">Kinds of place <small>${tv.kinds.size ? `${tv.kinds.size} chosen` : 'all'}</small></h3><div class="fwrap" role="group" aria-label="Kinds of place">${present.map(c => `<button class="chip small" data-tkind="${esc(c.id)}" aria-pressed="${tv.kinds.has(c.id)}">${catIcon(c.id, 18)}${esc(c.name)}</button>`).join('')}</div>`;
+};
 /** Day chips with the forecast; the driest day is marked, so the choice of day is informed. */
 function daysHtml() {
   const rows = S.days.map(d => { const w = S.fc && S.origin ? dayFor(S.fc, S.origin, d.date) : null; return { d, w }; });
@@ -1358,20 +1356,34 @@ function daysHtml() {
 /** Trips live in the Map tab: the controls sit on top of the map, the trips are a swipeable rail at the bottom, and the chosen trip is drawn on the map. */
 const tripsOn = () => S.view === 'map' && S.mapMode === 'trips';
 function tripsPanel() {
-  const top = $('#mapTop'), cards = $('#mapCards'), sig = `trips|${S.key}`;
-  if (cards.dataset.mode !== sig) {            // first time for this start point: lay out the panel once
+  const cards = $('#mapCards'), sig = `trips|${S.key}`;
+  if (cards.dataset.mode !== sig) {            // first time for this start point: lay out the rail once
     cards.dataset.mode = sig; S.tv.key = ''; S.tv.results = []; S.tv.sel = 0;
-    top.innerHTML = plannerHtml();
     cards.innerHTML = `<p class="tr-lede" id="tr-lede" hidden></p><div id="tr-out" class="tr-rail" aria-live="polite"></div>`;
     $('#tr-out').addEventListener('scroll', railScrolled, { passive: true });
-  } else {                                     // every later call only freshens small parts, so nothing flashes
-    $('#tr-days').innerHTML = daysHtml();
-    top.querySelectorAll('[data-tlen]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tlen === S.tv.len)));
-    top.querySelectorAll('[data-tway]').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.tway === 'oneway') === (S.tv.way === 'oneway'))));
-    top.querySelectorAll('[data-tkind]').forEach(b => b.setAttribute('aria-pressed', String(S.tv.kinds.has(b.dataset.tkind))));
   }
   { const l = $('#tr-lede'); l.textContent = S.building ? 'Still scanning, so trips improve as more places arrive.' : ''; l.hidden = !S.building; }
   scheduleTrips();
+}
+/** The bar over the map: what it shows, and one button for everything else. */
+function mapBarInner() {
+  const trips = S.mapMode === 'trips';
+  const n = trips ? S.tv.kinds.size + (S.tv.way === 'oneway' ? 1 : 0) : (S.band !== 'all') + (S.cat !== 'all') + (S.mapLayer ? 1 : 0);
+  const day = trips ? S.days.find(d => d.date === S.day)?.label : '';
+  return `${modeSwitch()}<button class="fbtn" data-act="mapfilters" aria-expanded="${!!S.mapFiltersOpen}" aria-controls="mapFilters"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>${trips ? esc(day || 'Options') : 'Filters'}${n ? `<i>${n}</i>` : ''}</button>`;
+}
+/** Bar, length row and the filter panel. The panel is only rewritten when its content changes, so it never flickers under a finger. */
+function mapChrome(fp) {
+  const top = $('#mapTop'); if (!$('#mbar')) top.innerHTML = '<div class="mapbar" id="mbar"></div><div id="mrow"></div>';
+  $('#mbar').innerHTML = mapBarInner();
+  $('#mrow').innerHTML = S.mapMode === 'trips' ? lenRow() : '';
+  const f = $('#mapFilters'), html = `<div class="fpanel">${fp}<button class="btn wide" data-act="mapfilters">Done</button></div>`;
+  if (S.fhtml !== html) { f.innerHTML = html; S.fhtml = html; }
+  f.hidden = !S.mapFiltersOpen;
+  if (!S.mapRO) {                              // keep the attribution and the panel clear of the bars as they change size
+    const size = () => { const v = $('#view-map'), c = $('#mapCards'); if (!v || !v.clientHeight) return; v.style.setProperty('--cards-top', `${Math.round(v.getBoundingClientRect().bottom - c.getBoundingClientRect().top + 4)}px`); v.style.setProperty('--top-h', `${$('#mapTop').offsetHeight}px`); };
+    S.mapRO = new ResizeObserver(size); S.mapRO.observe($('#mapCards')); S.mapRO.observe($('#mapTop')); addEventListener('resize', size);
+  }
 }
 const modeSwitch = () => `<div class="modeswitch" role="group" aria-label="What the map shows"><button data-mapmode="places" aria-pressed="${S.mapMode !== 'trips'}">Places</button><button data-mapmode="trips" aria-pressed="${S.mapMode === 'trips'}">Trips</button></div>`;
 /** The chosen trip on the map: a dashed line per day, numbered stops, the whole thing fitted on screen. */
@@ -1738,8 +1750,8 @@ function renderTrip() {
 
     <h3 class="trip-h">Start</h3>
     <div class="seg" role="group" aria-label="Start">
-      <button data-trip="start" data-v="early" aria-pressed="${tr.start !== 'relaxed'}">Early, best light</button>
-      <button data-trip="start" data-v="relaxed" aria-pressed="${tr.start === 'relaxed'}">Relaxed, leave about 7</button></div>
+      <button data-trip="start" data-v="early" aria-pressed="${tr.start !== 'relaxed'}">Early</button>
+      <button data-trip="start" data-v="relaxed" aria-pressed="${tr.start === 'relaxed'}">Relaxed</button></div>
 
     ${tl.warnings.length ? `<ul class="trip-warn">${tl.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
     ${swaps.length ? `<div class="rainplan"><h3>${cuteWeather('rain')} Rain plan</h3>${swaps.map(s => `<p><b>${esc(s.place.name)}</b>: ${s.rain}% chance of rain while you are there.${s.alt ? ` Swap for <b>${esc(s.alt.name)}</b>, ${esc(CAT_NAME[s.alt.primary].toLowerCase())}, ${s.d} km away?` : ' Nothing sheltered nearby; consider another day.'}</p>
@@ -2262,7 +2274,8 @@ document.addEventListener('click', e => {
   if (d.fromlen) { S.from.len = d.fromlen; return renderFrom(); }
   if (d.fromway) { S.from.way = d.fromway; return renderFrom(); }
   if (d.fromopen != null) return openAutoTrip(fromTrips()[Number(d.fromopen)]);
-  if (d.mapmode) { S.mapMode = d.mapmode; $('#mapCards').dataset.mode = ''; S.mapFitKey = null; return renderMap(); }
+  if (d.act === 'mapfilters') { S.mapFiltersOpen = !S.mapFiltersOpen; $('#mapFilters').hidden = !S.mapFiltersOpen; $('#mbar')?.querySelector('.fbtn')?.setAttribute('aria-expanded', String(S.mapFiltersOpen)); return; }
+  if (d.mapmode) { S.mapFiltersOpen = false; S.mapMode = d.mapmode; $('#mapCards').dataset.mode = ''; S.mapFitKey = null; return renderMap(); }
   if (d.gotrips) { S.mapMode = 'trips'; $('#mapCards').dataset.mode = ''; return setViewNow('map'); }
   if (d.tsel != null) { const out = $('#tr-out'), c = out?.children[Number(d.tsel)]; if (c) out.scrollTo({ left: c.offsetLeft - out.offsetLeft - 16, behavior: 'smooth' }); return; }
   if (d.tlen) { S.tv.len = d.tlen; return renderMap(); }
