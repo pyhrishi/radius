@@ -11,7 +11,7 @@ import { localLeg, draftTrip, timeline, suggestStops, nextStops, rainPlan, carry
 import { roadLegs } from './route.js';
 import { buildIndex, potentialLine } from './pockets.js';
 import { stopIntel, detourOf, addVerdict } from './stopintel.js';
-import { buildTrips, tasteBonus, bestInsertion, LENGTHS } from './autotrip.js';
+import { buildTrips, tasteBonus, bestInsertion, optimizeRoute, LENGTHS } from './autotrip.js';
 import { hourlyAt, rainBetween, dayLine, foodNear, staysNear } from './near.js';
 import { dialSvg, bandAt, BANDS, bandOf } from './dial.js';
 import { fetchT } from './area.js';
@@ -1550,7 +1550,7 @@ function renderMulti() {
       return `<li class="mrow"><span class="mleg">${cuteIcon('drives', 14)} ${fmt(s.leg.mins)} drive${s.leg.km ? `, ${s.leg.km} km` : ''}${s.leg.est ? ' (est.)' : ''}</span>
         <div class="mstop"><span class="mnum" style="--dc:${DAY_COLORS[pl.di % 3]}">${n}</span><span class="tthumb sm">${media(p, photo(p, 120), 80)}</span>
         <button class="tc-txt linkish" data-open="${esc(p.id)}"><b>${esc(p.name)}</b><span>${clock12(s.arrive)} · ${esc(CAT_NAME[p.primary])} · about ${fmt(s.x.stay)} there</span></button></div>
-        ${chipsHtml(stopIntel(p, { arrive: s.arrive, stay: s.x.stay, date: addDays(t.date, pl.di), wx: pl.wx, sunrise: hhmm(pl.wx?.sunrise) ?? undefined, sunset: hhmm(pl.wx?.sunset) ?? undefined, month: new Date(`${addDays(t.date, pl.di)}T12:00:00`).getMonth(), detour: t.days[pl.di].stops.length > 1 ? detourOf(t.days[pl.di].stops.map(x => x.place), s.i, pl.pts[0], legFn(pl.pts[0])) : null }))}</li>`;
+        ${chipsHtml(stopIntel(p, { arrive: s.arrive, stay: s.x.stay, date: addDays(t.date, pl.di), wx: pl.wx, sunrise: hhmm(pl.wx?.sunrise) ?? undefined, sunset: hhmm(pl.wx?.sunset) ?? undefined, month: new Date(`${addDays(t.date, pl.di)}T12:00:00`).getMonth(), detour: t.days[pl.di].stops.length > 1 ? detourOf(t.days[pl.di].stops.map(x => x.place), s.i, pl.pts[0], legFn(pl.pts[0])) : null }))}${t.days[pl.di].stops.length > 1 ? `<div class="mrow-acts"><button class="chip small" data-multi="remove" data-d="${pl.di}" data-i="${s.i}">Remove from this day</button></div>` : ''}</li>`;
     }).join('');
     let tail;
     if (pl.home) tail = `<li class="mnight"><b>${clock12(pl.end)}</b> Home: ${fmt(pl.home.leg.mins)} drive back to ${esc(label)}</li>`;
@@ -1605,6 +1605,16 @@ function renderMulti() {
     m.fitBounds(L.latLngBounds(all), { padding: [28, 28], maxZoom: 12, animate: false }); m.invalidateSize();
   }, () => { $('#multimap')?.setAttribute('hidden', ''); });
 }
+/** Re-sequence one day of a multi-day trip: from where the day starts, ending free (or back home on the last day of a loop). */
+function optimizeDay(t, di) {
+  const d = t.days[di]; if (d.stops.length < 2) return null;
+  const from = dayPoints(t, di)[0], last = di === t.days.length - 1, wx = t.wx?.days.find(x => x.date === addDays(t.date, di));
+  const route = d.stops.map(x => ({ p: x.place, stay: x.stay, x }));
+  const r = optimizeRoute({ lat: from.lat, lng: from.lng, label: from.name || '' }, route, { date: addDays(t.date, di), sunrise: hhmm(wx?.sunrise) ?? 375, sunset: hhmm(wx?.sunset) ?? 1110 }, { loop: last && !t.oneWay, start: di === 0 ? 450 : 510 });
+  if (r.changed) d.stops = r.order.map(x => x.x);
+  return r;
+}
+
 function multiAct(d) {
   const t = S.multi; if (!t) return;
   const pts = multiPoints(t), title = `${t.name}: ${t.anchor.name}`;
@@ -1618,8 +1628,16 @@ function multiAct(d) {
     const di = Number(d.d), i = Number(d.i), alt = findPlace(d.id); if (!alt || !t.days[di]?.stops[i]) return;
     const gone = t.days[di].stops[i].place.name;
     t.days[di].stops[i] = { id: alt.id, stay: Math.min(stayFor(alt), 90), place: alt };
+    const r = optimizeDay(t, di);
     t.road = {}; t.asked = {}; t.stays = {}; t.saved = false; renderMulti();
-    return announce(`Swapped ${gone} for ${alt.name}`, false);
+    return announce(`Swapped ${gone} for ${alt.name}.${sameWay(r)}`, false);
+  }
+  if (d.multi === 'remove') {
+    const di = Number(d.d), i = Number(d.i), day = t.days[di]; if (!day || day.stops.length < 2 || !day.stops[i]) return;
+    const gone = day.stops[i].place.name; day.stops.splice(i, 1);
+    const r = optimizeDay(t, di);
+    t.road = {}; t.asked = {}; t.stays = {}; t.saved = false; renderMulti();
+    return announce(`Removed ${gone}.${sameWay(r)}`, false);
   }
   if (d.multi === 'save') {
     const flat = t.days.flatMap((dy, i) => dy.stops.map(x => ({ id: x.id, stay: x.stay, day: i, place: slim([x.place])[0] })));
@@ -1737,6 +1755,7 @@ function renderTrip() {
   }
   const scrollY = $('#sheet').scrollTop;
   const n = stops.length;
+  tr.leaveAt = tl.leave;
   box.innerHTML = `
     <div class="trip-sum" role="group" aria-label="Summary">
       <div><b>${clock(tl.leave)}</b><span>leave</span></div>
@@ -1744,6 +1763,9 @@ function renderTrip() {
       <div><b>${fmt(tl.driveMins)}</b><span>driving${tl.km ? `, ${tl.km} km` : ''}</span></div>
       <div><b>${n}</b><span>${n === 1 ? 'stop' : 'stops'}</span></div>
     </div>
+    <div class="routebar ${tr.locked ? 'locked' : ''}"><span class="rb-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.3"/><circle cx="18" cy="6" r="2.3"/><path d="M8.3 18H15a3 3 0 000-6H9a3 3 0 010-6h6.7"/></svg></span>
+      <div><b>${tr.locked ? 'Your order' : 'Quickest order'}</b><small>${esc(tr.note || (tr.locked ? 'Fixed by you.' : 'Add or remove a stop and Radius re-sequences the day: least driving, each place at a good hour.'))}</small></div>
+      ${tr.locked ? '<button class="chip small" data-trip="optimize">Optimise</button>' : ''}</div>
     <p class="small muted trip-basis">${tl.estimated ? '<span class="spinner tiny" aria-hidden="true"></span>Drive times estimated; checking the road route…' : 'Drive times from the road route, plus 30% for traffic.'} Sunrise ${clock(tl.sunrise)}, sunset ${clock(tl.sunset)}.</p>
 
     <div class="tripmap" id="tripmap" role="img" aria-label="Map of the route: ${esc(stops.map(s => s.place.name).join(', then '))}"></div>
@@ -1811,6 +1833,19 @@ function renderTrip() {
   drawTripMap(stops, tr.legsFor === legsKey(stops) ? tr.legs : null);
 }
 
+/** Re-sequence the day so the stops are visited in the quickest order that also suits the hour of the day. Skipped while the person has fixed the order by hand. */
+function resequence(tr, why) {
+  const a = findPlace(tr.anchorId), org = tripOrigin();
+  const route = tr.stops.map(s => ({ p: findPlace(s.id), stay: s.stay, s })).filter(x => x.p);
+  if (route.length < 2) return null;
+  const sky = tr.hourly?.days.find(x => x.date === tr.date) || (S.fc ? dayFor(S.fc, a, tr.date) : null);
+  const r = optimizeRoute(org, route, { date: tr.date, sunrise: hhmmOf(sky?.sunrise) ?? 375, sunset: hhmmOf(sky?.sunset) ?? 1110 }, { loop: true, start: tr.leaveAt ?? 450 });
+  if (r.changed) tr.stops.splice(0, tr.stops.length, ...r.order.map(x => x.s));
+  tr.note = r.changed ? `${why ? why + '. ' : ''}Re-ordered, ${r.saved > 0 ? `${fmt(r.saved)} less on the road` : 'better timing for each stop'}.` : `${why ? why + '. ' : ''}The order is already the quickest.`;
+  return r;
+}
+const sameWay = r => r?.changed ? ` Re-ordered${r.saved > 0 ? `, ${fmt(r.saved)} less on the road` : ' for better timing'}.` : '';
+
 function tripAct(d) {
   const tr = S.trip; if (!tr) return;
   const i = Number(d.i), st = tr.stops;
@@ -1819,22 +1854,24 @@ function tripAct(d) {
     case 'day': tr.date = d.v; return done();
     case 'start': tr.start = d.v; return done();
     case 'stay': { const k = STAY_STEPS.indexOf(st[i].stay); st[i].stay = STAY_STEPS[(k + 1) % STAY_STEPS.length]; announce(`${fmt(st[i].stay)} at ${findPlace(st[i].id)?.name}`, false); return done(); }
-    case 'up': if (i > 0) [st[i - 1], st[i]] = [st[i], st[i - 1]]; return done();
-    case 'down': if (i < st.length - 1) [st[i + 1], st[i]] = [st[i], st[i + 1]]; return done();
-    case 'remove': if (st.length > 1) { const gone = findPlace(st[i].id)?.name; st.splice(i, 1); announce(`Removed ${gone}`, false); } return done();
+    case 'up': if (i > 0) [st[i - 1], st[i]] = [st[i], st[i - 1]]; tr.locked = true; tr.note = 'You set the order.'; return done();
+    case 'down': if (i < st.length - 1) [st[i + 1], st[i]] = [st[i], st[i + 1]]; tr.locked = true; tr.note = 'You set the order.'; return done();
+    case 'optimize': { tr.locked = false; const r = resequence(tr, ''); announce(r?.changed ? `Re-ordered, ${r.saved > 0 ? fmt(r.saved) + ' less on the road' : 'better timing'}` : 'Already the quickest order', false); return done(); }
+    case 'remove': if (st.length > 1) { const gone = findPlace(st[i].id)?.name; st.splice(i, 1); const r = tr.locked ? null : resequence(tr, `Removed ${gone}`); announce(`Removed ${gone}.${sameWay(r)}`, false); } return done();
     case 'swap': {
       const a = findPlace(tr.anchorId), seen = (tr.swapSeen ||= new Set()); seen.add(st[i].id);
       const before = st.slice(0, i).map(s => findPlace(s.id)).filter(Boolean);
       const next = nextStops(tripOrigin(), before.length ? before : [a], tr.pool || S.places, { exclude: [...st.map(s => s.id), ...seen], done: store.done(), density: tripIndex()?.density })[0];
       if (!next) return announce('No other place fits here');
-      st[i] = { id: next.p.id, stay: Math.min(stayFor(next.p), 120) }; announce(`Swapped in ${next.p.name}`, false); return done();
+      st[i] = { id: next.p.id, stay: Math.min(stayFor(next.p), 120) }; const r = tr.locked ? null : resequence(tr, `Swapped in ${next.p.name}`); announce(`Swapped in ${next.p.name}.${sameWay(r)}`, false); return done();
     }
-    case 'swapin': st[i] = { id: d.id, stay: stayFor(findPlace(d.id)) }; return done();
+    case 'swapin': { st[i] = { id: d.id, stay: stayFor(findPlace(d.id)) }; const r = tr.locked ? null : resequence(tr, 'Swapped a stop'); announce(`Swapped a stop.${sameWay(r)}`, false); return done(); }
     case 'add': {
       const p = findPlace(d.id), stay = Math.min(stayFor(p), 90), route = st.map(x => ({ p: findPlace(x.id) })).filter(x => x.p);
       const ins = bestInsertion(tripOrigin(), route, p, stay, true);  // it goes where it costs the least, not at the end
-      st.splice(ins.index, 0, { id: d.id, stay });
-      announce(`Added ${p.name} as stop ${ins.index + 1}, +${fmt(Math.round(ins.delta))} on the day`, false); return done();
+      st.splice(ins.index, 0, { id: d.id, stay });                         // cheapest position first, then the whole day is re-sequenced
+      const r = tr.locked ? null : resequence(tr, `Added ${p.name}`), at = tr.stops.findIndex(x => x.id === d.id) + 1;
+      announce(`Added ${p.name} as stop ${at}, +${fmt(Math.round(ins.delta))} on the day.${sameWay(r)}`, false); return done();
     }
     case 'share': { const tl = S.tripLast; return share('Day out', planText(tl, dayName(tr.date)), mapsRoute(S.origin, st.map(s => findPlace(s.id)).filter(Boolean))); }
     case 'save': {

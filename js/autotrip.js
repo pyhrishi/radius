@@ -113,7 +113,7 @@ function evalOrder(order, H, leg, c, loop, start) {
     clock += s.stay; minutes += s.stay; prev = s.p;
   }
   if (loop && prev !== H) { const m = leg(prev, H); minutes += m; clock += m; }
-  return { j: minutes / 60 * 0.35 + pen, end: clock };
+  return { j: minutes / 60 * 0.35 + pen, end: clock, minutes, pen };
 }
 
 /** Re-order stops for the time of day (swaps and reversals until nothing improves). Small routes only, so it is quick. */
@@ -131,6 +131,73 @@ export function orderRoute(origin, route, c, loop = true, start = 450) {
     if (!improved) break;
   }
   return best;
+}
+
+/**
+ * The order that gets through the day best: least driving, every stop at a good hour, nothing closed on arrival, nothing after dark.
+ * This is the routing-with-time-windows problem that ride and delivery apps solve (a travelling salesman with opening hours).
+ * Up to 7 stops the answer is exact: a depth-first search over every order, cut off as soon as a partial route is already worse
+ * than the best complete one. Beyond that it is the usual heuristic stack: several starting routes (as given, nearest neighbour,
+ * cheapest insertion), then 2-opt (reverse a stretch), Or-opt (move 1 to 3 stops elsewhere, either way round) and swaps until nothing improves.
+ * The route as given is kept unless the new one is clearly better, so a tidy trip does not shuffle for nothing.
+ */
+export function optimizeRoute(origin, route, c, { loop = true, start = 450 } = {}) {
+  const H = asHome(origin), leg = legger(H), n = route.length;
+  const score = o => evalOrder(o, H, leg, c, loop, start);
+  const base = score(route);
+  const out = (order, e) => {
+    const same = order.every((x, i) => x === route[i]);
+    return { order, changed: !same, minutesBefore: Math.round(base.minutes), minutesAfter: Math.round(e.minutes), saved: Math.round(base.minutes - e.minutes), exact: n <= 7, j: e.j };
+  };
+  if (n < 2) return out([...route], base);
+  let best = [...route], bestJ = base.j - 0.012;          // must beat the given order by about 2 minutes of driving
+  const consider = o => { const e = score(o); if (e.j < bestJ) { best = o; bestJ = e.j; } };
+
+  if (n <= 7) {
+    const used = new Array(n).fill(false), cur = [];
+    const dfs = (clock, prev, minutes, pen) => {
+      if (minutes / 60 * 0.35 + pen >= bestJ) return;
+      if (cur.length === n) {
+        let m = minutes; if (loop) m += leg(prev, H);
+        const j = m / 60 * 0.35 + pen; if (j < bestJ) { bestJ = j; best = cur.map(i => route[i]); } return;
+      }
+      for (let i = 0; i < n; i++) {
+        if (used[i]) continue;
+        const s = route[i], m = leg(prev, s.p), arr = clock + m;
+        used[i] = true; cur.push(i);
+        dfs(arr + s.stay, s.p, minutes + m + s.stay, pen + slotPenalty(s.p, arr, arr + s.stay, c));
+        cur.pop(); used[i] = false;
+      }
+    };
+    dfs(start, H, 0, 0);
+  } else {
+    const nn = [], left = [...route]; let at = H;                       // nearest neighbour from home
+    while (left.length) { let k = 0; for (let i = 1; i < left.length; i++) if (leg(at, left[i].p) < leg(at, left[k].p)) k = i; at = left[k].p; nn.push(left.splice(k, 1)[0]); }
+    let ins = [];                                                        // cheapest insertion
+    for (const s of route) ins.splice(bestInsertion(origin, ins, s.p, s.stay, loop).index, 0, s);
+    for (const seed of [[...route], nn, ins]) {
+      let cur = seed, curJ = score(cur).j;
+      for (let pass = 0; pass < 30; pass++) {
+        let improved = false;
+        for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+          for (const cand of [reverse(cur, i, j), swap(cur, i, j)]) { const e = score(cand).j; if (e < curJ - 1e-9) { cur = cand; curJ = e; improved = true; } }
+        }
+        for (let len = 1; len <= 3; len++) for (let i = 0; i + len <= n; i++) {            // Or-opt
+          const seg = cur.slice(i, i + len), rest = [...cur.slice(0, i), ...cur.slice(i + len)];
+          for (let k = 0; k <= rest.length; k++) {
+            if (k === i) continue;
+            for (const sg of len > 1 ? [seg, [...seg].reverse()] : [seg]) {
+              const cand = [...rest.slice(0, k), ...sg, ...rest.slice(k)], e = score(cand).j;
+              if (e < curJ - 1e-9) { cur = cand; curJ = e; improved = true; }
+            }
+          }
+        }
+        if (!improved) break;
+      }
+      consider(cur);
+    }
+  }
+  return out(best, score(best));
 }
 const swap = (r, i, j) => { const x = [...r]; [x[i], x[j]] = [x[j], x[i]]; return x; };
 const reverse = (r, i, j) => [...r.slice(0, i), ...r.slice(i, j + 1).reverse(), ...r.slice(j + 1)];
