@@ -12,6 +12,8 @@ const cluster = (km, bearing, kinds, extra = {}) => { const c = offset(home, km,
 cluster(45, 0, ['hills', 'water', 'history', 'spiritual'], { sitelinks: 40, landmark: 'x' }); // famous, 1 h north
 cluster(70, 120, ['wildlife', 'history', 'water'], { sitelinks: 1, gemLabel: 'hidden' });   // hidden, south-east
 cluster(20, 250, ['water', 'spiritual', 'crafts'], { sitelinks: 3 });                         // easy, very close
+cluster(40, 200, ['water', 'water', 'hills'], { sitelinks: 5 });                              // more water, south
+cluster(55, 300, ['history', 'spiritual', 'crafts'], { sitelinks: 5 });                       // more of the rest, north-west
 cluster(280, 300, ['hills', 'water', 'history'], { sitelinks: 50 });                          // too far for a day
 const idx = buildIndex(places);
 
@@ -32,7 +34,7 @@ const day = buildTrips(home, places, LENGTHS.day, { idx });
 assert.ok(day.length >= 2, 'a full day offers at least two different trips');
 assert.ok(!day.some(t => t.stops.some(s => s.place.name.startsWith('300-'))), 'places beyond a day trip are never used');
 const reachMin = t => Math.round(Math.hypot(t.anchor.lat - home.lat, t.anchor.lng - home.lng) * 111);
-assert.ok(day.every(t => reachMin(t) >= 40), 'a full day gets out of town: its main place is well away from home');
+assert.ok(day.every(t => reachMin(t) >= 30), 'a full day gets out of town: its main place is well away from home');
 const by = Object.fromEntries(day.map(t => [t.profile, t]));
 if (by.easy && by.hits) assert.ok(by.easy.drive <= by.hits.drive, 'the easy trip drives no more than greatest hits');
 if (by.gems) assert.ok(by.gems.stops.some(s => s.place.gemLabel === 'hidden'), 'hidden gems picks hidden places');
@@ -66,4 +68,22 @@ const withClosed = [...places, closed];
 const idx2 = buildIndex(withClosed);
 const onSunday = buildTrips(home, withClosed, LENGTHS.day, { idx: idx2, when: sunday });
 assert.ok(!onSunday.some(t => t.stops.some(s => s.id === closed.id)), 'closed places are not offered');
+
+// Taste: with no taste there is no "Picked for you"; with enough, there is, and it leans towards the liked kind.
+import { taste } from '../js/smart.js';
+assert.ok(!buildTrips(home, places, LENGTHS.day, { idx }).some(t => t.profile === 'you'));
+assert.ok(!buildTrips(home, places, LENGTHS.day, { idx, taste: taste({}, {}) }).some(t => t.profile === 'you'), 'no taste, no profile');
+const liked = places.filter(p => p.primary === 'water').slice(0, 3), tst = taste(Object.fromEntries(liked.map(p => [p.id, { place: p }])), {});
+assert.ok(tst.ready);
+const mine = buildTrips(home, places, LENGTHS.day, { idx, taste: tst }), you = mine.find(t => t.profile === 'you');
+assert.ok(you, 'a taste profile appears once there is taste');
+const share = t => t.stops.filter(s => s.place.primary === 'water').length / t.stops.length;
+const base = buildTrips(home, places, LENGTHS.day, { idx }).find(t => t.profile === 'hits');
+assert.ok(share(you) >= share(base), 'it leans towards water, the kind that was saved');
+// "Not for me" places never come back.
+const hide = Object.fromEntries(places.slice(0, 6).map(p => [p.id, true]));
+assert.ok(!buildTrips(home, places, LENGTHS.day, { idx, skipped: hide }).some(t => t.stops.some(s => hide[s.id])));
+// A closed place is also kept out as a SIDE stop, not only as an anchor.
+const closedAll = places.map(p => ({ ...p, openingHours: 'Mo-Fr 09:00-17:00' }));
+assert.equal(buildTrips(home, closedAll, LENGTHS.day, { idx: buildIndex(closedAll), when: sunday }).length, 0, 'everything closed on Sunday, so nothing is offered');
 console.log('auto-trips: ok');

@@ -10,7 +10,7 @@ import { fetchForecast, fetchClimate, dayFor, dayVerdict, wmo, weekendDates, sea
 import { localLeg, draftTrip, timeline, suggestStops, nextStops, rainPlan, carryList, stayFor, STAY_STEPS, bestHour, mapsRoute, planText, clock, fmt } from './plan.js';
 import { roadLegs } from './route.js';
 import { buildIndex, potentialLine } from './pockets.js';
-import { buildTrips, LENGTHS } from './autotrip.js';
+import { buildTrips, tasteBonus, LENGTHS } from './autotrip.js';
 import { hourlyAt, rainBetween, dayLine, foodNear } from './near.js';
 import { dialSvg, bandAt, BANDS, bandOf } from './dial.js';
 import { fetchT } from './area.js';
@@ -1237,9 +1237,10 @@ let autoMemo = { k: '', v: [] };
 function autoTrips() {
   const idx = tripIndex(); if (!idx || !S.origin) return [];
   const kinds = [...(S.autoKinds || [])].sort().join(',');
-  const k = `${tripIdx.k}|${S.autoLen || 'day'}|${S.autoWay || 'loop'}|${S.day}|${kinds}|${Object.keys(store.done()).length}`;
+  const tt = myTaste(), tk = tt.ready ? `${tt.n}:${Object.keys(store.skipped()).length}` : '-';
+  const k = `${tk}|${tripIdx.k}|${S.autoLen || 'day'}|${S.autoWay || 'loop'}|${S.day}|${kinds}|${Object.keys(store.done()).length}`;
   if (autoMemo.k !== k) autoMemo = { k, v: buildTrips(tripOrigin(), S.places, LENGTHS[S.autoLen || 'day'], { idx, done: store.done(), kinds: S.autoKinds?.size ? S.autoKinds : null,
-    oneWay: S.autoWay === 'oneway', when: S.day ? new Date(`${S.day}T11:00:00`) : null }) };
+    oneWay: S.autoWay === 'oneway', taste: tt, skipped: store.skipped(), when: S.day ? new Date(`${S.day}T11:00:00`) : null }) };
   return autoMemo.v;
 }
 function autoHtml() {
@@ -1255,11 +1256,17 @@ function autoHtml() {
     ${trips.length ? `<div class="autos">${trips.map((t, i) => `<article class="auto"><div class="auto-h"><b>${esc(t.name)}</b><span>${esc(t.why)}</span></div>
       <ol class="auto-stops">${t.days.map((d, di) => (t.days.length > 1 ? `<li class="auto-day">Day ${di + 1}</li>` : '') + d.stops.map(x => `<li><span class="n">${esc(CAT_NAME[x.place.primary])}</span>${esc(x.place.name)}</li>`).join('')).join('')}</ol>
       <p class="small muted">${t.stops.length} stops · ${fmtMins(t.drive)} driving · ${t.days.length > 1 ? `${t.nights} ${t.nights === 1 ? 'night' : 'nights'} away` : t.oneWay ? `ends at ${esc(t.stops.at(-1).place.name)}` : `back in about ${fmtMins(t.total)}`}</p>
-      <p class="small auto-wx" data-wx="${i}"></p>
+      <p class="small auto-wx" data-wx="${i}"></p>${t.profile === 'you' ? `<p class="small muted">Because you lean towards ${esc(likes())}.</p>` : ''}
       <button class="btn quiet" data-autoopen="${i}">Open this trip</button></article>`).join('')}</div>`
       : `<p class="small muted auto-none">Nothing fits ${esc(LENGTHS[len].note)} from here${kinds.size ? ' with those kinds' : ''}. Try a longer time${kinds.size ? ' or clear the kinds' : ''}.</p>`}
   </section>`;
 }
+/** The kinds of place the person leans towards, in plain words ("waterfalls and forts"). */
+function likes() {
+  const t = myTaste(), top = Object.entries(t.cat).filter(([, v]) => v > 0.3).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k]) => CAT_NAME[k]?.toLowerCase()).filter(Boolean);
+  return top.length ? top.join(' and ') : 'the places you save';
+}
+
 /** Fill each trip card with the forecast at its main place, and say when another day is clearly drier. Free Open-Meteo, cached an hour. */
 function fillAutoWeather() {
   const trips = autoTrips();
@@ -1356,10 +1363,11 @@ function multiAct(d) {
 /** "Trips that work": clusters of good places, each one a ready outing. */
 function pocketsHtml() {
   const idx = tripIndex(); if (!idx || !S.origin) return '';
-  const done = store.done();
+  const done = store.done(), tt = myTaste();
   const pk = idx.pockets.filter(x => x.count >= 3 && x.kinds.length >= 2 && !x.lead.far)
     .map(x => ({ ...x, fresh: x.members.filter(m => !done[m.id]) })).filter(x => x.fresh.length >= 3)
-    .sort((a, b) => (b.score - (b.driveMins ?? 0) / 60 * 0.45) - (a.score - (a.driveMins ?? 0) / 60 * 0.45)); // each hour of driving costs about half a good place
+    .map(x => ({ ...x, fit: tasteBonus(tt, x.lead) * 2 + x.fresh.slice(0, 4).reduce((s, m) => s + tasteBonus(tt, m), 0) * 0.5 }))
+    .sort((a, b) => (b.score + b.fit - (b.driveMins ?? 0) / 60 * 0.45) - (a.score + a.fit - (a.driveMins ?? 0) / 60 * 0.45)); // each hour of driving costs about half a good place
   // two of the best from each trip length, so the shelf runs from an evening out to a weekend away
   const per = {}, chosen = pk.filter(x => { const b = tripOf(x.driveMins ?? 0).id; per[b] = (per[b] || 0) + 1; return per[b] <= 2; })
     .sort((a, b) => (a.driveMins ?? 0) - (b.driveMins ?? 0));

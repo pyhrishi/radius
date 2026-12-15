@@ -22,11 +22,15 @@ const gem = p => (p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known' ? 0.5
 export const PROFILES = {
   hits: { id: 'hits', name: 'Greatest hits', why: 'The best-known places that fit together', value: p => worth(p) + 0.05, drivePenalty: 0.25, share: 0.45 },
   gems: { id: 'gems', name: 'Hidden gems', why: 'Lesser-known places, sources agree they are real', value: p => gem(p) + (1 - Math.min(1, worth(p))) * 0.25 + (p.trust === 'verified' ? 0.2 : 0.08) + (p.image ? 0.05 : 0) + 0.1, drivePenalty: 0.25, share: 0.45 },
+  you: { id: 'you', name: 'Picked for you', why: 'Leans towards what you save and visit', value: p => worth(p) + 0.05, drivePenalty: 0.25, share: 0.45, needsTaste: true },
   easy: { id: 'easy', name: 'Easy drive', why: 'Less time in the car, more time there', value: p => worth(p) + 0.05, drivePenalty: 1, share: 0.3 },
 };
 
 const usable = p => p && Number.isFinite(p.lat) && Number.isFinite(p.lng) && p.trust !== 'unconfirmed';
 const stayOf = (p, anchor) => (p.id === anchor.id ? stayFor(p) : Math.min(stayFor(p), 90));
+
+/** How much a place suits what the person likes: -0.3 to +0.4, from their saves, visits and skips (smart.js taste). 0 until there is enough to go on. */
+export const tasteBonus = (t, p) => (t?.ready ? Math.max(-0.3, Math.min(0.4, (t.cat[p.primary] || 0) * 0.4)) : 0);
 
 /** Total minutes of a route: home → stops → home, with stays. Also returns driving minutes. */
 export function routeCost(origin, route, loop = true) {
@@ -58,7 +62,7 @@ export function splitDays(origin, route, nDays, loop = true) {
 }
 
 /** Grow one trip from an anchor. Returns { route, total, drive, value } or null if the anchor alone does not fit. */
-function grow(origin, anchor, pool, len, prof, done, loop = true) {
+function grow(origin, anchor, pool, len, prof, done, loop = true, val = prof.value) {
   const cap = shareOf(len, prof) * len.total;
   let route = [{ p: anchor, stay: stayOf(anchor, anchor) }];
   let cost = routeCost(origin, route, loop);
@@ -73,14 +77,14 @@ function grow(origin, anchor, pool, len, prof, done, loop = true) {
         const cand = [...route.slice(0, i), item, ...route.slice(i)], k = routeCost(origin, cand, loop);
         if (k.total > len.total || k.drive > cap) continue;
         const extra = Math.max(10, k.total - cost.total);
-        const ratio = (prof.value(c) + (kinds.has(c.primary) ? 0 : 0.12)) / extra;
+        const ratio = (val(c) + (kinds.has(c.primary) ? 0 : 0.12)) / extra;
         if (!best || ratio > best.ratio) best = { ratio, cand, k, c };
       }
     }
     if (!best) break;
     route = best.cand; cost = best.k; used.add(best.c.id); kinds.add(best.c.primary);
   }
-  const value = route.reduce((s, r) => s + prof.value(r.p), 0) + kinds.size * 0.15 - (cost.drive / 60) * prof.drivePenalty;
+  const value = route.reduce((s, r) => s + val(r.p), 0) + kinds.size * 0.15 - (cost.drive / 60) * prof.drivePenalty;
   return { route, total: cost.total, drive: cost.drive, value, kinds: [...kinds] };
 }
 
@@ -90,23 +94,26 @@ function grow(origin, anchor, pool, len, prof, done, loop = true) {
  */
 export function buildTrips(origin, places, len, opts = {}) {
   const done = opts.done || {}, want = opts.kinds?.size ? opts.kinds : null;
-  const loop = !opts.oneWay;
+  const loop = !opts.oneWay, taste = opts.taste?.ready ? opts.taste : null, skip = opts.skipped || {};
   // a place known to be closed at midday on the chosen day is left out (hours we cannot read count as open)
   const openOk = p => !opts.when || !p.openingHours || openNow(p.openingHours, opts.when).open !== false;
-  const ok = places.filter(p => usable(p) && !p.far && (!want || want.has(p.primary)) && openOk(p));
-  const out = [];
+  const ok = places.filter(p => usable(p) && !p.far && (!want || want.has(p.primary)) && openOk(p) && !skip[p.id]);
+  const okIds = new Set(ok.map(p => p.id)), out = [];
   for (const prof of Object.values(PROFILES)) {
+    if (prof.needsTaste && !taste) continue; // "Picked for you" appears once there are enough saves and visits to learn from
+    // every profile gets a gentle nudge towards what the person likes; their own profile leans on it harder
+    const val = p => prof.value(p) + tasteBonus(taste, p) * (prof.needsTaste ? 2 : 1);
     const reach = p => estimateMins(haversineKm(origin, p));
     const cap = shareOf(len, prof) * len.total, back = loop ? 2 : 1;
     const pick = away => ok.filter(p => !done[p.id] && reach(p) >= away && reach(p) * back <= cap && reach(p) * back + stayFor(p) <= len.total)
-      .map(p => ({ p, s: prof.value(p) + (opts.idx ? opts.idx.density(p) * 0.3 : 0) })).sort((a, b) => b.s - a.s).slice(0, 36).map(x => x.p);
+      .map(p => ({ p, s: val(p) + (opts.idx ? opts.idx.density(p) * 0.3 : 0) })).sort((a, b) => b.s - a.s).slice(0, 36).map(x => x.p);
     let anchors = pick(Math.min(len.away || 0, cap / 2 * 0.6)); // the easy drive may not leave much driving to spend
     if (!anchors.length) anchors = pick(0); // nothing far enough to be worth it: stay closer rather than offer nothing
     let best = null;
     for (const a of anchors) {
       if (out.some(t => t.stops.some(s => s.id === a.id))) continue;
-      const near = (opts.idx ? opts.idx.near(a, 40) : ok.filter(q => haversineKm(a, q) <= 40)).filter(q => (!want || want.has(q.primary)) && usable(q) && !out.some(t => t.stops.some(s => s.id === q.id)));
-      const t = grow(origin, a, near, len, prof, done, loop);
+      const near = (opts.idx ? opts.idx.near(a, 40) : ok.filter(q => haversineKm(a, q) <= 40)).filter(q => okIds.has(q.id) && !out.some(t => t.stops.some(s => s.id === q.id))); // only places that passed every filter (kinds, hours, hidden)
+      const t = grow(origin, a, near, len, prof, done, loop, val);
       if (t && t.route.length >= Math.min(2, len.stops) && (!best || t.value > best.value)) best = { ...t, anchor: a };
     }
     if (best) out.push({ profile: prof.id, name: prof.name, why: prof.why, anchor: best.anchor, total: best.total, drive: best.drive, kinds: best.kinds,
