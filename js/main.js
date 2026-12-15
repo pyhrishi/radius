@@ -79,8 +79,12 @@ function announce(msg, toast = true) {
 }
 function setStatus(pct, text) {
   const s = $('#status');
-  if (text == null) { s.hidden = true; return; }
+  if (text == null) { s.hidden = true; S.scanLine = ''; renderWhere(); return; }
   s.hidden = false; $('#meter').style.setProperty('--p', pct + '%'); $('#statusText').textContent = text;
+  // the line under the place name carries the progress, so the header stays one slim row
+  const m = text.match(/^([\d,]+) places so far · still scanning, (\d+)%/);
+  S.scanLine = m ? `${Number(m[1].replace(/,/g, '')).toLocaleString('en-IN')} places · scanning ${m[2]}%` : text;
+  renderWhere();
 }
 
 // ---------- location ----------
@@ -108,7 +112,7 @@ async function reverseName(o) {
 function setWhere(label, sub) { S.label = label; S.sub = sub; renderWhere(); }
 function renderWhere() {
   $('#whereLabel').textContent = S.label;
-  $('#whereSub').textContent = S.sub || 'Everything within 300 km · tap to change';
+  $('#whereSub').textContent = S.scanLine || S.sub || 'Everything within 300 km · tap to change';
 }
 
 async function setOrigin(o, label) {
@@ -365,7 +369,7 @@ function renderDiscover() {
       const good = S.places.filter(p => dayVerdict(dayFor(S.fc, p, d.date), p.primary)?.ok).length;
       return `<button class="wkpill" data-day="${d.date}" aria-pressed="${d.date === S.day}">${w ? wxIcon(w.code) : ''}<span><b>${esc(d.label)}</b> ${w ? `${w.tmax}°, ${esc(wmo(w.code).label.toLowerCase())}` : ''}<small>${good} places look good</small></span></button>`; }).join('')}</div>`
     : S.skyState === 'loading' ? `<div class="wkstrip" aria-hidden="true">${S.days.map(() => '<div class="wkpill"><span class="skel skel-icon" style="width:30px;height:30px"></span><span style="flex:1"><span class="skel skel-line w60"></span><span class="skel skel-line w80"></span></span></div>').join('')}</div>`
-    : S.skyState === 'error' ? `<div class="inline-error"><p>The weather service did not answer, so picks ignore the forecast for now.</p><button class="btn quiet" data-act="retrysky">Try the forecast again</button></div>` : ''}
+    : S.skyState === 'error' ? `<div class="inline-error slim"><p>Forecast unavailable, so picks ignore the weather.</p><button class="chip small" data-act="retrysky">Retry</button></div>` : ''}
 
   ${rest.length ? `<section aria-labelledby="pk-h"><div class="rowhead"><h2 class="sec" id="pk-h">More for ${esc(day.long)}</h2></div>
     <div class="picks">${rest.map(p => pickHtml(p)).join('')}</div></section>` : ''}
@@ -1135,8 +1139,8 @@ async function openPlace(id) {
         ${p.far ? `<div role="listitem"><b>${p.crowKm != null ? fmtDistance(Math.round(p.crowKm), S.unit) : '—'}</b><span>${p.crowKm != null ? `from you, ${esc(DIRWORD[p.dir] || p.dir)}` : 'set where you start to see'}</span></div>`
           : `<div role="listitem"><b>${fmtMins(p.driveMins)}</b><span>${p.road ? 'by road' : 'drive, about'}, ${fmtDistance(Math.round(p.crowKm), S.unit)} ${esc(DIRWORD[p.dir] || p.dir)}</span></div>`}
         <div role="listitem"><b>${fmt(stayFor(p))}</b><span>usual time there</span></div>
-        <div role="listitem"><b>${p.best?.length ? esc(monthRange(p.best)) : '—'}</b><span>best months</span></div>
-        <div role="listitem"><b>${esc(FAME[p.gemLabel] || '')}</b><span>${p.landmark ? `${esc(p.landmark)} is known for it` : 'A place to explore'}</span></div>
+        ${p.best?.length ? `<div role="listitem"><b>${esc(monthRange(p.best))}</b><span>best months</span></div>` : ''}
+        ${FAME[p.gemLabel] ? `<div role="listitem"><b>${esc(FAME[p.gemLabel])}</b><span>${p.landmark ? `${esc(p.landmark)} is known for it` : 'A place to explore'}</span></div>` : ''}
       </div>
       <p class="besthour">${cuteIcon('night-sky', 18)}<span><b>Best time of day:</b> ${esc(bestHour(p))}</span></p>
       <div class="openin" role="group" aria-label="Explore this place">
@@ -1181,18 +1185,22 @@ async function openPlace(id) {
       <div class="block" id="pl-food"><h3>Food nearby</h3><span class="skel skel-line w70"></span></div>
 
       <div class="block"><h3><label for="pl-note">Your notes</label></h3><textarea id="pl-note" class="note-box" rows="3" maxlength="2000" placeholder="Parking, who to bring, what to order…" data-noteid="${esc(p.id)}">${esc(store.getNote(p.id))}</textarea><p class="small muted">Saved on this phone and synced if you are signed in.</p></div>
-      <div class="cta">
-        <button class="btn wide" data-plan="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M5 6h11l-2 3.5 2 3.5H5"/></svg>Plan a day around it</button>
-        ${S.origin && !p.far ? `<button class="btn quiet" data-from="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V5M5 7h12l-3 4 3 4H5"/></svg>Trips from here</button>` : ''}
-        <a class="btn quiet" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8z"/></svg>Directions</a>
-        <button class="btn quiet" data-share="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7"/></svg>Share</button>
-        <button class="btn quiet" data-save="${esc(p.id)}" aria-pressed="${saved}">${saved ? 'Saved' : 'Save'}</button>
-        <button class="btn quiet" data-done="${esc(p.id)}" aria-pressed="${done}">${done ? 'Been there' : 'Mark as been'}</button>
-        <label class="datewrap" id="pl-datewrap" ${done ? '' : 'hidden'}><span>When did you go?</span><input type="date" id="pl-date" data-doneid="${esc(p.id)}" value="${esc(store.done()[p.id]?.on || '')}" max="${new Date().toISOString().slice(0, 10)}"></label>
-        <button class="btn quiet" data-skip="${esc(p.id)}">Not for me</button>
-        <button class="btn quiet" data-cal="${esc(p.id)}">Add to calendar</button>
-        <button class="btn quiet" data-reportopen="${esc(p.id)}">Report a problem</button>
+      <div class="cta2">
+        <div class="acts3" role="group" aria-label="Quick actions">
+          <button class="act" data-save="${esc(p.id)}" aria-pressed="${saved}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12v17l-6-4-6 4z"/></svg><span class="lbl">${saved ? 'Saved' : 'Save'}</span></button>
+          <a class="act" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8z"/></svg><span class="lbl">Directions</span></a>
+          <button class="act" data-share="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7"/></svg><span class="lbl">Share</span></button>
+        </div>
+        <ul class="rowacts">
+          <li><button data-done="${esc(p.id)}" aria-pressed="${done}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg><span class="lbl">${done ? 'Been there' : 'Mark as been'}</span></button></li>
+          <li id="pl-datewrap" ${done ? '' : 'hidden'}><label class="datewrap"><span>When did you go?</span><input type="date" id="pl-date" data-doneid="${esc(p.id)}" value="${esc(store.done()[p.id]?.on || '')}" max="${new Date().toISOString().slice(0, 10)}"></label></li>
+          ${S.origin && !p.far ? `<li><button data-from="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V5M5 7h12l-3 4 3 4H5"/></svg><span class="lbl">Trips from here</span></button></li>` : ''}
+          <li><button data-cal="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span class="lbl">Add to calendar</span></button></li>
+          <li><button data-skip="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></svg><span class="lbl">Not for me</span></button></li>
+          <li><button data-reportopen="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 5h13l-3 4 3 4H5"/></svg><span class="lbl">Report a problem</span></button></li>
+        </ul>
       </div>
+      <div class="stickybar"><button class="btn wide" data-plan="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M5 6h11l-2 3.5 2 3.5H5"/></svg>Plan a day around it</button></div>
     </div>`, 'place-title');
   S.placeDay = S.placeDay && S.placeDay >= new Date().toISOString().slice(0, 10) ? S.placeDay : S.day;
   hourlyAt(p).then(h => fillPlaceWeather(p, h));
@@ -2242,7 +2250,7 @@ document.addEventListener('click', e => {
     store.toggleSaved(p.id, slim([p])[0]); haptic();
     const on = !!store.saved()[p.id];
     announce(on ? `Saved ${p.name}` : `Removed ${p.name} from Saved`);
-    if ($('#sheet').contains(t)) { t.setAttribute('aria-pressed', on); t.textContent = on ? 'Saved' : 'Save'; }
+    if ($('#sheet').contains(t)) { t.setAttribute('aria-pressed', on); (t.querySelector('.lbl') || t).textContent = on ? 'Saved' : 'Save'; }
     return renderAll();
   }
   if (d.done) {
@@ -2250,7 +2258,7 @@ document.addEventListener('click', e => {
     store.toggleDone(p.id, slim([p])[0]); haptic(18);
     const on = !!store.done()[p.id];
     announce(on ? `Marked ${p.name} as been` : `Unmarked ${p.name}`);
-    t.setAttribute('aria-pressed', on); t.textContent = on ? 'Been there' : 'Mark as been';
+    t.setAttribute('aria-pressed', on); (t.querySelector('.lbl') || t).textContent = on ? 'Been there' : 'Mark as been';
     const dw = document.querySelector('#pl-datewrap'); if (dw) dw.hidden = !on;
     return renderAll();
   }

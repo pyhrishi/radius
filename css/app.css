@@ -1047,3 +1047,50 @@ input, select, textarea { font-size: max(16px, 1em); } /* iOS zooms into smaller
 .hero-meta { text-shadow: 0 1px 8px rgba(0,0,0,.5); }
 .hero-pick .glass { background: rgba(12,14,16,.5); }
 .hero-pick + * { margin-top: 14px; }
+
+/* ---------- header: one slim row, progress as a hairline ---------- */
+.top .status { position: absolute; left: 16px; right: 16px; bottom: 0; margin: 0; min-height: 0; height: 3px; display: block; }
+.top .status[hidden] { display: none; }
+.top .status .meter { display: block; width: 100%; height: 3px; border-radius: 3px; }
+.top .status #statusText { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.top { padding-bottom: 10px; }
+
+/* ---------- slim notices ---------- */
+.inline-error.slim { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 8px 14px; margin: 12px 0 0; border-radius: 14px; }
+.inline-error.slim p { margin: 0; font-size: .84rem; }
+.inline-error.slim .chip { flex: none; min-height: 36px; }
+
+/* ---------- place sheet: one primary action, three quick ones, the rest as a quiet list ---------- */
+.glance { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); grid-template-columns: none !important; }
+.cta2 { display: grid; gap: 12px; padding: 18px 0 6px; }
+.cta2 .btn.wide { min-height: 54px; font-size: 1.02rem; }
+.acts3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.act { display: grid; justify-items: center; align-content: center; gap: 6px; min-height: 68px; padding: 10px 6px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); color: var(--text); font-weight: 700; font-size: .84rem; text-decoration: none; transition: transform .12s, background .15s; }
+.act svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.act[aria-pressed="true"] { background: var(--amber-wash); border-color: var(--amber); color: var(--amber-text); }
+.act[aria-pressed="true"] svg { fill: var(--amber); stroke: var(--amber); }
+.rowacts { list-style: none; margin: 4px 0 0; padding: 0; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); overflow: hidden; }
+.rowacts li + li { border-top: 1px solid var(--line); }
+.rowacts button { width: 100%; display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 0 16px; text-align: left; font-weight: 600; color: var(--text); }
+.rowacts svg { width: 20px; height: 20px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.rowacts button[aria-pressed="true"] svg { stroke: var(--good); }
+.rowacts button:hover { background: var(--raised); }
+.rowacts .datewrap { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 16px; width: 100%; }
+.rowacts [hidden] { display: none; }
+
+/* ---------- touch feedback, everywhere ---------- */
+.btn, .chip, .act, .tab, .mcard, .pick, .tcard2, .lenpick button, .fbtn, .modeswitch button, .rowacts button, .wkpill, .rail-card, .band { transition: transform .12s ease, background-color .15s ease, border-color .15s ease, box-shadow .15s ease; }
+.btn:active, .chip:active, .act:active, .mcard:active, .pick:active, .lenpick button:active, .fbtn:active, .wkpill:active { transform: scale(.97); }
+.rowacts button:active { background: var(--raised); }
+@media (prefers-reduced-motion: reduce) { .btn:active, .chip:active, .act:active, .mcard:active, .pick:active, .lenpick button:active, .fbtn:active, .wkpill:active { transform: none; } }
+
+/* place sheet: the main action stays within reach while reading; the link tiles are one compact row */
+.stickybar { position: sticky; bottom: 0; z-index: 3; margin: 8px -16px 0; padding: 12px 16px calc(12px + var(--safe-b)); background: linear-gradient(180deg, transparent, var(--bg) 28%); }
+.stickybar .btn { width: 100%; min-height: 54px; font-size: 1.02rem; box-shadow: 0 8px 24px rgba(0,0,0,.22); }
+.openin { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.openin-btn { min-height: 74px; padding: 10px 4px; gap: 5px; }
+.openin-btn .brand-mark { width: 26px; height: 26px; }
+.openin-btn b { font-size: .76rem; } .openin-btn small { display: none; }
+.gk-list { display: grid; gap: 0; padding: 0; list-style: none; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); overflow: hidden; }
+.gk-list > li { border: 0 !important; border-radius: 0 !important; background: none !important; box-shadow: none !important; padding: 12px 16px !important; margin: 0 !important; }
+.gk-list > li + li { border-top: 1px solid var(--line) !important; }
