@@ -13,7 +13,13 @@ export const bandOf = km => BANDS.find(b => km >= b.min && km < b.max)?.id || '4
 const C = 180, R = 158, MAX = 300, R0 = 10;
 const rOf = km => R0 + Math.sqrt(Math.min(km, MAX) / MAX) * (R - R0);
 
-export function dialSvg({ places, band, cityName, doneIds, animate, scanning }) {
+let dialMemo = { k: '', v: '' };
+export function dialSvg(o) {
+  const k = `${o.places.length}|${o.places[0]?.id}|${o.places.at(-1)?.id}|${o.band}|${o.cityName}|${Object.keys(o.doneIds || {}).length}|${!!o.animate}|${!!o.scanning}`;
+  if (dialMemo.k === k) return dialMemo.v;
+  const v = dialSvg0(o); dialMemo = { k, v }; return v;
+}
+function dialSvg0({ places, band, cityName, doneIds, animate, scanning }) {
   const ring = (mins, cls) => `<circle class="${cls}" cx="${C}" cy="${C}" r="${rOf(mins).toFixed(1)}"/>`;
   const contours = [10, 25, 75, 150, 250].map(m => ring(m, 'contour')).join('');
   const sel = BANDS.find(b => b.id === band);

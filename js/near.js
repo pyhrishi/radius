@@ -129,3 +129,40 @@ export async function staysNear(p) {
   }
   return { stays: [], town: null, error: true };
 }
+
+const routeMem = new Map();
+/**
+ * Petrol pumps and places to eat along the drive from `from` to `to`, one Overpass query along the straight line (about the shape of the road).
+ * Resolves to { fuel: [{name, at}], food: [{name, at}] } with `at` = km from the start, or null when no server answers in time.
+ * Runs after the sheet has painted and is remembered for an hour, so it never slows the sheet down.
+ */
+export async function routeStops(from, to) {
+  const total = haversineKm(from, to);
+  if (!(total >= 30)) return null;
+  const k = `${cell(from)}>${cell(to)}`, hit = routeMem.get(k);
+  if (hit && Date.now() - hit.at < 3600e3) return hit.v;
+  const n = Math.min(9, Math.max(3, Math.round(total / 20)));
+  const pts = Array.from({ length: n + 1 }, (_, i) => { const t = i / n; return `${(from.lat + (to.lat - from.lat) * t).toFixed(4)},${(from.lng + (to.lng - from.lng) * t).toFixed(4)}`; }).join(',');
+  const q = `[out:json][timeout:14];(nwr(around:3500,${pts})["amenity"="fuel"];nwr(around:2500,${pts})["amenity"~"^(restaurant|cafe|fast_food)$"]["name"];);out center tags 160;`;
+  const bases = ['https://overpass.kumi.systems/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+  const dx = to.lng - from.lng, dy = to.lat - from.lat, len2 = dx * dx + dy * dy || 1;
+  for (const base of bases) {
+    try {
+      const r = await fetchT(base + '?data=' + encodeURIComponent(q), { headers: { Accept: 'application/json' }, cache: 'no-store' }, 12000);
+      if (!r.ok) continue;
+      const j = await r.json(); if (!Array.isArray(j.elements)) continue;
+      const out = { fuel: [], food: [] };
+      for (const e of j.elements) {
+        const t = e.tags || {}, la = Number(e.lat ?? e.center?.lat), lo = Number(e.lon ?? e.center?.lon);
+        if (!Number.isFinite(la) || !Number.isFinite(lo)) continue;
+        const frac = Math.max(0, Math.min(1, ((lo - from.lng) * dx + (la - from.lat) * dy) / len2));
+        const item = { name: t['name:en'] || t.name || t.brand || (t.amenity === 'fuel' ? 'Petrol pump' : ''), at: Math.round(frac * total * 1.25) };
+        if (!item.name) continue;
+        (t.amenity === 'fuel' ? out.fuel : out.food).push(item);
+      }
+      out.fuel.sort((a, b) => a.at - b.at); out.food.sort((a, b) => a.at - b.at);
+      routeMem.set(k, { at: Date.now(), v: out }); return out;
+    } catch { /* try the next mirror */ }
+  }
+  return null;
+}

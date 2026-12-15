@@ -29,6 +29,10 @@ const I = {
   flag: '<path d="M6 20.5V4.5M6 5.5h11l-2.5 3.5L17 12.5H6"/>',
   bars: '<path d="M6 19.5V13M12 19.5V5M18 19.5v-9"/>',
   bag: '<path d="M8.5 8V6.5a3.5 3.5 0 0 1 7 0V8M6 8h12l1 12H5Z"/><path d="M9.5 13h5"/>',
+  pump: '<path d="M5 20V5.5A1.5 1.5 0 0 1 6.5 4h6A1.5 1.5 0 0 1 14 5.5V20M4 20h11M14 9h2.5a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 0 3 0V9l-2-2M7.5 8h4"/>',
+  fork: '<path d="M7 4v6a2 2 0 0 0 2 2v8M7 4v4M11 4v4M16 4c-1.7 1.6-2.5 3.6-2.5 6 0 1.4.8 2 2.5 2V20"/>',
+  signal: '<path d="M5 19v-3M10 19v-7M15 19V8M20 19V4"/>',
+  share: '<path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7"/>',
   heart: '<path d="M12 19.5s-7.5-4.4-7.5-10a4 4 0 0 1 7.5-2 4 4 0 0 1 7.5 2c0 5.6-7.5 10-7.5 10Z"/>',
   pin: '<path d="M12 21s-6.5-5.4-6.5-11a6.5 6.5 0 0 1 13 0c0 5.6-6.5 11-6.5 11Z"/><circle cx="12" cy="10" r="2.3"/>',
   minus: '<path d="M6 12h12"/>', plus: '<path d="M12 6v12M6 12h12"/>', arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
@@ -66,7 +70,8 @@ export function piHero(it, env) {
   return `<section class="pi-day ${v.level}" aria-label="Your day there">
     <div class="pi-head"><span class="pi-status">${piIcon(icon, 22)}</span><div><h3>${esc(v.headline)}</h3></div></div>
     ${reasons ? `<ul class="pi-reasons">${reasons}</ul>` : ''}
-    ${better}${instead}${plan}</section>`;
+    ${better}${instead}${plan}
+    ${pl ? `<button class="pi-share" data-shareplan="${esc(env.id || '')}">${piIcon('share', 16)}Share this plan</button>` : ''}</section>`;
 }
 
 /** "A day here": this place and the nearest good company, as a trip you can open in one tap. */
@@ -126,7 +131,7 @@ const CARDS = {
     return { cls: 'wide', html: `${head('swap', c.title)}<button class="pi-pick" data-open="${e.esc(c.p.id)}"><span class="th">${e.media(c.p, e.photo(c.p, 120), 80)}</span><span class="tx"><b>${e.esc(c.p.name)}</b><small>${e.esc(e.CAT_NAME[c.p.primary])}, ${c.km} km away, about ${e.fmt(c.mins)} more</small></span>${piIcon('arrow', 18)}</button>` };
   },
   drive(c, e) {
-    return { cls: 'wide', html: `${head('car', 'The drive')}<p class="pi-big">${e.esc(c.title)}</p><ul class="pi-lines">${c.tips.map(t => `<li>${piIcon('pin', 16)}<span>${e.esc(t)}</span></li>`).join('')}</ul>` };
+    return { cls: 'wide', html: `${head('car', 'The drive')}<p class="pi-big">${e.esc(c.title)}</p><ul class="pi-lines">${c.tips.map(t => `<li class="${t.warn ? 'warn' : t.good ? 'good' : ''}">${piIcon(t.icon, 16)}<span>${e.esc(t.text)}</span></li>`).join('')}${c.loading ? '<li class="load">' + piIcon('pump', 16) + '<span>Looking for pumps and food on the way</span></li>' : ''}</ul>${c.tips.some(t => t.good) ? '<p class="pi-sub">Pumps and eateries are from OpenStreetMap, along a straight line to the place.</p>' : ''}` };
   },
   festival(c, e) {
     return { cls: 'wide warm', html: `${head('spark', c.kind === 'long' ? 'Long weekend' : 'On that day')}<p class="pi-big">${e.esc(c.kind === 'long' ? c.name : c.title)}</p><p class="pi-sub">${e.esc(c.sub)}</p>` };
@@ -143,4 +148,14 @@ export function piCards(it, env, open = 6) {
   if (!html.length) return '';
   const first = html.slice(0, open), rest = html.slice(open);
   return `<div class="pi-grid">${first.join('')}</div>${rest.length ? `<details class="pi-more"><summary><span>More about this place</span><em>${rest.length}</em></summary><div class="pi-grid">${rest.join('')}</div></details>` : ''}`;
+}
+
+/** The days side by side: tap one to see the plan for it. */
+export function piWeek(it, env) {
+  const w = it.week; if (!w) return '';
+  const { esc } = env;
+  const bar = r => Math.round((r.level === 'good' ? 100 : r.level === 'warn' ? 62 : 30) - Math.min(20, r.rain / 5));
+  return `<section class="pi-week" aria-label="Best day this week"><div class="pi-hd">${piIcon('calendar')}<h4>This week</h4><span>${w.same ? 'Much the same all week' : 'Tap a day to plan for it'}</span></div>
+    <ul>${w.rows.map(r => `<li><button data-placeday="${esc(r.date)}" class="${r.level}${r.date === it.date ? ' sel' : ''}" aria-pressed="${r.date === it.date}" aria-label="${esc(`${r.dow}: ${r.level === 'good' ? 'good' : r.level === 'warn' ? 'okay' : 'not ideal'}, ${r.rain}% chance of rain`)}">
+      <i class="bar"><b style="height:${bar(r)}%"></b></i><span class="d">${esc(r.dow)}</span><small>${r.rain}%</small>${r.date === w.best ? '<em>Best</em>' : ''}</button></li>`).join('')}</ul></section>`;
 }

@@ -202,5 +202,7 @@ function paintDlg(){if(!dlg)return;var h;
 
 window.CloudSync={open:openDlg,syncNow:function(){send()},get user(){return user}};
 var startUi=function(){if(C.uiDelay)setTimeout(ui,C.uiDelay);else ui()};
-if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){startUi();boot()});else{startUi();boot()}
+/* The sync library is ~500 KB: let the page paint and the first scan start before fetching it. */
+function bootLater(){var go=function(){(window.requestIdleCallback||function(f){setTimeout(f,1500)})(boot,{timeout:5000})};if(document.readyState==='complete')setTimeout(go,1200);else window.addEventListener('load',function(){setTimeout(go,1200)})}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){startUi();bootLater()});else{startUi();bootLater()}
 })();

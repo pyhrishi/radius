@@ -1214,3 +1214,24 @@ input, select, textarea { font-size: max(16px, 1em); } /* iOS zooms into smaller
 .pi-more .pi-grid { margin-top: 10px; }
 @media (prefers-reduced-motion: reduce) { .pi-reasons .load i { animation: none; } .pi-more summary::after { transition: none; } }
 @media (max-width: 360px) { .pi-times b { font-size: 1.28rem; } .pi-chain li:not(:last-child)::after { display: none; } }
+
+/* Below-the-fold sections are laid out and painted only when they scroll near the screen: a long Discover page costs about what the first screen costs. */
+#view-discover .col, #view-discover .radius-card, #view-discover section[aria-labelledby="all-h"], #view-discover .trips-teaser { content-visibility: auto; contain-intrinsic-size: auto 260px; }
+#view-discover .radius-card { contain-intrinsic-size: auto 560px; }
+#view-discover section[aria-labelledby="all-h"] { contain-intrinsic-size: auto 1800px; }
+
+.pi-share { display: inline-flex; align-items: center; gap: 8px; margin-top: 14px; padding: 9px 14px; border-radius: 12px; font-weight: 700; font-size: .82rem; background: color-mix(in srgb, var(--bg) 55%, transparent); border: 1px solid var(--line); color: var(--text); }
+.pi-share .pi-i { color: var(--moss); }
+.pi-week { padding: 14px 12px 12px; border-radius: 20px; background: var(--surface); border: 1px solid var(--line); }
+.pi-week .pi-hd { padding: 0 2px; }
+.pi-week ul { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.pi-week button { position: relative; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0 6px; border-radius: 14px; color: var(--text); border: 1px solid transparent; }
+.pi-week button.sel { background: var(--raised); border-color: var(--line); }
+.pi-week .bar { display: flex; align-items: flex-end; width: 14px; height: 46px; border-radius: 99px; background: var(--raised); overflow: hidden; }
+.pi-week button.sel .bar { background: var(--surface); }
+.pi-week .bar b { display: block; width: 100%; border-radius: 99px; background: var(--good); }
+.pi-week .warn .bar b { background: var(--warn); } .pi-week .poor .bar b { background: var(--bad); }
+.pi-week .d { font-size: .74rem; font-weight: 700; } .pi-week small { font-size: .66rem; color: var(--muted); }
+.pi-week em { position: absolute; top: -7px; font-style: normal; font-size: .58rem; font-weight: 800; padding: 1px 6px; border-radius: 99px; background: var(--amber); color: var(--amber-ink); }
+.pi-lines .load { color: var(--muted); font-weight: 500; } .pi-lines .load .pi-i { animation: pi-pulse 1.1s ease-in-out infinite; }
+.pi-lines .good .pi-i { color: var(--good); }

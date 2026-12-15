@@ -12,13 +12,13 @@ import { roadLegs } from './route.js';
 import { buildIndex, potentialLine } from './pockets.js';
 import { stopIntel, detourOf, addVerdict } from './stopintel.js';
 import { buildTrips, tasteBonus, bestInsertion, optimizeRoute, LENGTHS } from './autotrip.js';
-import { hourlyAt, rainBetween, dayLine, foodNear, staysNear } from './near.js';
+import { routeStops, hourlyAt, rainBetween, dayLine, foodNear, staysNear } from './near.js';
 import { dialSvg, bandAt, BANDS, bandOf } from './dial.js';
 import { fetchT } from './area.js';
 import { WORLD, REGIONS, flag, fold, localMatches, fromNominatim, usable } from './worldcities.js';
 import { placeLink, parsePlaceLink, icsEvent, fuelCost } from './share.js';
 import { placeIntel } from './placeintel.js';
-import { piHero, piCards, piDayHere, piDayHereLoading } from './placeui.js';
+import { piHero, piCards, piDayHere, piDayHereLoading, piWeek } from './placeui.js';
 import { openNow } from './hours.js';
 import { daylightLeft, goldenHour, clock as sunClock } from './sun.js';
 import { refineDriveTimes } from './roads.js';
@@ -43,7 +43,12 @@ const wxIcon = code => cuteWeather(wmo(code).icon);
 const photo = (p, w = 500) => (p.image ? p.image.replace(/^http:/, 'https:') + `?width=${w}` : cachedPhoto(p.id) || null);
 
 /** Contour artwork for places without a photo: wobbly rings seeded by the place, in its category colour. */
+const artMemo = new Map();
 function contourArt(p, size = 400) {
+  const ak = `${p.id || p.name}|${p.primary}|${size}`, hit = artMemo.get(ak); if (hit) return hit;
+  const out = contourArt0(p, size); if (artMemo.size > 1500) artMemo.clear(); artMemo.set(ak, out); return out;
+}
+function contourArt0(p, size = 400) {
   let h = 2166136261; for (const ch of p.id || p.name) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
   const rnd = () => ((h = Math.imul(h ^ (h >>> 15), 2246822507) >>> 0) / 4294967296);
   const cx = size * (0.35 + rnd() * 0.3), cy = size * (0.3 + rnd() * 0.3);
@@ -127,7 +132,7 @@ async function setOrigin(o, label) {
     applyArea(cached);
     renderAll();
     loadSky();
-    wikipediaImages(S.places, fetchT).then(() => { if (S.key === areaKey(o)) renderAll(); });
+    wikipediaImages(S.places, fetchT).then(() => { if (S.key === areaKey(o)) { S.imgv = (S.imgv || 0) + 1; renderAuto(); } });
     if (cached.partial) build(o);
     return;
   }
@@ -203,7 +208,7 @@ async function build(o) {
         const cn = document.getElementById('countNum'); if (cn) cn.textContent = st.places.length;
         renderWhere();
         if (!skyStarted && st.places.length) { skyStarted = true; loadSky(); }
-        if (st.phase === 'wikidata') wikipediaImages(st.places, fetchT).then(() => { if (!signal.aborted) renderAll(); });
+        if (st.phase === 'wikidata') wikipediaImages(st.places, fetchT).then(() => { if (!signal.aborted) { S.imgv = (S.imgv || 0) + 1; renderAuto(); } });
         const now = Date.now();
         if (st.phase !== 'osm' || now - lastRender > (S.view === 'discover' ? 4000 : 2500)) { lastRender = now; renderAll(); }
         saveArea(st.phase === 'done');
@@ -219,9 +224,9 @@ async function build(o) {
   saveArea(true);
   announce(`Found ${S.places.length} places within 300 km`, false);
   S.scannedAt = Date.now(); idle(() => refineRoads());
-  wikipediaImages(S.places, fetchT).then(() => renderAll());
+  wikipediaImages(S.places, fetchT).then(() => { S.imgv = (S.imgv || 0) + 1; renderAuto(); });
   await loadSky(true);
-  renderAll();
+  renderAuto();
 }
 
 const slim = ps => ps.map(p => ({
@@ -246,7 +251,7 @@ async function loadSky(refresh = false) {
   } catch (e) { console.warn('weather', e); S.skyState = 'error'; }
   if (S.steps) S.steps.sky = S.skyState === 'error' ? 'error' : 'done';
   if (key !== S.key) return;
-  decorate(); renderAll();
+  decorate(); renderAuto();
 }
 
 function decorate() {
@@ -261,6 +266,14 @@ function decorate() {
 }
 
 // ---------- views ----------
+/** Redraw only when something Discover shows has changed. For background callers (forecast, photos, a scan tick); anything the person does still calls renderAll. */
+let lastDK = '';
+const discoverKey = () => [S.places.length, S.places[0]?.id, S.places.at(-1)?.id, S.day, S.band, S.cat, S.mood, S.sort, S.shown, S.lesser, S.inSeason, S.dry, S.unit, S.skyState, !!S.climate, S.fc?.byCell?.size || 0, S.building, S.heroSkip?.size || 0, S.imgv || 0,
+  Object.keys(store.done()).length, Object.keys(store.saved()).length, Object.keys(store.skipped()).length, S.label, S.city?.name, S.scannedAt].join('|');
+function renderAuto() {
+  if (S.view === 'discover' && S.places.length >= SHOW_AT && $('#view-discover').childElementCount && discoverKey() === lastDK) return;
+  renderAll();
+}
 function renderAll() {
   if (S.view === 'discover') renderDiscover();
   if (S.view === 'map') renderMap();
@@ -332,6 +345,13 @@ function listHtml(list, saved, done) {
   return groupByBand(list, BANDS, bandOf).map(g => `<li class="ring-h" role="presentation"><b>${esc(g.band.label)}</b><span>${g.items.length}</span></li>${g.items.map(p => rowHtml(p, saved, done)).join('')}`).join('');
 }
 
+/** How many places look good on a day. Worked out once per forecast and place count, not on every redraw while scanning. */
+let goodMemo = { k: '', v: {} };
+function goodCount(date) {
+  const k = `${S.places.length}|${S.key}|${S.fc?.byCell?.size ?? 0}|${S.skyState}`;
+  if (goodMemo.k !== k) goodMemo = { k, v: {} };
+  return goodMemo.v[date] ??= S.places.filter(p => dayVerdict(dayFor(S.fc, p, date), p.primary)?.ok).length;
+}
 function renderDiscover() {
   const v = $('#view-discover');
   const keepScroll = v.scrollTop;
@@ -368,7 +388,7 @@ function renderDiscover() {
 
   ${S.fc ? `<div class="wkstrip" role="group" aria-label="Choose a day">${S.days.map(d => {
       const w = dayFor(S.fc, S.origin, d.date);
-      const good = S.places.filter(p => dayVerdict(dayFor(S.fc, p, d.date), p.primary)?.ok).length;
+      const good = goodCount(d.date);
       return `<button class="wkpill" data-day="${d.date}" aria-pressed="${d.date === S.day}">${w ? wxIcon(w.code) : ''}<span><b>${esc(d.label)}</b> ${w ? `${w.tmax}°, ${esc(wmo(w.code).label.toLowerCase())}` : ''}<small>${good} places look good</small></span></button>`; }).join('')}</div>`
     : S.skyState === 'loading' ? `<div class="wkstrip" aria-hidden="true">${S.days.map(() => '<div class="wkpill"><span class="skel skel-icon" style="width:30px;height:30px"></span><span style="flex:1"><span class="skel skel-line w60"></span><span class="skel skel-line w80"></span></span></div>').join('')}</div>`
     : S.skyState === 'error' ? `<div class="inline-error slim"><p>Forecast unavailable, so picks ignore the weather.</p><button class="chip small" data-act="retrysky">Retry</button></div>` : ''}
@@ -418,6 +438,7 @@ function renderDiscover() {
   <p class="note">Places from OpenStreetMap and Wikidata, photos from Wikipedia and Wikimedia Commons, weather from Open-Meteo. Drive times are estimates. A green dot means two sources agree, yellow means likely, an empty ring means one source only, so check before you go.</p>`;
   v.scrollTop = keepScroll;
   observePhotos(v);
+  lastDK = discoverKey();
 }
 
 /** Why the top pick is the top pick, in one line. */
@@ -1201,7 +1222,7 @@ async function openPlace(id) {
   S.placeDay = S.placeDay && S.placeDay >= new Date().toISOString().slice(0, 10) ? S.placeDay : S.day;
   S.dayHere = null;
   requestAnimationFrame(() => paintIntel(p, true));
-  hourlyAt(p).then(h => { fillPlaceWeather(p, h); paintIntel(p, false); });
+  hourlyAt(p).then(h => { fillPlaceWeather(p, h); paintIntel(p, false); loadRoute(p); });
   loadGallery(p);
   const foodFallback = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('restaurants near ' + p.name + ' ' + p.lat + ',' + p.lng)}`;
   foodNear(p).then(f => {
@@ -1247,14 +1268,26 @@ function dayHereFor(p) {
   return t;
 }
 /** Everything here comes from data already on the phone, so it paints at once; the forecast fills in when it arrives. */
+/** Pumps and food along the drive, fetched after the sheet has painted and remembered, so it never delays anything. */
+function loadRoute(p) {
+  if (!S.origin || p.far || !(p.driveMins >= 60)) return;
+  S.routeStops ||= {};
+  const k = `${p.id}|${S.key}`; if (S.routeStops[k]) return;
+  S.routeStops[k] = { state: 'loading', v: null };
+  setTimeout(() => routeStops(S.origin, p).then(v => {
+    S.routeStops[k] = { state: 'done', v };
+    if (document.querySelector('#sheet #pl-intel')?.dataset.id === p.id) paintIntel(p, false);
+  }).catch(() => { S.routeStops[k] = { state: 'done', v: null }; }), 700);
+}
 function paintIntel(p, pending = false) {
   const root = document.querySelector('#sheet #pl-intel'); if (!root || root.dataset.id !== p.id) return;
   const date = S.placeDay || S.day, h = S.placeHourly?.p === p ? S.placeHourly.h : null;
   const wx = h?.days.find(d => d.date === date) || null;
-  const it = placeIntel(p, { origin: S.origin, places: S.places, date, dayLabel: longDay(date), wx, days: h?.days || null, weatherPending: pending, month: new Date(date + 'T12:00:00').getMonth(), people: Number(store.getPref('people')) || 2, done: store.done(), india: inIndia(S.origin) });
-  const env = intelEnv();
+  const it = placeIntel(p, { origin: S.origin, places: S.places, date, dayLabel: longDay(date), wx, days: h?.days || null, weatherPending: pending, month: new Date(date + 'T12:00:00').getMonth(), people: Number(store.getPref('people')) || 2, done: store.done(), india: inIndia(S.origin), route: S.routeStops?.[`${p.id}|${S.key}`]?.v || null, routeState: S.routeStops?.[`${p.id}|${S.key}`]?.state });
+  S.lastIntel = { id: p.id, it };
+  const env = { ...intelEnv(), id: p.id };
   const k = S.dayHere?.id === p.id && S.dayHere.t ? piDayHere(S.dayHere.t, env) : piDayHereLoading();
-  root.innerHTML = piHero(it, env) + `<div id="pl-here">${S.origin && !p.far ? k : ''}</div>` + piCards(it, env);
+  root.innerHTML = piHero(it, env) + piWeek(it, env) + `<div id="pl-here">${S.origin && !p.far ? k : ''}</div>` + piCards(it, env);
   if (S.origin && !p.far && !(S.dayHere?.id === p.id && S.dayHere.k.startsWith(p.id + '|' + date))) {
     setTimeout(() => { const t = dayHereFor(p), el = document.querySelector('#sheet #pl-here'); if (el && root.dataset.id === p.id) el.innerHTML = t ? piDayHere(t, env) : ''; }, 40);
   } else if (S.dayHere?.id === p.id && !S.dayHere.t) { const el = root.querySelector('#pl-here'); if (el) el.innerHTML = ''; }
@@ -2344,6 +2377,11 @@ document.addEventListener('click', e => {
   if (d.placeday) { S.placeDay = d.placeday; if (S.placeHourly) { fillPlaceWeather(S.placeHourly.p, S.placeHourly.h); paintIntel(S.placeHourly.p, false); } return; }
   if (d.ppl) { const n = Math.max(1, Math.min(8, (Number(store.getPref('people')) || 2) + Number(d.ppl))); store.setPref('people', n); const p = S.placeHourly?.p || findPlace(document.querySelector('#pl-intel')?.dataset.id); if (p) paintIntel(p, false); return; }
   if (d.dayhere) return openAutoTrip(S.dayHere?.t);
+  if (d.shareplan) {
+    const p = findPlace(d.shareplan), L = S.lastIntel, pl = L?.id === d.shareplan ? L.it.plan : null; if (!p || !pl) return;
+    const day = longDay(S.placeDay || S.day), v = L.it.verdict;
+    return share(`${p.name}, ${day}`, `${p.name} ${day === 'today' || day === 'tomorrow' ? day : 'on ' + day}: ${v.headline}. Leave ${clock(pl.leave)}, arrive ${clock(pl.arrive)}, home by ${clock(pl.back)}.${v.reasons.length ? ' ' + v.reasons.map(r => r.text).join(', ') + '.' : ''} Planned with Radius.`, placeLink(p));
+  }
   if (d.act === 'moretext') { const m = document.querySelector('#sheet .more-text'); if (m) { m.hidden = !m.hidden; t.textContent = m.hidden ? 'Read more' : 'Show less'; } return; }
   if (d.opentrip) return openSavedTrip(d.opentrip);
   if (d.plan) return openPlan(d.plan, $('#sheet [data-placeday][aria-pressed="true"]')?.dataset.placeday || S.day, null);
@@ -2366,10 +2404,13 @@ document.addEventListener('click', e => {
   if (d.yearshare) return share('My year with Radius', d.yearshare + ' Found with Radius.', 'https://pyhrishi.github.io/radius/');
   if (d.cal) {
     const p = findPlace(d.cal); if (!p) return;
-    const start = new Date(); start.setDate(start.getDate() + ((6 - start.getDay() + 7) % 7 || 7)); start.setHours(8, 0, 0, 0);   // next Saturday, 8 am
-    const blob = new Blob([icsEvent(p, start, Math.max(2, Math.round((p.driveMins * 2 + 90) / 60)), placeLink(p))], { type: 'text/calendar' });
+    const L = S.lastIntel, pl = L?.id === p.id ? L.it.plan : null, date = S.placeDay || S.day;
+    let start = new Date(); start.setDate(start.getDate() + ((6 - start.getDay() + 7) % 7 || 7)); start.setHours(8, 0, 0, 0);   // next Saturday, 8 am
+    let hours = Math.max(2, Math.round((p.driveMins * 2 + 90) / 60)), planned = false;
+    if (pl && date) { start = new Date(`${date}T00:00:00`); start.setMinutes(pl.leave); hours = Math.max(1, Math.round((pl.back - pl.leave) / 30) / 2); planned = true; }
+    const blob = new Blob([icsEvent(p, start, hours, placeLink(p))], { type: 'text/calendar' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${p.name.replace(/[^\p{L}\p{N} ]/gu, '').trim() || 'Trip'}.ics`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    return announce('Calendar file ready: it is set for next Saturday, so move it as you like.');
+    return announce(planned ? `Calendar file ready for ${longDay(date)}, starting when you leave.` : 'Calendar file ready: it is set for next Saturday, so move it as you like.');
   }
   if (d.recent) { const r = (store.getPref('recent') || [])[Number(d.recent)]; if (r) goTo(r.lat, r.lng, r.name, r); return; }
   if (d.hit) { const h = S.hits?.[Number(d.hit)]; if (h) goTo(h.lat, h.lng, h.name, h); return; }

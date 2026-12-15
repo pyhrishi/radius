@@ -72,15 +72,15 @@ export function planFor(p, c) {
     const h = hoursOn(p.openingHours, new Date(`${c.date}T12:00:00`));
     if (h.state === 'open') { const o = Math.min(...h.ranges.map(x => x[0])); if (o > arrive) { arrive = o; note.push(`Opens ${t12(o)}`); } }
   }
-  // no one wants to leave home before 4:30
+  // nobody is told to leave before 4:30: when the best time is out of reach, arrive later and say so
   const earliestLeave = 270;
   if (arrive - drive - buffer < earliestLeave && p.primary !== 'night-sky') {
-    const later = earliestLeave + drive + buffer;
-    if (later <= b) { arrive = later; note.push('Leaves at a civilised hour'); }
+    arrive = earliestLeave + drive + buffer;
+    note.push(arrive <= b ? 'Leaves at a civilised hour' : 'Too far for the best time of day. Start early, or stay nearby the night before');
   }
   arrive = r5(arrive);
   const leave = r5(arrive - drive - buffer), back = r5(arrive + stay + drive);
-  return { leave, arrive, stay, back, drive, sunrise, sunset, why: bestHour(p), note: note[0] || '', overnight: back >= 1440, inWindow: arrive >= a - 20 && arrive <= b };
+  return { leave, arrive, stay, back, drive, sunrise, sunset, why: bestHour(p), note: note[0] || '', overnight: back >= 1440, inWindow: arrive >= a - 20 && arrive <= b, windowEnd: b };
 }
 
 const levelRank = { poor: 2, warn: 1, good: 0 };
@@ -100,6 +100,7 @@ function judge(p, c, plan, wx) {
     if (o.open === false) reasons.push({ tone: 'poor', text: `Closed at ${t12(arrive)}` });
     else if (o.open === true) reasons.push({ tone: 'good', text: `Open at ${t12(arrive)}` });
   }
+  if (plan && !plan.inWindow && OUTDOOR.has(p.primary) && plan.arrive - plan.windowEnd > 90) reasons.push({ tone: 'warn', text: 'Arrives after the best time of day' });
   if (wx) {
     const rain = rainDuring(wx, arrive, arrive + stay);
     const heavy = [95, 96, 99].includes(wx.code);
@@ -293,7 +294,7 @@ function backup(p, c, v) {
 }
 
 function drive(p, c) {
-  if (p.far || !(p.driveMins >= 75) || !c.origin) return null;
+  if (p.far || !(p.driveMins >= 60) || !c.origin) return null;
   const mid = { lat: (c.origin.lat + p.lat) / 2, lng: (c.origin.lng + p.lng) / 2 };
   let best = null;
   for (const q of c.places || []) {
@@ -301,8 +302,39 @@ function drive(p, c) {
     const d = approxKm(mid, q); if (d > 14) continue;
     if (!best || d < best.d) best = { q, d };
   }
-  const long = p.driveMins >= 150;
-  return { mins: Math.round(p.driveMins), km: Math.round(p.crowKm * 1.3), halfway: best?.q || null, long, title: `${Math.floor(p.driveMins / 60)} h ${Math.round(p.driveMins % 60) ? `${Math.round(p.driveMins % 60)} min` : ''} each way`.replace(/ $/, ''), tips: [long ? 'Fill the tank before you go' : 'Start with a full tank', 'Download offline maps: signal can drop on the way', best ? `Stretch your legs near ${best.q.name}` : 'Take a break at the halfway point'] };
+  const long = p.driveMins >= 150, km = Math.round(p.crowKm * 1.3), tips = [];
+  const r = c.route; // { fuel: [{name, at}], food: [...] } from OpenStreetMap, or null when it did not answer
+  if (r) {
+    const pumps = r.fuel.filter(x => x.at <= km + 3);
+    const last = pumps.at(-1), first = pumps[0];
+    if (last) tips.push({ icon: 'pump', text: pumps.length > 1 ? `Last petrol pump: ${last.name}, ${last.at} km from you` : `Petrol pump: ${last.name}, ${last.at} km from you`, good: true });
+    else tips.push({ icon: 'pump', text: 'No petrol pump mapped on the way. Fill up before you leave', warn: true });
+    const meals = r.food.filter(x => x.at >= km * 0.25 && x.at <= km * 0.9);
+    const meal = meals.find(x => x.at >= km * 0.4) || meals[0];
+    if (meal) tips.push({ icon: 'fork', text: `Food on the way: ${meal.name}, ${meal.at} km in`, good: true });
+    else tips.push({ icon: 'fork', text: 'Few places to eat mapped on the way. Carry snacks', warn: true });
+  } else tips.push({ icon: 'pump', text: long ? 'Fill the tank before you go' : 'Start with a full tank' });
+  tips.push({ icon: 'pin', text: best ? `Stretch your legs near ${best.q.name}` : 'Take a break at the halfway point' });
+  tips.push({ icon: 'signal', text: 'Download offline maps: signal can drop on the way' });
+  const h = Math.floor(p.driveMins / 60), m = Math.round(p.driveMins % 60);
+  return { mins: Math.round(p.driveMins), km, halfway: best?.q || null, long, loading: c.routeState === 'loading', title: `${h ? `${h} h` : ''}${m ? ` ${m} min` : ''} each way`.trim(), tips };
+}
+
+/** The next days side by side: which is best for this place. [{date, level, score, rain, tmax}] */
+export function weekFor(p, c) {
+  if (!c.days?.length || c.days.length < 2) return null;
+  const rows = c.days.slice(0, 7).map(d => {
+    const ap = planFor(p, { ...c, date: d.date, sunrise: toMin(d.sunrise) ?? c.sunrise, sunset: toMin(d.sunset) ?? c.sunset });
+    const j = judge(p, { ...c, date: d.date }, ap, d);
+    const stay = ap?.stay ?? stayFor(p), arrive = ap?.arrive ?? 540;
+    const rain = rainBetween(d, arrive, arrive + stay) ?? 0;
+    const wd = new Date(d.date + 'T12:00:00');
+    const score = (j.level === 'good' ? 3 : j.level === 'warn' ? 2 : 1) - rain / 400 + (wd.getDay() === 0 || wd.getDay() === 6 ? 0.01 : 0);
+    return { date: d.date, level: j.level, score, rain, tmax: d.tmax, dow: wd.toLocaleDateString('en-IN', { weekday: 'short' }), weekend: wd.getDay() === 0 || wd.getDay() === 6 };
+  });
+  const best = rows.reduce((a, b) => (b.score > a.score ? b : a), rows[0]);
+  if (rows.every(x => x.level === best.level && Math.abs(x.rain - best.rain) < 15)) return { rows, best: null, same: true };
+  return { rows, best: best.date, same: false };
 }
 
 // Fixed-date holidays only: they are the same every year, so they are always right. Moving festivals are not guessed.
@@ -359,11 +391,12 @@ export function placeIntel(p, ctx) {
     cost: cost(p, c), bring: bring(p, c, plan), suits: suits(p), backup: backup(p, c, verdict), drive: drive(p, c),
     festival: festival ? { ...festival } : null, novelty: novelty(p, c),
   };
+  const week = weekFor(p, c);
   const cards = prof.order.filter(id => !prof.drop.includes(id) && all[id]).map(id => ({ id, ...all[id] }));
   // a backup matters more on a bad day
   if (verdict.level !== 'good') { const i = cards.findIndex(x => x.id === 'backup'); if (i > 0) cards.unshift(...cards.splice(i, 1)); }
   // a festival or holiday is always worth seeing
   if (festival) { const i = cards.findIndex(x => x.id === 'festival'); if (i > 0) cards.unshift(...cards.splice(i, 1)); }
-  return { plan, verdict, festival, cards, kind: SINGULAR[p.primary] };
+  return { plan, verdict, festival, cards, week, date: c.date, kind: SINGULAR[p.primary] };
 }
 const toMin = x => { if (!x) return undefined; const [h, m] = String(x).split(':').map(Number); return h * 60 + (m || 0); };

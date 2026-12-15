@@ -94,3 +94,30 @@ test('every category produces cards without throwing', () => {
     assert.ok(r.cards.length >= 3, k); assert.ok(profileOf({ primary: k }));
   }
 });
+test('week: picks the dry day and marks the wet ones; flat weeks have no best day', async () => {
+  const { weekFor } = await import('../js/placeintel.js');
+  const p = mk({ primary: 'water', fits: Array(12).fill(0.9) });
+  const wet = date => day({ date, hours: hours(85), rp: 85 }), dry = date => day({ date });
+  const w = weekFor(p, base({ days: [wet('2026-12-19'), wet('2026-12-20'), dry('2026-12-21'), dry('2026-12-22')], sunrise: 380, sunset: 1080 }));
+  assert.equal(w.rows[0].level, 'poor'); assert.equal(w.best, '2026-12-21');
+  const flat = weekFor(p, base({ days: [dry('2026-12-19'), dry('2026-12-20'), dry('2026-12-21')], sunrise: 380, sunset: 1080 }));
+  assert.equal(flat.best, null); assert.ok(flat.same);
+  assert.equal(weekFor(p, base({ days: [dry('2026-12-19')] })), null);
+});
+test('drive: real pumps and food replace the generic tips; no pump says so', () => {
+  const p = mk({ primary: 'hills', driveMins: 120, crowKm: 100, lat: 13.5, lng: 77.9 });
+  const route = { fuel: [{ name: 'HP Petrol', at: 30 }, { name: 'Indian Oil', at: 88 }], food: [{ name: 'Kamat', at: 15 }, { name: 'Udupi Grand', at: 60 }] };
+  const d = placeIntel(p, base({ route })).cards.find(c => c.id === 'drive');
+  assert.match(d.tips[0].text, /Last petrol pump: Indian Oil, 88 km/); assert.match(d.tips[1].text, /Udupi Grand, 60 km/);
+  const none = placeIntel(p, base({ route: { fuel: [], food: [] } })).cards.find(c => c.id === 'drive');
+  assert.ok(none.tips[0].warn); assert.match(none.tips[0].text, /No petrol pump/);
+  const loading = placeIntel(p, base({ routeState: 'loading' })).cards.find(c => c.id === 'drive');
+  assert.ok(loading.loading);
+});
+test('plan: a far dawn climb never says leave the night before', () => {
+  const p = mk({ primary: 'hills', driveMins: 420, crowKm: 280 });
+  const pl = planFor(p, base({ sunrise: 355, sunset: 1090 }));
+  assert.ok(pl.leave >= 270, `leave ${pl.leave}`); assert.match(pl.note, /Too far/);
+  const v = verdictFor(p, base({ date: '2026-12-19' }), pl);
+  assert.ok(v.reasons.some(r => /after the best time/.test(r.text)));
+});
