@@ -12,7 +12,7 @@ const OUTDOOR = new Set(['hills', 'water', 'wildlife', 'adventure', 'farms', 'dr
 const INDOOR_OK = new Set(['spiritual', 'history', 'crafts']);
 export const stayFor = p => (p.primary === 'water' && /fall|cascade/i.test(p.name) ? 90 : STAY[p.primary] || 90);
 
-const localLeg = km => Math.max(10, Math.round((km * 1.35) / 35 * 60 / 5) * 5); // small roads between stops
+export const localLeg = km => Math.max(10, Math.round((km * 1.35) / 35 * 60 / 5) * 5); // small roads between stops
 const toMin = hhmm => { if (!hhmm) return null; const [h, m] = hhmm.split(':').map(Number); return h * 60 + m; };
 export const clock = mins => { const m = ((Math.round(mins) % 1440) + 1440) % 1440; const h = Math.floor(m / 60); return `${(h % 12) || 12}:${String(m % 60).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`; };
 export const fmt = m => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`);

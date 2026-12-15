@@ -10,6 +10,7 @@ import { fetchForecast, fetchClimate, dayFor, dayVerdict, wmo, weekendDates, sea
 import { draftTrip, timeline, suggestStops, nextStops, rainPlan, carryList, stayFor, STAY_STEPS, bestHour, mapsRoute, planText, clock, fmt } from './plan.js';
 import { roadLegs } from './route.js';
 import { buildIndex, potentialLine } from './pockets.js';
+import { buildTrips, LENGTHS } from './autotrip.js';
 import { hourlyAt, rainBetween, dayLine, foodNear } from './near.js';
 import { dialSvg, bandAt, BANDS, bandOf } from './dial.js';
 import { fetchT } from './area.js';
@@ -369,6 +370,8 @@ function renderDiscover() {
     <div class="picks">${rest.map(p => pickHtml(p)).join('')}</div></section>` : ''}
 
   ${forYouHtml(pk, saved, done)}
+
+  ${autoHtml()}
 
   ${pocketsHtml()}
 
@@ -1229,6 +1232,30 @@ function tripIndex() {
   if (tripIdx.k !== k) tripIdx = { k, v: S.places.length ? buildIndex(S.places) : null };
   return tripIdx.v;
 }
+/** "Build me a trip": pick how long you have (and optionally what you like) and get three different trips. */
+let autoMemo = { k: '', v: [] };
+function autoTrips() {
+  const idx = tripIndex(); if (!idx || !S.origin) return [];
+  const kinds = [...(S.autoKinds || [])].sort().join(',');
+  const k = `${tripIdx.k}|${S.autoLen || 'day'}|${kinds}|${Object.keys(store.done()).length}`;
+  if (autoMemo.k !== k) autoMemo = { k, v: buildTrips(tripOrigin(), S.places, LENGTHS[S.autoLen || 'day'], { idx, done: store.done(), kinds: S.autoKinds?.size ? S.autoKinds : null }) };
+  return autoMemo.v;
+}
+function autoHtml() {
+  if (!tripIndex() || !S.origin) return '';
+  const len = S.autoLen || 'day', trips = autoTrips(), kinds = S.autoKinds || new Set();
+  const present = CATEGORIES.filter(c => S.places.some(p => p.primary === c.id));
+  return `<section aria-labelledby="auto-h"><h2 class="sec" id="auto-h">Build me a trip</h2>
+    <p class="sec-note">Tell Radius how long you have. It picks places that fit together and keeps the driving in check.</p>
+    <div class="seg" role="group" aria-label="How long do you have">${Object.values(LENGTHS).map(l => `<button data-autolen="${l.id}" aria-pressed="${len === l.id}">${esc(l.label)}</button>`).join('')}</div>
+    <div class="scroller" role="group" aria-label="What you like">${present.map(c => `<button class="chip small" data-autokind="${esc(c.id)}" aria-pressed="${kinds.has(c.id)}">${catIcon(c.id)}${esc(c.name)}</button>`).join('')}</div>
+    ${trips.length ? `<div class="autos">${trips.map((t, i) => `<article class="auto"><div class="auto-h"><b>${esc(t.name)}</b><span>${esc(t.why)}</span></div>
+      <ol class="auto-stops">${t.stops.map(x => `<li><span class="n">${esc(CAT_NAME[x.place.primary])}</span>${esc(x.place.name)}</li>`).join('')}</ol>
+      <p class="small muted">${t.stops.length} stops · ${fmtMins(t.drive)} driving · back in about ${fmtMins(t.total)}</p>
+      <button class="btn quiet" data-autoopen="${i}">Open this trip</button></article>`).join('')}</div>`
+      : `<p class="small muted auto-none">Nothing fits ${esc(LENGTHS[len].note)} from here${kinds.size ? ' with those kinds' : ''}. Try a longer time${kinds.size ? ' or clear the kinds' : ''}.</p>`}
+  </section>`;
+}
 /** "Trips that work": clusters of good places, each one a ready outing. */
 function pocketsHtml() {
   const idx = tripIndex(); if (!idx || !S.origin) return '';
@@ -1780,7 +1807,7 @@ document.addEventListener('click', e => {
     if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every drive time' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
     return;
   }
-  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity]');
+  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-autolen],[data-autokind],[data-autoopen]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
   if (d.tab) return setView(d.tab);
@@ -1859,6 +1886,9 @@ document.addEventListener('click', e => {
   if (d.act === 'moretext') { const m = document.querySelector('#sheet .more-text'); if (m) { m.hidden = !m.hidden; t.textContent = m.hidden ? 'Read more' : 'Show less'; } return; }
   if (d.opentrip) return openSavedTrip(d.opentrip);
   if (d.plan) return openPlan(d.plan, $('#sheet [data-placeday][aria-pressed="true"]')?.dataset.placeday || S.day, null);
+  if (d.autolen) { S.autoLen = d.autolen; return renderDiscover(); }
+  if (d.autokind) { S.autoKinds = new Set(S.autoKinds || []); S.autoKinds.has(d.autokind) ? S.autoKinds.delete(d.autokind) : S.autoKinds.add(d.autokind); return renderDiscover(); }
+  if (d.autoopen != null) { const t = autoTrips()[Number(d.autoopen)]; return t ? openPlan(t.anchor.id, S.day, null, t.stops.map(x => ({ id: x.id, stay: x.stay }))) : undefined; }
   if (d.plangroup) { const ids = d.plangroup.split('|'); return openPlan(ids[0], S.day, new Set(ids.slice(1))); }
   if (d.mapsel) return selectOnMap(d.mapsel, true);
   if (d.share) { const p = findPlace(d.share); return share(p.name, `${p.name}: ${CAT_NAME[p.primary]}, about ${fmtMins(p.driveMins)} away. Found with Radius.`, placeLink(p)); }

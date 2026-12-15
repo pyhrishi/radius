@@ -855,3 +855,15 @@ input, select, textarea { font-size: max(16px, 1em); } /* iOS zooms into smaller
 .pk-list li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 14px; position: relative; }
 .pk-list li::before { content: ""; position: absolute; left: 2px; top: .55em; width: 6px; height: 6px; border-radius: 50%; background: var(--amber); }
 .tripmap { height: 240px; margin: 12px 0 4px; border-radius: 18px; overflow: hidden; border: 1px solid var(--line); background: var(--raised); }
+
+/* Build me a trip */
+.autos { display: grid; gap: 10px; margin-top: 12px; }
+.auto { display: grid; gap: 8px; padding: 14px; border-radius: 20px; background: var(--surface); border: 1px solid var(--line); }
+.auto-h b { display: block; font-family: var(--display); font-size: 1.05rem; }
+.auto-h span { display: block; font-size: .84rem; color: var(--muted); margin-top: 2px; }
+.auto-stops { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; counter-reset: s; }
+.auto-stops li { counter-increment: s; display: flex; gap: 10px; align-items: baseline; font-size: .92rem; }
+.auto-stops li::before { content: counter(s); flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--amber); color: var(--amber-ink); font-size: .74rem; font-weight: 700; display: grid; place-items: center; align-self: center; }
+.auto-stops .n { order: 2; margin-left: auto; font-size: .76rem; color: var(--faint); white-space: nowrap; }
+.auto-none { margin: 12px 0 0; }
+#view-discover .seg + .scroller { margin-top: 10px; }
