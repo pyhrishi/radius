@@ -9,6 +9,12 @@ export function haversineKm(a, b) {
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
+/** Fast straight-line distance for short ranges (a few hundred km): within 0.5% of haversine, several times cheaper. For filtering and ranking, not for display. */
+export function approxKm(a, b) {
+  const dy = (b.lat - a.lat) * 111.195, dx = (b.lng - a.lng) * 111.195 * Math.cos(((a.lat + b.lat) / 2) * Math.PI / 180);
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
 export function bearingDeg(a, b) {
   const y = Math.sin(rad(b.lng - a.lng)) * Math.cos(rad(b.lat));
   const x = Math.cos(rad(a.lat)) * Math.sin(rad(b.lat)) - Math.sin(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.cos(rad(b.lng - a.lng));

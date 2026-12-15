@@ -10,7 +10,7 @@ import { fetchForecast, fetchClimate, dayFor, dayVerdict, wmo, weekendDates, sea
 import { localLeg, draftTrip, timeline, suggestStops, nextStops, rainPlan, carryList, stayFor, STAY_STEPS, bestHour, mapsRoute, planText, clock, fmt } from './plan.js';
 import { roadLegs } from './route.js';
 import { buildIndex, potentialLine } from './pockets.js';
-import { buildTrips, tasteBonus, LENGTHS } from './autotrip.js';
+import { buildTrips, tasteBonus, bestInsertion, LENGTHS } from './autotrip.js';
 import { hourlyAt, rainBetween, dayLine, foodNear, staysNear } from './near.js';
 import { dialSvg, bandAt, BANDS, bandOf } from './dial.js';
 import { fetchT } from './area.js';
@@ -257,6 +257,7 @@ function decorate() {
 function renderAll() {
   if (S.view === 'discover') renderDiscover();
   if (S.view === 'map') renderMap();
+  if (S.view === 'trips') renderTrips();
   if (S.view === 'saved') renderSaved();
   if (S.view === 'been') renderBeen();
 }
@@ -371,9 +372,7 @@ function renderDiscover() {
 
   ${forYouHtml(pk, saved, done)}
 
-  ${autoHtml()}
-
-  ${pocketsHtml()}
+  ${tripsTeaserHtml()}
 
   ${cols.map(c => `<section class="col" aria-labelledby="col-${c.id}">
     <div class="rowhead"><div><h2 class="sec" id="col-${c.id}">${esc(c.title)}</h2>${c.note ? `<p class="sec-note">${esc(c.note)}</p>` : ''}</div>
@@ -1225,70 +1224,26 @@ function fillPlaceWeather(p, h) {
   S.placeHourly = { p, h };
 }
 
-// ---------- pockets: places close enough to each other to make one trip ----------
+// ---------- Trips: pockets, auto-built trips, and the Trips tab ----------
+// Everything here runs only when the Trips tab (or a "Trips from here" sheet) is open, never while Discover redraws during a scan.
+// The result is cached by what it depends on, recalculated off the paint path, and painted into its own container, so nothing else on the page redraws.
 let tripIdx = { k: '', v: null };
-/** Built once per set of scanned places (rebuilt as the scan finds more). */
+/** Places grow in bursts while a scan runs; the index is rebuilt only when they have grown by about a quarter, or when the scan is done. */
+const placesBucket = () => (S.building ? Math.floor(Math.log(Math.max(1, S.places.length)) / Math.log(1.25)) : 'final');
 function tripIndex() {
-  const k = `${S.places.length}|${S.origin ? S.origin.lat.toFixed(2) + ',' + S.origin.lng.toFixed(2) : ''}`;
+  const k = `${placesBucket()}|${S.key}`;
   if (tripIdx.k !== k) tripIdx = { k, v: S.places.length ? buildIndex(S.places) : null };
   return tripIdx.v;
 }
-/** "Build me a trip": pick how long you have (and optionally what you like) and get three different trips. */
-let autoMemo = { k: '', v: [] };
-function autoTrips() {
-  const idx = tripIndex(); if (!idx || !S.origin) return [];
-  const kinds = [...(S.autoKinds || [])].sort().join(',');
-  const tt = myTaste(), tk = tt.ready ? `${tt.n}:${Object.keys(store.skipped()).length}` : '-';
-  const k = `${tk}|${tripIdx.k}|${S.autoLen || 'day'}|${S.autoWay || 'loop'}|${S.day}|${kinds}|${Object.keys(store.done()).length}`;
-  if (autoMemo.k !== k) autoMemo = { k, v: buildTrips(tripOrigin(), S.places, LENGTHS[S.autoLen || 'day'], { idx, done: store.done(), kinds: S.autoKinds?.size ? S.autoKinds : null,
-    oneWay: S.autoWay === 'oneway', taste: tt, skipped: store.skipped(), when: S.day ? new Date(`${S.day}T11:00:00`) : null }) };
-  return autoMemo.v;
+const hhmmOf = x => { if (!x) return null; const [h, m] = x.split(':').map(Number); return h * 60 + (m || 0); };
+/** What the planner should know about the chosen day: sunrise and sunset at the start point, and whether a forecast exists. */
+function dayContext() {
+  const w = S.fc && S.origin ? dayFor(S.fc, S.origin, S.day) : null;
+  return { sunrise: hhmmOf(w?.sunrise) ?? undefined, sunset: hhmmOf(w?.sunset) ?? undefined, hasWeather: !!w, month: new Date(`${S.day || new Date().toLocaleDateString('en-CA')}T12:00:00`).getMonth() };
 }
-function autoCard(t, i, ns) {
-  return `<article class="auto"><div class="auto-h"><b>${esc(t.name)}</b><span>${esc(t.why)}</span></div>
-      <ol class="auto-stops">${t.days.map((d, di) => (t.days.length > 1 ? `<li class="auto-day">Day ${di + 1}</li>` : '') + d.stops.map(x => `<li><span class="n">${esc(CAT_NAME[x.place.primary])}</span>${esc(x.place.name)}</li>`).join('')).join('')}</ol>
-      <p class="small muted">${t.stops.length} stops · ${fmtMins(t.drive)} driving · ${t.days.length > 1 ? `${t.nights} ${t.nights === 1 ? 'night' : 'nights'} away` : t.oneWay ? `ends at ${esc(t.stops.at(-1).place.name)}` : `back in about ${fmtMins(t.total)}`}</p>
-      <p class="small auto-wx" data-wx="${ns}${i}"></p>${t.profile === 'you' ? `<p class="small muted">Because you lean towards ${esc(likes())}.</p>` : ''}
-      <button class="btn quiet" ${ns === 'a' ? 'data-autoopen' : 'data-fromopen'}="${i}">Open this trip</button></article>`;
-}
-function openAutoTrip(t) { if (!t) return; return t.days.length > 1 || t.oneWay ? openMulti(t) : openPlan(t.anchor.id, S.day, null, t.stops.map(x => ({ id: x.id, stay: x.stay }))); }
-
-/** Trips from here: pick a place, then a length, and get trips built around that place. */
-let fromMemo = { k: '', v: [] };
-function fromTrips() {
-  const f = S.from, a = f && findPlace(f.id), idx = tripIndex(); if (!a || !idx) return [];
-  const tt = myTaste(), k = `${f.id}|${f.len}|${f.way}|${S.day}|${tripIdx.k}|${tt.ready ? tt.n : '-'}`;
-  if (fromMemo.k !== k) fromMemo = { k, v: buildTrips(tripOrigin(), S.places, LENGTHS[f.len], { idx, done: store.done(), anchor: a, taste: tt, skipped: store.skipped(), oneWay: f.way === 'oneway', when: S.day ? new Date(`${S.day}T11:00:00`) : null }) };
-  return fromMemo.v;
-}
-function openFrom(id) {
-  const a = findPlace(id); if (!a || !S.origin) return;
-  S.from = { id, len: 'day', way: 'loop' };
-  openSheet(`<div class="pad trip"><h2 class="sheet-title" id="from-title">Trips from ${esc(a.name)}</h2><p class="small muted">Radius builds outward from here, to fit the time you have.</p><div id="from"></div></div>`, 'from-title');
-  renderFrom();
-}
-function renderFrom() {
-  const box = $('#from'), f = S.from; if (!box || !f) return;
-  const a = findPlace(f.id), trips = fromTrips();
-  box.innerHTML = `<div class="seg" role="group" aria-label="How long do you have">${Object.values(LENGTHS).map(l => `<button data-fromlen="${l.id}" aria-pressed="${f.len === l.id}">${esc(l.label)}</button>`).join('')}</div>
-    <div class="scroller" role="group" aria-label="Where the trip ends"><button class="chip small" data-fromway="loop" aria-pressed="${f.way !== 'oneway'}">Back home</button><button class="chip small" data-fromway="oneway" aria-pressed="${f.way === 'oneway'}">One way</button></div>
-    ${trips.length ? `<div class="autos">${trips.map((t, i) => autoCard(t, i, 'f')).join('')}</div>`
-      : `<p class="small muted auto-none">${esc(a?.name || 'This place')} does not fit ${esc(LENGTHS[f.len].note)} from here. Try a longer trip.</p>`}`;
-  queueMicrotask(() => fillWeather(trips, 'f', () => fromTrips() === trips));
-}
-function autoHtml() {
-  if (!tripIndex() || !S.origin) return '';
-  const len = S.autoLen || 'day', trips = autoTrips(), kinds = S.autoKinds || new Set();
-  const present = CATEGORIES.filter(c => S.places.some(p => p.primary === c.id));
-  queueMicrotask(() => fillWeather(trips, 'a', () => autoTrips() === trips)); // the forecast arrives after the cards are on screen
-  return `<section aria-labelledby="auto-h"><h2 class="sec" id="auto-h">Build me a trip</h2>
-    <p class="sec-note">Tell Radius how long you have. It picks places that fit together and keeps the driving in check.</p>
-    <div class="seg" role="group" aria-label="How long do you have">${Object.values(LENGTHS).map(l => `<button data-autolen="${l.id}" aria-pressed="${len === l.id}">${esc(l.label)}</button>`).join('')}</div>
-    <div class="scroller" role="group" aria-label="Where the trip ends"><button class="chip small" data-autoway="loop" aria-pressed="${S.autoWay !== 'oneway'}">Back home</button><button class="chip small" data-autoway="oneway" aria-pressed="${S.autoWay === 'oneway'}">One way</button></div>
-    <div class="scroller" role="group" aria-label="What you like">${present.map(c => `<button class="chip small" data-autokind="${esc(c.id)}" aria-pressed="${kinds.has(c.id)}">${catIcon(c.id)}${esc(c.name)}</button>`).join('')}</div>
-    ${trips.length ? `<div class="autos">${trips.map((t, i) => autoCard(t, i, 'a')).join('')}</div>`
-      : `<p class="small muted auto-none">Nothing fits ${esc(LENGTHS[len].note)} from here${kinds.size ? ' with those kinds' : ''}. Try a longer time${kinds.size ? ' or clear the kinds' : ''}.</p>`}
-  </section>`;
+function planOpts(extra = {}) {
+  const tt = myTaste();
+  return { idx: tripIndex(), done: store.done(), taste: tt, skipped: store.skipped(), saved: store.saved(), when: S.day ? new Date(`${S.day}T11:00:00`) : null, ...dayContext(), ...extra };
 }
 /** The kinds of place the person leans towards, in plain words ("waterfalls and forts"). */
 function likes() {
@@ -1301,14 +1256,188 @@ function fillWeather(trips, ns, still) {
   trips.forEach((t, i) => hourlyAt(t.anchor).then(h => {
     const el = document.querySelector(`[data-wx="${ns}${i}"]`); if (!el || !h || !still()) return;
     const day = h.days.find(d => d.date === S.day) || h.days[0], best = h.days.filter(d => d.rp != null).sort((a, b) => a.rp - b.rp)[0];
-    let line = `${dayName(day.date)} at ${t.anchor.name}: ${dayLine(day)}`;
+    let line = `${dayName(day.date)}: ${dayLine(day)}`;
     if (day.rp >= 50 && best && best.date !== day.date && best.rp + 20 <= day.rp) line += `. Drier on ${dayName(best.date)} (${best.rp}% rain).`;
     el.textContent = line;
   }));
 }
 
-/** Multi-day and one-way trips: a day-by-day plan with times, the nights, a map and exports. */
+// ----- small drawings -----
+const PROFILE_ICON = {
+  hits: '<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8 6.8 19.6l1-5.8L3.5 9.7l5.9-.8z"/>',
+  gems: '<path d="M6 4h12l3 5-9 11L3 9z M3 9h18 M9 4l3 16 M15 4l-3 16"/>',
+  you: '<path d="M12 20s-7-4.4-7-10a4 4 0 017-2.6A4 4 0 0119 10c0 5.6-7 10-7 10z"/>',
+  mine: '<path d="M6 3.5h12v17l-6-4-6 4z"/>',
+  easy: '<path d="M5 19c0-8 5-13 14-14 0 9-5 14-14 14z M5 19c3-4 6-7 9-9"/>',
+};
+const profileIcon = id => `<svg viewBox="0 0 24 24" aria-hidden="true">${PROFILE_ICON[id] || PROFILE_ICON.hits}</svg>`;
 const DAY_COLORS = ['#f2a541', '#5fb7e6', '#7fcf8f'];
+
+/** The shape of the trip as a tiny map: home, numbered stops, a line per day. Pure SVG, instant, no map library. */
+function routeSketch(t) {
+  const o = S.origin; if (!o) return '';
+  const W = 320, Hh = 96, pad = 16, lat0 = o.lat, kx = Math.cos(lat0 * Math.PI / 180);
+  const pts = [o, ...t.days.flatMap(d => d.stops.map(x => x.place))];
+  const xs = pts.map(p => p.lng * kx), ys = pts.map(p => -p.lat);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  const sc = Math.min((W - 2 * pad) / Math.max(1e-6, maxX - minX), (Hh - 2 * pad) / Math.max(1e-6, maxY - minY));
+  const ox = (W - (maxX - minX) * sc) / 2, oy = (Hh - (maxY - minY) * sc) / 2;
+  const P = p => [(p.lng * kx - minX) * sc + ox, (-p.lat - minY) * sc + oy];
+  let k = 0, prev = o; const lines = [], dots = [];
+  t.days.forEach((d, di) => {
+    const seq = [prev, ...d.stops.map(x => x.place)]; if (di === t.days.length - 1 && !t.oneWay) seq.push(o);
+    lines.push(`<polyline points="${seq.map(p => P(p).map(v => v.toFixed(1)).join(',')).join(' ')}" fill="none" stroke="${DAY_COLORS[di % 3]}" stroke-width="2.4" stroke-linejoin="round" stroke-dasharray="5 4" opacity=".9"/>`);
+    d.stops.forEach(x => { k++; const [px, py] = P(x.place); dots.push(`<g><circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="8" fill="${DAY_COLORS[di % 3]}"/><text x="${px.toFixed(1)}" y="${(py + 3.4).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#14171a">${k}</text></g>`); });
+    prev = d.stops.at(-1).place;
+  });
+  const [hx, hy] = P(o);
+  return `<svg class="sketch" viewBox="0 0 ${W} ${Hh}" role="img" aria-label="Shape of the route">${lines.join('')}${dots.join('')}<circle cx="${hx.toFixed(1)}" cy="${hy.toFixed(1)}" r="6" fill="var(--bg)" stroke="var(--amber)" stroke-width="3"/></svg>`;
+}
+/** A cluster as dots on a tiny plate. */
+function dotPlate(members, lead) {
+  const W = 120, Hh = 64, pad = 8, kx = Math.cos(lead.lat * Math.PI / 180);
+  const xs = members.map(m => m.lng * kx), ys = members.map(m => -m.lat), minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  const sc = Math.min((W - 2 * pad) / Math.max(1e-6, maxX - minX), (Hh - 2 * pad) / Math.max(1e-6, maxY - minY)), ox = (W - (maxX - minX) * sc) / 2, oy = (Hh - (maxY - minY) * sc) / 2;
+  return `<svg class="plate" viewBox="0 0 ${W} ${Hh}" aria-hidden="true">${members.slice(0, 24).map(m => `<circle cx="${((m.lng * kx - minX) * sc + ox).toFixed(1)}" cy="${((-m.lat - minY) * sc + oy).toFixed(1)}" r="${m.id === lead.id ? 4.5 : 3}" fill="var(--c-${m.primary})" opacity=".9"/>`).join('')}</svg>`;
+}
+
+// ----- a trip card -----
+function tripCard(t, i, ns, hero = false) {
+  const n = t.stops.length, open = ns === 't' ? 'data-topen' : 'data-fromopen';
+  const when = t.days.length > 1 ? `${t.days.length} days, ${t.nights} ${t.nights === 1 ? 'night' : 'nights'}` : t.oneWay ? `ends at ${t.stops.at(-1).place.name}` : `leave ${clock(t.start)}, back about ${clock(t.end)}`;
+  const strip = t.stops.map((s, j) => `<li><span class="sn">${j + 1}</span><span class="tthumb">${media(s.place, photo(s.place, 160), 100)}</span><b>${esc(s.place.name)}</b><small>${esc(CAT_NAME[s.place.primary])}</small></li>`).join('');
+  return `<article class="tcard2${hero ? ' best' : ''}">
+    <header><span class="pbadge p-${t.profile}">${profileIcon(t.profile)}</span>
+      <div><h3>${esc(t.name)}${hero ? '<em>Best match</em>' : ''}</h3><p>Around ${esc(t.anchor.name)}</p></div></header>
+    ${routeSketch(t)}
+    <ol class="tc-strip" aria-label="Stops">${strip}</ol>
+    <div class="tc-facts"><span><b>${n}</b> ${n === 1 ? 'stop' : 'stops'}</span><span><b>${fmtMins(t.drive)}</b> driving</span><span>${esc(when)}</span></div>
+    <ul class="tc-why">${t.reasons.map(r => `<li${r.warn ? ' class="warn"' : ''}>${esc(r.text)}</li>`).join('')}</ul>
+    <p class="small auto-wx" data-wx="${ns}${i}"></p>
+    <button class="btn" ${open}="${i}">Open this trip</button>
+  </article>`;
+}
+function openAutoTrip(t) { if (!t) return; return t.days.length > 1 || t.oneWay ? openMulti(t) : openPlan(t.anchor.id, S.day, null, t.stops.map(x => ({ id: x.id, stay: x.stay }))); }
+
+// ----- the Trips tab -----
+S.tv = { len: 'day', way: 'loop', kinds: new Set(), key: '', results: [], areas: [], timer: 0 };
+function tripsKey() {
+  const tt = myTaste();
+  return [S.tv.len, S.tv.way, [...S.tv.kinds].sort().join(','), S.day, S.key, placesBucket(), tt.ready ? tt.n : '-', Object.keys(store.skipped()).length, Object.keys(store.saved()).length, Object.keys(store.done()).length, S.fc ? 'fc' : 'nofc'].join('|');
+}
+function lenIcon(id) { return { eve: '<path d="M4 16h16M7 16a5 5 0 0110 0M12 6v2M5.5 9.5L7 11M18.5 9.5L17 11"/>', half: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/>', day: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', wkd: '<path d="M4 18l5-9 4 6 3-4 4 7z"/><circle cx="17" cy="6" r="1.8"/>', d3: '<path d="M3 18l5-10 4 7 3-5 6 8z"/><path d="M12 3l1 2 2 .3-1.5 1.4.4 2L12 7.7 10.1 8.7l.4-2L9 5.3l2-.3z"/>' }[id]; }
+const lenSub = { eve: '4 hours', half: '7 hours', day: '11 hours', wkd: '2 days', d3: '3 days' };
+
+function plannerHtml() {
+  const tv = S.tv, present = CATEGORIES.filter(c => S.places.some(p => p.primary === c.id));
+  return `<section class="planner" aria-label="Plan a trip">
+    <h2 class="pl-h">How long do you have?</h2>
+    <div class="lenpick" role="group" aria-label="How long">${Object.values(LENGTHS).map(l => `<button data-tlen="${l.id}" aria-pressed="${tv.len === l.id}"><svg viewBox="0 0 24 24" aria-hidden="true">${lenIcon(l.id)}</svg><b>${esc(l.label)}</b><small>${lenSub[l.id]}</small></button>`).join('')}</div>
+    <h2 class="pl-h">Which day?</h2>
+    <div class="scroller daypick" id="tr-days" role="group" aria-label="Which day">${daysHtml()}</div>
+    <div class="scroller" role="group" aria-label="Preferences">
+      <button class="chip small" data-tway="loop" aria-pressed="${tv.way !== 'oneway'}">Back home</button><button class="chip small" data-tway="oneway" aria-pressed="${tv.way === 'oneway'}">One way</button>
+      <span class="chip-sep" aria-hidden="true"></span>
+      ${present.map(c => `<button class="chip small" data-tkind="${esc(c.id)}" aria-pressed="${tv.kinds.has(c.id)}">${catIcon(c.id)}${esc(c.name)}</button>`).join('')}</div>
+  </section>`;
+}
+/** Day chips with the forecast; the driest day is marked, so the choice of day is informed. */
+function daysHtml() {
+  const rows = S.days.map(d => { const w = S.fc && S.origin ? dayFor(S.fc, S.origin, d.date) : null; return { d, w }; });
+  const best = rows.filter(r => r.w && r.w.rainProb != null).sort((a, b) => a.w.rainProb - b.w.rainProb || a.w.rainMm - b.w.rainMm)[0];
+  return rows.map(({ d, w }) => `<button class="chip daychip" data-day="${d.date}" aria-pressed="${d.date === S.day}">${w ? wxIcon(w.code) : ''}<span>${esc(d.label)}<small>${w ? `${w.tmax}° · ${w.rainProb ?? 0}% rain` : ''}</small></span>${best && best.d.date === d.date && rows.length > 2 ? '<i class="bestday">Driest</i>' : ''}</button>`).join('');
+}
+
+function renderTrips() {
+  const v = $('#view-trips'); if (!v) return;
+  if (!S.origin || !S.places.length) {
+    v.dataset.built = '';
+    v.innerHTML = `<h1 class="title">Trips</h1><div class="empty-hero">${cuteIcon('drives', 40, true)}<div><h2>Trips appear once places are found</h2><p>${S.building ? 'Radius is scanning around you. Trips build themselves from what it finds.' : 'Pick where you start from on the Discover tab, then come back.'}</p></div></div>`;
+    return;
+  }
+  if (v.dataset.built !== S.key) {            // first time for this start point: lay out the page once
+    v.dataset.built = S.key; S.tv.key = ''; S.tv.results = []; S.tv.areas = [];
+    v.innerHTML = `<h1 class="title">Trips</h1><p class="lede" id="tr-lede"></p>${plannerHtml()}<div id="tr-out" aria-live="polite"></div><section id="tr-areas" aria-labelledby="tr-areas-h" hidden></section>`;
+  } else {                                     // every later call only freshens small parts, so nothing flashes
+    $('#tr-days').innerHTML = daysHtml();
+    v.querySelectorAll('[data-tlen]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tlen === S.tv.len)));
+    v.querySelectorAll('[data-tway]').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.tway === 'oneway') === (S.tv.way === 'oneway'))));
+    v.querySelectorAll('[data-tkind]').forEach(b => b.setAttribute('aria-pressed', String(S.tv.kinds.has(b.dataset.tkind))));
+  }
+  $('#tr-lede').textContent = `Built from ${S.places.length.toLocaleString('en-IN')} places around ${S.placeName || S.label.replace(/^(Near|Around) /, '')}${S.building ? '. Still scanning: trips improve as more places arrive.' : '.'}`;
+  scheduleTrips();
+}
+function scheduleTrips() {
+  const k = tripsKey(); if (S.tv.key === k) return;
+  const out = $('#tr-out'); if (!out) return;
+  if (!S.tv.results.length) out.innerHTML = '<div class="tcard2 skeleton" aria-hidden="true"><span class="skel skel-line w60"></span><span class="skel skel-block"></span><span class="skel skel-line w80"></span></div>'.repeat(2);
+  else out.classList.add('busy');
+  clearTimeout(S.tv.timer);
+  S.tv.timer = setTimeout(() => computeTrips(k), 40);  // after the tap has painted
+}
+function pocketsList() {
+  const idx = tripIndex(); if (!idx) return [];
+  const done = store.done(), tt = myTaste();
+  const pk = idx.pockets.filter(x => x.count >= 3 && x.kinds.length >= 2 && !x.lead.far).map(x => ({ ...x, fresh: x.members.filter(m => !done[m.id]) })).filter(x => x.fresh.length >= 3)
+    .map(x => ({ ...x, fit: tasteBonus(tt, x.lead) * 2 + x.fresh.slice(0, 4).reduce((s, m) => s + tasteBonus(tt, m), 0) * 0.5 }))
+    .sort((a, b) => (b.score + b.fit - (b.driveMins ?? 0) / 60 * 0.45) - (a.score + a.fit - (a.driveMins ?? 0) / 60 * 0.45));
+  const per = {}; // two of the best from each trip length, so the shelf runs from an evening out to a weekend away
+  return pk.filter(x => { const b = tripOf(x.driveMins ?? 0).id; per[b] = (per[b] || 0) + 1; return per[b] <= 2; }).sort((a, b) => (a.driveMins ?? 0) - (b.driveMins ?? 0));
+}
+function computeTrips(k) {
+  if (S.view !== 'trips' || !$('#tr-out')) return;
+  const tv = S.tv;
+  tv.results = buildTrips(tripOrigin(), S.places, LENGTHS[tv.len], planOpts({ kinds: tv.kinds.size ? tv.kinds : null, oneWay: tv.way === 'oneway' }));
+  tv.areas = pocketsList(); tv.key = k;
+  paintTrips();
+}
+function paintTrips() {
+  const tv = S.tv, out = $('#tr-out'), areas = $('#tr-areas'); if (!out) return;
+  out.classList.remove('busy');
+  out.innerHTML = tv.results.length ? tv.results.map((t, i) => tripCard(t, i, 't', i === 0)).join('')
+    : `<div class="empty-hero"><div><h2>Nothing fits ${esc(LENGTHS[tv.len].note)} from here${tv.kinds.size ? ' with those kinds' : ''}</h2><p>Try a longer trip${tv.kinds.size ? ', or clear the kinds' : ''}.</p></div></div>`;
+  observePhotos(out);
+  fillWeather(tv.results, 't', () => S.tv.results === tv.results);
+  if (areas) {
+    areas.hidden = !tv.areas.length;
+    areas.innerHTML = tv.areas.length ? `<h2 class="sec" id="tr-areas-h">Areas worth a trip</h2><p class="sec-note">Good places that sit close to each other, so they make one outing.</p>
+      <div class="shelf pockets">${tv.areas.map(x => { const pick = x.fresh.slice(0, 4), km = x.crowKm != null ? fmtDistance(Math.round(x.crowKm), S.unit) : '';
+        return `<article class="pocket">${dotPlate(x.fresh, x.lead)}<div class="pk-top"><div><b>Around ${esc(x.lead.name)}</b><span>${x.count} places, ${x.kinds.length} kinds${x.driveMins != null ? `, ${tripOf(x.driveMins).name.toLowerCase()}` : ''}${km ? ` · ${esc(km)} away` : ''}</span></div></div>
+        <ul class="pk-list">${pick.map(m => `<li>${esc(m.name)}</li>`).join('')}</ul><button class="btn quiet" data-plangroup="${pick.map(m => esc(m.id)).join('|')}">Plan this area</button></article>`; }).join('')}</div>` : '';
+  }
+}
+/** Discover only shows a doorway into Trips: nothing to calculate while the scan redraws it. */
+function tripsTeaserHtml() {
+  if (!S.origin || S.places.length < 20) return '';
+  return `<section class="trips-teaser" aria-label="Trips"><div><h2>Plan a trip, not just a place</h2><p>Evenings, full days and weekends, built from ${S.places.length.toLocaleString('en-IN')} places. Each one says why it was picked.</p></div><button class="btn" data-tab="trips">Open Trips</button></section>`;
+}
+
+// ----- trips built around one place -----
+let fromMemo = { k: '', v: [] };
+function fromTrips() {
+  const f = S.from, a = f && findPlace(f.id); if (!a || !tripIndex()) return [];
+  const k = `${f.id}|${f.len}|${f.way}|${S.day}|${tripIdx.k}`;
+  if (fromMemo.k !== k) fromMemo = { k, v: buildTrips(tripOrigin(), S.places, LENGTHS[f.len], planOpts({ anchor: a, oneWay: f.way === 'oneway' })) };
+  return fromMemo.v;
+}
+function openFrom(id) {
+  const a = findPlace(id); if (!a || !S.origin) return;
+  S.from = { id, len: 'day', way: 'loop' };
+  openSheet(`<div class="pad trip"><h2 class="sheet-title" id="from-title">Trips from ${esc(a.name)}</h2><p class="small muted">Radius builds outward from here, to fit the time you have.</p><div id="from"></div></div>`, 'from-title');
+  renderFrom();
+}
+function renderFrom() {
+  const box = $('#from'), f = S.from; if (!box || !f) return;
+  const a = findPlace(f.id), trips = fromTrips();
+  box.innerHTML = `<div class="lenpick" role="group" aria-label="How long">${Object.values(LENGTHS).map(l => `<button data-fromlen="${l.id}" aria-pressed="${f.len === l.id}"><svg viewBox="0 0 24 24" aria-hidden="true">${lenIcon(l.id)}</svg><b>${esc(l.label)}</b><small>${lenSub[l.id]}</small></button>`).join('')}</div>
+    <div class="scroller" role="group" aria-label="Where the trip ends"><button class="chip small" data-fromway="loop" aria-pressed="${f.way !== 'oneway'}">Back home</button><button class="chip small" data-fromway="oneway" aria-pressed="${f.way === 'oneway'}">One way</button></div>
+    ${trips.length ? `<div class="tlist">${trips.map((t, i) => tripCard(t, i, 'f')).join('')}</div>`
+      : `<p class="small muted auto-none">${esc(a?.name || 'This place')} does not fit ${esc(LENGTHS[f.len].note)} from here. Try a longer trip.</p>`}`;
+  observePhotos(box);
+  fillWeather(trips, 'f', () => fromTrips() === trips);
+}
+
+/** Multi-day and one-way trips: a day-by-day plan with times, the nights, a map and exports. */
 function legMins(a, b, home) { const km = haversineKm(a, b); return a === home || b === home ? estimateMins(km) : localLeg(km); }
 const addDays = (date, n) => { const d = new Date(date + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); };
 const hhmm = x => { if (!x) return null; const [h, m] = x.split(':').map(Number); return h * 60 + m; };
@@ -2003,7 +2132,7 @@ document.addEventListener('click', e => {
     if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every drive time' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
     return;
   }
-  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-autolen],[data-autokind],[data-autoopen],[data-autoway],[data-multi],[data-from],[data-fromlen],[data-fromway],[data-fromopen]');
+  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-tlen],[data-tkind],[data-topen],[data-tway],[data-multi],[data-from],[data-fromlen],[data-fromway],[data-fromopen]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
   if (d.tab) return setView(d.tab);
@@ -2087,10 +2216,10 @@ document.addEventListener('click', e => {
   if (d.fromlen) { S.from.len = d.fromlen; return renderFrom(); }
   if (d.fromway) { S.from.way = d.fromway; return renderFrom(); }
   if (d.fromopen != null) return openAutoTrip(fromTrips()[Number(d.fromopen)]);
-  if (d.autoway) { S.autoWay = d.autoway; return renderDiscover(); }
-  if (d.autolen) { S.autoLen = d.autolen; return renderDiscover(); }
-  if (d.autokind) { S.autoKinds = new Set(S.autoKinds || []); S.autoKinds.has(d.autokind) ? S.autoKinds.delete(d.autokind) : S.autoKinds.add(d.autokind); return renderDiscover(); }
-  if (d.autoopen != null) return openAutoTrip(autoTrips()[Number(d.autoopen)]);
+  if (d.tlen) { S.tv.len = d.tlen; return renderTrips(); }
+  if (d.tway) { S.tv.way = d.tway; return renderTrips(); }
+  if (d.tkind) { S.tv.kinds.has(d.tkind) ? S.tv.kinds.delete(d.tkind) : S.tv.kinds.add(d.tkind); return renderTrips(); }
+  if (d.topen != null) return openAutoTrip(S.tv.results[Number(d.topen)]);
   if (d.plangroup) { const ids = d.plangroup.split('|'); return openPlan(ids[0], S.day, new Set(ids.slice(1))); }
   if (d.mapsel) return selectOnMap(d.mapsel, true);
   if (d.share) { const p = findPlace(d.share); return share(p.name, `${p.name}: ${CAT_NAME[p.primary]}, about ${fmtMins(p.driveMins)} away. Found with Radius.`, placeLink(p)); }
