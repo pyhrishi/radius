@@ -1030,8 +1030,6 @@ input, select, textarea { font-size: max(16px, 1em); } /* iOS zooms into smaller
 .trip-sum div { padding: 2px 4px; border: 0; border-radius: 0; background: none; border-right: 1px solid var(--line); }
 .trip-sum div:last-child { border-right: 0; }
 .trip-sum b { font-size: .98rem; white-space: nowrap !important; } .trip-sum span { font-size: .68rem; }
-.hero .shade { background: linear-gradient(180deg, rgba(10,12,14,.5), rgba(10,12,14,.1) 30%, rgba(10,12,14,.55) 62%, rgba(10,12,14,.92)); }
-.hero .kicker { text-shadow: 0 1px 8px rgba(0,0,0,.55); font-weight: 600; }
 .map-top .lenpick { padding: 4px 12px 12px; margin-bottom: -6px; }
 .map-top .lenpick button { box-shadow: 0 1px 4px rgba(0,0,0,.2); }
 .map-filters { z-index: 1000; }
@@ -1040,3 +1038,12 @@ input, select, textarea { font-size: max(16px, 1em); } /* iOS zooms into smaller
 .fwrap .chip .cute-badge, .fwrap .chip svg { width: 18px; height: 18px; }
 .fwrap.daypick .daychip { min-height: 46px; }
 .fpanel .btn.wide { position: sticky; bottom: 0; box-shadow: 0 -10px 14px -4px var(--surface); }
+
+/* Discover hero: shorter, and legible on a photo or on the plain contour art */
+.hero-pick { min-height: min(50vh, 420px); }
+.hero-pick .shade { background: linear-gradient(180deg, rgba(10,12,14,.45) 0%, rgba(10,12,14,.05) 26%, rgba(10,12,14,.5) 58%, rgba(10,12,14,.94) 100%); }
+.hero-body .kicker { display: inline-block; padding: 4px 11px; border-radius: 999px; background: rgba(12,14,16,.55); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: #f6dcb2; }
+.hero-body h1 { text-shadow: 0 2px 18px rgba(0,0,0,.45); font-size: clamp(2rem, 9vw, 2.9rem); }
+.hero-meta { text-shadow: 0 1px 8px rgba(0,0,0,.5); }
+.hero-pick .glass { background: rgba(12,14,16,.5); }
+.hero-pick + * { margin-top: 14px; }
