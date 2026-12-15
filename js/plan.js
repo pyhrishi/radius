@@ -3,6 +3,7 @@
 // so editing a stop just means changing the list and building the timeline again.
 import { haversineKm, bearingDeg } from './engine/geo.js';
 import { estimateMins } from './engine/drive.js';
+import { notability } from './smart.js';
 
 /** How long people usually spend, by kind of place (minutes). */
 export const STAY = { hills: 180, water: 90, history: 90, spiritual: 60, wildlife: 150, crafts: 75, farms: 90, 'night-sky': 120, adventure: 180, drives: 60 };
@@ -36,6 +37,35 @@ export function suggestStops(origin, anchor, places, opt = {}) {
       const why = opt.prefer?.has(x.p.id) ? 'On your saved list'
         : `${fmt(mins)} from ${anchor.name}${onWay ? ', on the way home' : ''}`;
       return { ...x, score, mins, why };
+    })
+    .sort((a, b) => b.score - a.score);
+}
+
+/**
+ * "Then where?": the best places to go after the last stop of a trip, nearest first, judged from THAT stop (not from home).
+ * Each gets a plain tag: right beside it, keeps heading outward, on the way home, or sideways. As a trip gets longer
+ * the way home counts for more, so a long chain bends back instead of wandering off.
+ * opt: { exclude:[ids], done:{}, prefer:Set, density:(place)=>0..1, maxKm }
+ */
+export function nextStops(origin, chain, places, opt = {}) {
+  const last = chain[chain.length - 1], prev = chain[chain.length - 2] || origin;
+  if (!last) return [];
+  const heading = bearingDeg(prev, last), homeB = bearingDeg(last, origin), fromHomeLast = haversineKm(origin, last);
+  const taken = new Set([...chain.map(c => c.id), ...(opt.exclude || [])]), kinds = new Set(chain.map(c => c.primary));
+  const maxKm = opt.maxKm ?? 40, diff = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+  return places.filter(p => !taken.has(p.id) && !opt.done?.[p.id] && p.trust !== 'unconfirmed' && Number.isFinite(p.lat))
+    .map(p => ({ p, d: haversineKm(last, p), fromHome: haversineKm(origin, p) }))
+    .filter(x => x.d >= 1 && (x.d <= maxKm || (opt.prefer?.has(x.p.id) && x.d <= maxKm + 15)))
+    .map(x => {
+      const dir = bearingDeg(last, x.p), rel = diff(dir, heading), toHome = diff(dir, homeB);
+      const outward = rel <= 60 && x.fromHome > fromHomeLast, homeward = toHome <= 60 && x.fromHome < fromHomeLast;
+      const tag = x.d <= 5 ? 'right beside it' : homeward ? 'on the way home' : outward ? 'keeps heading out' : 'a short detour';
+      const long = Math.min(1, chain.length / 4);
+      const score = (1 - Math.min(x.d, maxKm) / maxKm) * 0.4 + notability(x.p) * 0.25 + (x.p.landmark ? 0.15 : 0) + (x.p.image ? 0.05 : 0)
+        + (kinds.has(x.p.primary) ? 0 : 0.1) + (opt.density ? opt.density(x.p) * 0.2 : 0)
+        + (homeward ? 0.15 * long : 0) + (outward ? 0.1 * (1 - long) : 0) + (opt.prefer?.has(x.p.id) ? 1 : 0);
+      const mins = localLeg(x.d);
+      return { ...x, score, mins, tag, why: `${fmt(mins)} from ${last.name}, ${tag}` };
     })
     .sort((a, b) => b.score - a.score);
 }

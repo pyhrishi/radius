@@ -7,8 +7,9 @@ import { estimateMins } from './engine/drive.js';
 import { CATEGORIES } from './engine/config.js';
 import * as store from './store.js';
 import { fetchForecast, fetchClimate, dayFor, dayVerdict, wmo, weekendDates, seasonFit } from './weather.js';
-import { draftTrip, timeline, suggestStops, rainPlan, carryList, stayFor, STAY_STEPS, bestHour, mapsRoute, planText, clock, fmt } from './plan.js';
+import { draftTrip, timeline, suggestStops, nextStops, rainPlan, carryList, stayFor, STAY_STEPS, bestHour, mapsRoute, planText, clock, fmt } from './plan.js';
 import { roadLegs } from './route.js';
+import { buildIndex, potentialLine } from './pockets.js';
 import { hourlyAt, rainBetween, dayLine, foodNear } from './near.js';
 import { dialSvg, bandAt, BANDS, bandOf } from './dial.js';
 import { fetchT } from './area.js';
@@ -368,6 +369,8 @@ function renderDiscover() {
     <div class="picks">${rest.map(p => pickHtml(p)).join('')}</div></section>` : ''}
 
   ${forYouHtml(pk, saved, done)}
+
+  ${pocketsHtml()}
 
   ${cols.map(c => `<section class="col" aria-labelledby="col-${c.id}">
     <div class="rowhead"><div><h2 class="sec" id="col-${c.id}">${esc(c.title)}</h2>${c.note ? `<p class="sec-note">${esc(c.note)}</p>` : ''}</div>
@@ -1159,8 +1162,8 @@ async function openPlace(id) {
         <p class="small" style="display:flex;gap:8px;align-items:center;margin-top:10px"><span class="trust-dot t-${p.trust}" aria-hidden="true"></span><span class="muted">${esc(p.trustWhy || '')}</span></p>
       </div>
 
-      ${(() => { const pair = S.origin && !p.far ? suggestStops(tripOrigin(), p, S.places, { done: store.done() }).slice(0, 3) : [];
-        return pair.length ? `<div class="block"><h3>Pair it with</h3><p class="small muted">Close enough to see on the same day.</p><ul class="trip-sug">${pair.map(c => `<li><span class="tthumb sm">${media(c.p, photo(c.p, 120), 80)}</span>
+      ${(() => { const idx = S.origin && !p.far ? tripIndex() : null, pair = idx ? nextStops(tripOrigin(), [p], S.places, { done: store.done(), density: idx.density }).slice(0, 4) : [];
+        return pair.length ? `<div class="block"><h3>Then where?</h3><p class="small muted">${esc(potentialLine(idx, p))} Next stops from here, nearest and best first.</p><ul class="trip-sug">${pair.map(c => `<li><span class="tthumb sm">${media(c.p, photo(c.p, 120), 80)}</span>
           <button class="tc-txt linkish" data-open="${esc(c.p.id)}"><b>${esc(c.p.name)}</b><span>${esc(CAT_NAME[c.p.primary])} · ${esc(c.why)}</span></button></li>`).join('')}</ul></div>` : ''; })()}
       ${moreLike(p)}
       <div class="block" id="pl-food"><h3>Food nearby</h3><span class="skel skel-line w70"></span></div>
@@ -1218,6 +1221,36 @@ function fillPlaceWeather(p, h) {
   S.placeHourly = { p, h };
 }
 
+// ---------- pockets: places close enough to each other to make one trip ----------
+let tripIdx = { k: '', v: null };
+/** Built once per set of scanned places (rebuilt as the scan finds more). */
+function tripIndex() {
+  const k = `${S.places.length}|${S.origin ? S.origin.lat.toFixed(2) + ',' + S.origin.lng.toFixed(2) : ''}`;
+  if (tripIdx.k !== k) tripIdx = { k, v: S.places.length ? buildIndex(S.places) : null };
+  return tripIdx.v;
+}
+/** "Trips that work": clusters of good places, each one a ready outing. */
+function pocketsHtml() {
+  const idx = tripIndex(); if (!idx || !S.origin) return '';
+  const done = store.done();
+  const pk = idx.pockets.filter(x => x.count >= 3 && x.kinds.length >= 2 && !x.lead.far)
+    .map(x => ({ ...x, fresh: x.members.filter(m => !done[m.id]) })).filter(x => x.fresh.length >= 3)
+    .sort((a, b) => (b.score - (b.driveMins ?? 0) / 60 * 0.45) - (a.score - (a.driveMins ?? 0) / 60 * 0.45)); // each hour of driving costs about half a good place
+  // two of the best from each trip length, so the shelf runs from an evening out to a weekend away
+  const per = {}, chosen = pk.filter(x => { const b = tripOf(x.driveMins ?? 0).id; per[b] = (per[b] || 0) + 1; return per[b] <= 2; })
+    .sort((a, b) => (a.driveMins ?? 0) - (b.driveMins ?? 0));
+  if (chosen.length < 2) return '';
+  return `<section class="col" aria-labelledby="pocket-h"><div class="rowhead"><div><h2 class="sec" id="pocket-h">Trips that work</h2>
+    <p class="sec-note">Good places that sit close to each other, so they make one outing.</p></div></div>
+    <div class="shelf pockets">${chosen.map(x => {
+      const pick = x.fresh.slice(0, 4), km = x.crowKm != null ? fmtDistance(Math.round(x.crowKm), S.unit) : '';
+      return `<article class="pocket"><div class="pk-top"><span class="combo-icons">${[...new Set(pick.map(m => m.primary))].slice(0, 3).map(c => cuteIcon(c, 28, true)).join('')}</span>
+        <div><b>Around ${esc(x.lead.name)}</b><span>${x.count} places, ${x.kinds.length} kinds${x.driveMins != null ? `, ${tripOf(x.driveMins).name.toLowerCase()}` : ''}${km ? ` · ${esc(km)} away` : ''}</span></div></div>
+        <ul class="pk-list">${pick.map(m => `<li>${esc(m.name)}</li>`).join('')}</ul>
+        <button class="btn quiet" data-plangroup="${pick.map(m => esc(m.id)).join('|')}">Plan this trip</button></article>`;
+    }).join('')}</div></section>`;
+}
+
 // ---------- trip planner ----------
 const tripOrigin = () => ({ ...S.origin, label: S.mode === 'gps' ? 'home' : S.label.replace(/^(Around|Near) /, '') });
 const legsKey = stops => stops.map(s => s.id).join('>') + '@' + (S.origin ? `${S.origin.lat.toFixed(3)},${S.origin.lng.toFixed(3)}` : '');
@@ -1261,8 +1294,29 @@ function tripModel() {
   }
   const swaps = day ? rainPlan(tl, S.places, (p, from, to) => rainBetween(day, from, to)) : [];
   const hrs = day?.hours.filter(h => h.h * 60 >= tl.leave - 60 && h.h * 60 <= tl.back) || null;
-  const sug = suggestStops(tripOrigin(), a, tr.pool || S.places, { exclude: tr.stops.map(s => s.id), done: store.done(), prefer: tr.prefer }).slice(0, 6);
+  const chain = stops.map(s => s.place), idx = tripIndex();
+  const sug = nextStops(tripOrigin(), chain.length ? chain : [a], tr.pool || S.places, { exclude: tr.stops.map(s => s.id), done: store.done(), prefer: tr.prefer, density: idx ? idx.density : null }).slice(0, 6);
   return { tr, a, stops, day, tl, swaps, carry: carryList(tl, hrs), sug };
+}
+
+/** The route on a small map: home, numbered stops, and the road once it is known (dashed straight lines until then). */
+function drawTripMap(stops, legs) {
+  const el = $('#tripmap'); if (!el || !S.origin) return;
+  ensureLeaflet().then(() => {
+    const el2 = $('#tripmap'); if (!el2) return;
+    try { S.tmap?.remove(); } catch { /* the old sheet content is already gone */ }
+    const m = S.tmap = L.map(el2, { zoomControl: false, attributionControl: false, dragging: false, scrollWheelZoom: false, touchZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false });
+    const o = [S.origin.lat, S.origin.lng], pts = [o, ...stops.map(s => [s.place.lat, s.place.lng]), o];
+    m.setView(o, 8, { animate: false });
+    addBaseMap(m, { maxZoom: 17 });
+    const road = legs?.line?.length > 1;
+    L.polyline(road ? legs.line : pts, { color: getComputedStyle(document.documentElement).getPropertyValue('--amber').trim() || '#f2a541', weight: 4, opacity: .95, dashArray: road ? null : '8 8', lineJoin: 'round' }).addTo(m);
+    L.marker(o, { icon: L.divIcon({ className: 'me-pin', html: '<i></i>', iconSize: [22, 22], iconAnchor: [11, 11] }), interactive: false, keyboard: false, zIndexOffset: 900 }).addTo(m);
+    stops.forEach((s, i) => L.marker([s.place.lat, s.place.lng], { icon: L.divIcon({ className: 'cpin big', html: `<span>${i + 1}</span>`, iconSize: [30, 30] }), title: s.place.name, keyboard: false, zIndexOffset: 1000 - i })
+      .on('click', () => openPlace(s.place.id)).addTo(m));
+    m.fitBounds(L.latLngBounds(road ? legs.line : pts), { padding: [28, 28], maxZoom: 13, animate: false });
+    m.invalidateSize();
+  }, () => { el.hidden = true; });
 }
 
 function renderTrip() {
@@ -1284,6 +1338,8 @@ function renderTrip() {
       <div><b>${n}</b><span>${n === 1 ? 'stop' : 'stops'}</span></div>
     </div>
     <p class="small muted trip-basis">${tl.estimated ? '<span class="spinner tiny" aria-hidden="true"></span>Drive times estimated; checking the road route…' : 'Drive times from the road route, plus 30% for traffic.'} Sunrise ${clock(tl.sunrise)}, sunset ${clock(tl.sunset)}.</p>
+
+    <div class="tripmap" id="tripmap" role="img" aria-label="Map of the route: ${esc(stops.map(s => s.place.name).join(', then '))}"></div>
 
     <h3 class="trip-h">Which day</h3>
     <div class="scroller trip-days" role="group" aria-label="Which day">${days.map(d => `<button class="chip" data-trip="day" data-v="${d.date}" aria-pressed="${d.date === tr.date}">
@@ -1343,6 +1399,7 @@ function renderTrip() {
   observePhotos(box);
   $('#sheet').scrollTop = scrollY;
   S.tripLast = tl;
+  drawTripMap(stops, tr.legsFor === legsKey(stops) ? tr.legs : null);
 }
 
 function tripAct(d) {
@@ -1358,7 +1415,8 @@ function tripAct(d) {
     case 'remove': if (st.length > 1) { const gone = findPlace(st[i].id)?.name; st.splice(i, 1); announce(`Removed ${gone}`, false); } return done();
     case 'swap': {
       const a = findPlace(tr.anchorId), seen = (tr.swapSeen ||= new Set()); seen.add(st[i].id);
-      const next = suggestStops(tripOrigin(), a, tr.pool || S.places, { exclude: [...st.map(s => s.id), ...seen], done: store.done() })[0];
+      const before = st.slice(0, i).map(s => findPlace(s.id)).filter(Boolean);
+      const next = nextStops(tripOrigin(), before.length ? before : [a], tr.pool || S.places, { exclude: [...st.map(s => s.id), ...seen], done: store.done(), density: tripIndex()?.density })[0];
       if (!next) return announce('No other place fits here');
       st[i] = { id: next.p.id, stay: Math.min(stayFor(next.p), 120) }; announce(`Swapped in ${next.p.name}`, false); return done();
     }

@@ -14,11 +14,12 @@ export async function roadLegs(points, fetchT) {
   if (mem.has(key)) return mem.get(key);
   for (const base of SERVERS) {
     try {
-      const r = await fetchT(`${base}${key}?overview=false&alternatives=false&steps=false`, {}, 12000);
+      const r = await fetchT(`${base}${key}?overview=simplified&geometries=geojson&alternatives=false&steps=false`, {}, 12000);
       if (!r.ok) continue;
       const j = await r.json();
       if (j.code !== 'Ok' || !j.routes?.[0]) continue;
       const legs = j.routes[0].legs.map(l => ({ mins: Math.max(5, Math.round((l.duration / 60) * TRAFFIC / 5) * 5), km: Math.round(l.distance / 1000) }));
+      legs.line = (j.routes[0].geometry?.coordinates || []).map(([x, y]) => [y, x]); // the drawn road, for the trip map
       mem.set(key, legs);
       return legs;
     } catch { /* try the next server */ }
