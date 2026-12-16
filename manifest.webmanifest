@@ -29,7 +29,7 @@
     {
       "name": "Today",
       "short_name": "Today",
-      "url": "./?view=discover",
+      "url": "./?view=today",
       "icons": [
         {
           "src": "icons/icon-192.png",

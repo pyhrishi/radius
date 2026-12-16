@@ -281,7 +281,12 @@ function renderAuto() {
   if (S.view === 'discover' && S.places.length >= SHOW_AT && $('#view-discover').childElementCount && discoverKey() === lastDK) return;
   renderAll();
 }
+/** A dot on the Saved tab when a saved place has something worth knowing this week. */
+function paintSavedDot() { const b = document.querySelector('.tab[data-tab="saved"]'); if (!b) return; let n = 0; try { n = alertsNow().length; } catch {} b.classList.toggle('has-dot', n > 0); b.setAttribute('aria-label', n ? `Saved, ${n} ${n === 1 ? 'update' : 'updates'}` : 'Saved'); }
+/** Contour lines that draw themselves: the quiet art behind loading and empty screens. */
+const drawnContours = (cls = '') => `<svg class="ix-contour ${cls}" viewBox="0 0 200 120" aria-hidden="true">${[0, 1, 2, 3, 4].map(i => `<path style="--i:${i}" d="M${100 - 18 - i * 17} ${64 + i * 2} C ${96 - i * 15} ${40 - i * 8}, ${150 + i * 12} ${34 - i * 6}, ${166 + i * 14} ${66 + i * 3} S ${130 + i * 6} ${106 + i * 3}, ${96 - i * 4} ${96 + i * 3} S ${78 - i * 16} ${86}, ${100 - 18 - i * 17} ${64 + i * 2}z"/>`).join('')}</svg>`;
 function renderAll() {
+  setTimeout(paintSavedDot, 0);
   if (S.view === 'discover') renderDiscover();
   if (S.view === 'map') renderMap();
   if (S.view === 'saved') renderSaved();
@@ -688,10 +693,10 @@ const skelRows = n => `<ul class="list" aria-hidden="true">${Array.from({ length
 
 function locatingHtml() {
   return `<div class="locating" role="status" aria-live="polite">
-    <div class="pulse" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
+    ${drawnContours('big')}<div class="pulse" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
     <h1 class="scan-title">Finding where you are</h1>
     <p class="lede">Allow location when your phone asks. Radius uses it only to measure distances, and it stays on this phone.</p>
-    <button class="btn quiet" data-act="search">Pick a place instead</button></div>`;
+    <button class="btn quiet" data-act="search">Pick a place instead</button>${skelRows(2)}</div>`;
 }
 
 function scanHtml() {
@@ -775,7 +780,7 @@ function renderSaved() {
   if (!all.length && !store.trips().length) { // with saved trips but no saved places, the full page below still shows the trips
     const starters = S.places.length ? forYou(S.places, t, done, saved, nowMonth, 6) : [];
     v.innerHTML = `<h1 class="title">Saved</h1>
-      <div class="empty-hero">${cuteIcon('hills', 40, true)}<div><h2>Keep the places you like</h2>
+      <div class="empty-hero">${drawnContours()}<div><h2>Keep the places you like</h2>
         <p>Tap the bookmark on any place. Radius then tells you which one to do next, and which saved places fit into one day out.</p></div></div>
       ${starters.length ? `<h2 class="sec">Good ones to start with</h2><div class="picks">${starters.map(p => pickHtml(p, reasonFor(p, t))).join('')}</div>` : ''}`;
     observePhotos(v); return;
@@ -894,7 +899,7 @@ function renderBeen() {
   if (!trips.length) {
     const firsts = TRIPS.map(tr => ({ tr, p: S.places.length ? forYou(S.places.filter(p => tripOf(p.driveMins).id === tr.id), t, done, saved, nowMonth, 1)[0] : null })).filter(x => x.p);
     v.innerHTML = `<h1 class="title">Been there</h1>
-      <div class="empty-hero">${cuteIcon('drives', 40, true)}<div><h2>Your trips collect here</h2>
+      <div class="empty-hero">${drawnContours()}<div><h2>Your trips collect here</h2>
         <p>After a day out, open the place and tap Mark as been. You earn badges, and Radius learns what you like.</p></div></div>
       ${firsts.length ? `<h2 class="sec">One for every trip length</h2><p class="sec-note">From an evening out to a weekend away, picked for this month.</p>
         <div class="picks">${firsts.map(x => pickHtml(x.p, x.tr.name)).join('')}</div>` : ''}
@@ -2353,6 +2358,7 @@ function openSettings() {
     <div class="field"><span>Text size</span>${seg('text', 'Text size', [['standard', 'Standard'], ['large', 'Large'], ['largest', 'Largest']], s.text)}</div>
     <div class="field"><span>Motion</span>${seg('motion', 'Motion', [['auto', 'Match phone'], ['reduce', 'Reduce']], s.motion)}</div>
     <div class="field"><span>Vibration</span>${seg('haptic', 'Vibration', [['on', 'On'], ['off', 'Off']], s.haptic)}</div>
+    <div class="block ix-today"><h3>Today on your home screen</h3><p class="muted small">Radius cannot make a live widget, because web apps are not allowed to. What it can do: once it is added to your home screen, press and hold its icon and choose Today. That opens Go now straight away, with what is worth doing in the next few hours.</p></div>
     ${installEvt ? `<div class="field"><span>Install</span><button class="btn quiet" data-act="install">Add Radius to your home screen</button></div>` : ''}
     <div class="field"><span>Distances</span>${seg('unit', 'Distances', [['km', 'Kilometres'], ['mi', 'Miles']], S.unit)}</div>
     <div class="field"><span>Hidden gems filter</span>${seg('strict', 'Hidden gems', [['off', 'Lesser known'], ['on', 'Truly hidden']], store.getPref('strictGems') ? 'on' : 'off')}</div>
@@ -2812,7 +2818,8 @@ function openSharedLink() {
 // ---------- start ----------
 (async () => {
   setTimeout(openSharedLink, 600);
-  { const v = new URLSearchParams(location.search).get('view'); if (['discover', 'explore', 'saved', 'map', 'been'].includes(v)) setTimeout(() => setView(v), 300); }
+  { const v = new URLSearchParams(location.search).get('view'); if (['discover', 'explore', 'saved', 'map', 'been'].includes(v)) setTimeout(() => setView(v), 300);
+    if (v === 'today') { let n = 0; const iv = setInterval(() => { if (S.places.length >= SHOW_AT || ++n > 90) { clearInterval(iv); if (S.places.length) openGoNow(); } }, 500); } }
   const last = store.getPref('last');
   if (!store.getPref('onboarded')) { showOnboarding(); }
   else if (last?.mode === 'place') { S.mode = 'place'; S.placeName = last.label.replace(/^Around /, ''); setOrigin(last.origin, last.label); }

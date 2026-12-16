@@ -1559,3 +1559,17 @@ input, select, textarea { font-size: max(16px, 1em); } /* iOS zooms into smaller
 .ix-year .btnrow{display:flex;gap:10px;margin-top:14px}
 .btnrow{display:flex;gap:10px;flex-wrap:wrap}
 .ix-goals .ix-chips{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 0}
+
+/* ---- loading and empty states ---- */
+.tab{position:relative}
+.tab.has-dot::after{content:"";position:absolute;top:8px;left:calc(50% + 6px);width:9px;height:9px;border-radius:50%;background:var(--amber);box-shadow:0 0 0 2px var(--surface);animation:m-pop .4s both}
+.ix-contour{width:100%;max-width:200px;height:auto;display:block;fill:none;stroke:var(--amber);stroke-width:1.2;stroke-linecap:round;opacity:.85}
+.ix-contour path{stroke-dasharray:520;stroke-dashoffset:520;animation:ix-draw 2.4s ease-out forwards,ix-breathe 5s ease-in-out 2.4s infinite;animation-delay:calc(var(--i)*.22s),calc(2.4s + var(--i)*.3s);opacity:calc(1 - var(--i)*.14)}
+.ix-contour.big{max-width:260px;margin:0 auto 6px}
+.empty-hero .ix-contour{flex:none;width:96px;max-width:96px}
+@keyframes ix-draw{to{stroke-dashoffset:0}}
+@keyframes ix-breathe{50%{transform:scale(1.035)}}
+.ix-contour path{transform-origin:50% 55%}
+.locating .list{width:100%;margin-top:18px;opacity:.7}
+@media (prefers-reduced-motion:reduce){.ix-contour path{animation:none;stroke-dashoffset:0}}
+.ix-today{margin-top:12px}
