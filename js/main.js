@@ -2317,6 +2317,7 @@ function setViewNow(v) {
   S.view = v;
   document.querySelectorAll('.tab').forEach(b => { if (b.dataset.tab === v) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   document.querySelectorAll('.view').forEach(x => { x.hidden = x.dataset.view !== v; });
+  { const cur = document.querySelector(`.view[data-view="${v}"]`); if (cur && !reduced()) { cur.classList.remove('v-enter'); void cur.offsetWidth; cur.classList.add('v-enter'); clearTimeout(cur._ve); cur._ve = setTimeout(() => cur.classList.remove('v-enter'), 1300); } }
   renderAll();
   if (v === 'explore') renderExplore();
 }

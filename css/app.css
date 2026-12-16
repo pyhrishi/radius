@@ -1362,3 +1362,42 @@ input, select, textarea { font-size: max(16px, 1em); } /* iOS zooms into smaller
   .stickybar .btn { transition: transform .15s ease; }
   .stickybar .btn:active { transform: scale(.97); }
 }
+
+/* ===== Motion everywhere: each tab unfolds when you switch to it; controls respond to touch ===== */
+@keyframes m-fade { from { opacity: 0; } }
+@keyframes m-slide { from { opacity: 0; transform: translateX(22px); } }
+@keyframes m-tab { 0% { transform: translateY(0) scale(1); } 40% { transform: translateY(-4px) scale(1.18); } 100% { transform: translateY(0) scale(1); } }
+@keyframes m-ring { from { stroke-dashoffset: 40; opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .sheet-back { animation: m-fade .28s ease both; }
+  .view.v-enter .sec, .view.v-enter .sec-note, .view.v-enter .rowhead, .view.v-enter .radius-card, .view.v-enter .recent-block, .view.v-enter .pop-block, .view.v-enter .pin-block, .view.v-enter .empty { animation: m-rise .55s cubic-bezier(.2,.7,.2,1) both; }
+  .view.v-enter > :nth-child(2) { animation-delay: .05s; }
+  .view.v-enter > :nth-child(3) { animation-delay: .1s; }
+  .view.v-enter > :nth-child(4) { animation-delay: .15s; }
+  .view.v-enter > :nth-child(n+5) { animation-delay: .2s; }
+  .view.v-enter .dial-svg { animation: m-fade .8s ease both; }
+  .view.v-enter .dial-count { animation: m-rise .6s cubic-bezier(.2,.7,.2,1) .1s both; }
+  .view.v-enter .pick { animation: m-slide .55s cubic-bezier(.2,.7,.2,1) both; }
+  .view.v-enter .pick:nth-child(2) { animation-delay: .07s; }
+  .view.v-enter .pick:nth-child(3) { animation-delay: .14s; }
+  .view.v-enter .pick:nth-child(n+4) { animation-delay: .2s; }
+  .view.v-enter .list > *, .view.v-enter .tcard2, .view.v-enter .t-stop { animation: m-rise .5s cubic-bezier(.2,.7,.2,1) both; }
+  .view.v-enter .list > :nth-child(2), .view.v-enter .t-stop:nth-child(2) { animation-delay: .05s; }
+  .view.v-enter .list > :nth-child(3), .view.v-enter .t-stop:nth-child(3) { animation-delay: .1s; }
+  .view.v-enter .list > :nth-child(4), .view.v-enter .t-stop:nth-child(4) { animation-delay: .15s; }
+  .view.v-enter .list > :nth-child(n+5), .view.v-enter .t-stop:nth-child(n+5) { animation-delay: .2s; }
+  .view.v-enter .mcard { animation: m-slide .5s cubic-bezier(.2,.7,.2,1) both; }
+  .view.v-enter .chip { animation: m-rise .45s ease both; }
+  .view.v-enter .chip:nth-child(2) { animation-delay: .03s; } .view.v-enter .chip:nth-child(3) { animation-delay: .06s; } .view.v-enter .chip:nth-child(4) { animation-delay: .09s; } .view.v-enter .chip:nth-child(n+5) { animation-delay: .12s; }
+  .tab[aria-current="page"] svg { animation: m-tab .45s cubic-bezier(.3,1.4,.5,1); }
+  .tab { transition: background-color .25s ease, color .25s ease, transform .15s ease; }
+  .tab:active { transform: scale(.94); }
+  .chip { transition: background-color .2s ease, color .2s ease, border-color .2s ease, transform .15s ease; }
+  .chip:active { transform: scale(.95); }
+  .pick, .mcard, .row, .tcard, .tcard2, .btn, .act { transition: transform .18s ease, border-color .25s ease, background-color .25s ease, box-shadow .25s ease; }
+  .pick:active, .row:active, .tcard2:active { transform: scale(.985); }
+  .dial-svg .ring.edge { animation: m-fade 1.1s ease both; }
+  .where-pulse { animation-duration: 2.6s; }
+  .media img { transition: opacity .6s ease, transform .6s ease; }
+  .skel { transition: opacity .3s ease; }
+}
