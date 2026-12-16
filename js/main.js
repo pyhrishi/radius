@@ -17,7 +17,9 @@ import { dialSvg, bandAt, BANDS, bandOf } from './dial.js';
 import { fetchT } from './area.js';
 import { WORLD, REGIONS, flag, fold, localMatches, fromNominatim, usable } from './worldcities.js';
 import { placeLink, parsePlaceLink, icsEvent, fuelCost } from './share.js';
-import { placeIntel } from './placeintel.js';
+import { placeIntel, NOUN } from './placeintel.js';
+import { goNow, weekendShape, pickTripFor, savedAlerts, seasonCalendar, nextDays } from './ideas.js';
+import { goNowBar, goNowSheet, weekendCard, weekendSheet, alertsCard, seasonSection } from './ideasui.js';
 import { piHero, piCards, piDayHere, piDayHereLoading, piWeek } from './placeui.js';
 import { openNow } from './hours.js';
 import { daylightLeft, goldenHour, clock as sunClock } from './sun.js';
@@ -352,6 +354,53 @@ function goodCount(date) {
   if (goodMemo.k !== k) goodMemo = { k, v: {} };
   return goodMemo.v[date] ??= S.places.filter(p => dayVerdict(dayFor(S.fc, p, date), p.primary)?.ok).length;
 }
+/* ---- Go now, weekend planner, saved alerts, seasonal calendar (logic in ideas.js, markup in ideasui.js) ---- */
+const todayIso = () => new Date().toLocaleDateString('en-CA');
+const ixEnv = () => ({ esc, fmt, fmtMins, clock, photo, media, CAT_NAME, DIRWORD, NOUN, wxIcon, card: cardHtml });
+function goNowRun() {
+  const now = new Date(), iso = todayIso();
+  return goNow({ places: S.places, now, hours: S.goHours || 3, wxOf: p => (S.fc ? dayFor(S.fc, p, iso) : null), done: store.done(), skipped: store.skipped(), taste: myTaste() });
+}
+function openGoNow() {
+  S.goHours ||= 3;
+  const t = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  openSheet(goNowSheet(goNowRun(), S.goHours, ixEnv(), { nowLabel: `It is ${t}. ` }), 'gn-t');
+  observePhotos($('#sheet'));
+}
+function weekendDays() {
+  if (!S.fc || !S.origin) return [];
+  return weekendShape(weekendDates().map(d => { const w = dayFor(S.fc, S.origin, d.date), v = w ? dayVerdict(w, 'hills') : null; return { ...d, w, v, word: v?.word }; }));
+}
+function openWeekend() {
+  const days = weekendDays(); if (!days.length) return announce('The forecast has not loaded yet');
+  S.wkd = days.map(d => ({ ...d, ready: false, trip: null }));
+  openSheet(weekendSheet(S.wkd, ixEnv()), 'wk-t');
+  setTimeout(() => {
+    const used = new Set(), order = S.wkd.map((d, i) => i).sort((a, b) => (S.wkd[a].mode === 'outdoor' ? 0 : 1) - (S.wkd[b].mode === 'outdoor' ? 0 : 1));
+    for (const i of order) {
+      const d = S.wkd[i], w = d.w;
+      const trips = buildTrips(tripOrigin(), S.places, LENGTHS.day, planOpts({ when: new Date(`${d.date}T11:00:00`), sunrise: hhmmOf(w?.sunrise) ?? undefined, sunset: hhmmOf(w?.sunset) ?? undefined, hasWeather: !!w, month: new Date(`${d.date}T12:00:00`).getMonth() }));
+      const t = pickTripFor(trips, d.mode, used);
+      if (t) t.days.forEach(x => x.stops.forEach(st => used.add(st.id)));
+      S.wkd[i] = { ...d, ready: true, trip: t };
+    }
+    const out = $('#sheet .ix-list'); if (out && $('#wk-t')) { out.outerHTML = weekendSheet(S.wkd, ixEnv()).match(/<div class="ix-list">[\s\S]*<\/div>(?=<\/div>$)/)[0]; observePhotos($('#sheet')); }
+  }, 60);
+}
+let alertMemo = { k: '', v: [] };
+function alertsNow() {
+  if (!S.fc || !S.origin) return [];
+  const sv = store.saved(), k = `${Object.keys(sv).length}|${S.day}|${S.fc.byCell.size}|${store.done() && Object.keys(store.done()).length}`;
+  if (alertMemo.k === k) return alertMemo.v;
+  const v = savedAlerts({ saved: sv, dates: nextDays(new Date(), 7), wxOf: (p, d) => dayFor(S.fc, p, d), crowd: (p, d) => ({ quiet: 0.3, moderate: 0.55, busy: 0.85 }[crowdLevel(p, new Date(`${d}T11:00:00`)).level]), done: store.done() }).filter(a => (a.p.crowKm ?? 0) < 300);
+  alertMemo = { k, v }; return v;
+}
+function seasonHtml() {
+  if (!S.places.length) return '';
+  const cal = seasonCalendar(S.places, nowMonth); S.seasonMonth ??= nowMonth;
+  return cal.months.some(m => m.count) ? seasonSection(cal, S.seasonMonth, ixEnv()) : '';
+}
+
 function renderDiscover() {
   const v = $('#view-discover');
   const keepScroll = v.scrollTop;
@@ -393,12 +442,18 @@ function renderDiscover() {
     : S.skyState === 'loading' ? `<div class="wkstrip" aria-hidden="true">${S.days.map(() => '<div class="wkpill"><span class="skel skel-icon" style="width:30px;height:30px"></span><span style="flex:1"><span class="skel skel-line w60"></span><span class="skel skel-line w80"></span></span></div>').join('')}</div>`
     : S.skyState === 'error' ? `<div class="inline-error slim"><p>Forecast unavailable, so picks ignore the weather.</p><button class="chip small" data-act="retrysky">Retry</button></div>` : ''}
 
+  ${S.mode === 'gps' && S.places.length ? goNowBar() : ''}
+  ${alertsCard(alertsNow(), ixEnv(), 2)}
+  ${S.mode === 'gps' && S.fc ? weekendCard(weekendDays(), ixEnv()) : ''}
+
   ${rest.length ? `<section aria-labelledby="pk-h"><div class="rowhead"><h2 class="sec" id="pk-h">More for ${esc(day.long)}</h2></div>
     <div class="picks">${rest.map(p => pickHtml(p)).join('')}</div></section>` : ''}
 
   ${forYouHtml(pk, saved, done)}
 
   ${tripsTeaserHtml()}
+
+  ${seasonHtml()}
 
   ${cols.map(c => `<section class="col" aria-labelledby="col-${c.id}">
     <div class="rowhead"><div><h2 class="sec" id="col-${c.id}">${esc(c.title)}</h2>${c.note ? `<p class="sec-note">${esc(c.note)}</p>` : ''}</div>
@@ -617,6 +672,7 @@ function renderSaved() {
   const trips = store.trips();
   const ready = live.filter(p => p !== next && p.verdict?.ok && (p.inSeason || !p.fits)).slice(0, 4);
   v.innerHTML = `<h1 class="title">Saved</h1>
+    ${alertsCard(alertsNow(), ixEnv(), 3)}
     <p class="lede">${all.length} ${all.length === 1 ? 'place' : 'places'}${near.length && far.length ? `, ${near.length} within 300 km of here` : ''}${trips.length ? `, ${trips.length} planned ${trips.length === 1 ? 'trip' : 'trips'}` : ''}.</p>
     ${trips.length ? `<section aria-labelledby="trips-h"><h2 class="sec" id="trips-h">Your trips</h2>
       ${trips.map(t => `<div class="combo">
@@ -2337,7 +2393,7 @@ document.addEventListener('click', e => {
     if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every drive time' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
     return;
   }
-  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-tlen],[data-tkind],[data-topen],[data-tway],[data-mapmode],[data-gotrips],[data-tsel],[data-multi],[data-from],[data-fromlen],[data-fromway],[data-fromopen],[data-ppl],[data-dayhere],[data-jump]');
+  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-tlen],[data-tkind],[data-topen],[data-tway],[data-mapmode],[data-gotrips],[data-tsel],[data-multi],[data-from],[data-fromlen],[data-fromway],[data-fromopen],[data-ppl],[data-dayhere],[data-jump],[data-gonow],[data-gohours],[data-weekend],[data-wkopen],[data-smonth]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
   if (d.tab) return setView(d.tab);
@@ -2412,6 +2468,11 @@ document.addEventListener('click', e => {
   }
   if (d.deltrip) { store.deleteTrip(d.deltrip); renderAll(); return announce('Trip deleted'); }
   if (d.layer) { S.mapLayer = S.mapLayer === d.layer ? null : d.layer; S.mapSel = null; S.mapSpot = null; return renderMap(); }
+  if (d.gonow) return openGoNow();
+  if (d.gohours) { S.goHours = +d.gohours; const out = $('#gn-out'), r = goNowRun(); if (out) { out.innerHTML = goNowSheet(r, S.goHours, ixEnv()).split('<div id="gn-out" class="ix-list">')[1].replace(/<\/div><\/div>$/, ''); observePhotos(out); } document.querySelectorAll('#sheet [data-gohours]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.gohours === S.goHours))); return; }
+  if (d.weekend) return openWeekend();
+  if (d.wkopen != null) { const x = S.wkd?.[+d.wkopen]; if (x?.trip) return openAutoTrip(x.trip); return; }
+  if (d.smonth != null) { S.seasonMonth = +d.smonth; const el = $('#ix-season'); if (el) { el.outerHTML = seasonHtml(); observePhotos($('#ix-season')); } return; }
   if (d.jump) { const el = document.getElementById(d.jump); if (el) el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); return; }
   if (d.placeday) { S.placeDay = d.placeday; if (S.placeHourly) { fillPlaceWeather(S.placeHourly.p, S.placeHourly.h); paintIntel(S.placeHourly.p, false); } return; }
   if (d.ppl) { const n = Math.max(1, Math.min(8, (Number(store.getPref('people')) || 2) + Number(d.ppl))); store.setPref('people', n); const p = S.placeHourly?.p || findPlace(document.querySelector('#pl-intel')?.dataset.id); if (p) paintIntel(p, false); return; }
