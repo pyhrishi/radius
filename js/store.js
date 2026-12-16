@@ -33,12 +33,21 @@ export const reported = () => getPref('reported') || {};
 export function report(id, reason, place) { const r = reported(); r[id] = { reason, at: Date.now(), name: place?.name || '', place }; setPref('reported', r); }
 export function unreport(id) { const r = reported(); delete r[id]; setPref('reported', r); }
 
+/** The been-there journal: a short line, stars and a mood per place (small, kept with the rest); photos go in IndexedDB. */
+export const journal = () => get('journal', {});
+export function setJournal(id, entry) { const j = journal(); if (entry) j[id] = entry; else delete j[id]; set('journal', j); }
+export const ratings = () => { const o = {}; for (const [id, e] of Object.entries(journal())) if (e.rating) o[id] = e.rating; return o; };
+/** "Forget my taste" sets this time; anything before it stops counting. */
+export const tasteSince = () => getPref('tasteSince') || 0;
+export const forgetTaste = () => setPref('tasteSince', Date.now());
+export const restoreTaste = () => setPref('tasteSince', null);
+
 let dbp;
 function db() {
   if (!('indexedDB' in self)) return Promise.resolve(null);
   dbp ??= new Promise(res => {
-    const r = indexedDB.open('radius', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('areas');
+    const r = indexedDB.open('radius', 2);
+    r.onupgradeneeded = () => { for (const n of ['areas', 'photos']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n); };
     r.onsuccess = () => res(r.result);
     r.onerror = () => res(null);
   });
@@ -53,6 +62,10 @@ export async function putArea(key, value) {
   await new Promise(res => { const tx = d.transaction('areas', 'readwrite'); tx.objectStore('areas').put(value, key); tx.oncomplete = res; tx.onerror = res; });
   return trimAreas(d, MAX_AREAS);
 }
+const photoTx = async (mode, fn) => { const d = await db(); if (!d) return null; return new Promise(res => { const tx = d.transaction('photos', mode), q = fn(tx.objectStore('photos')); tx.oncomplete = () => res(q?.result ?? true); tx.onerror = tx.onabort = () => res(null); }); };
+export const putPhoto = (id, blob) => photoTx('readwrite', st => st.put(blob, id));
+export const getPhoto = id => photoTx('readonly', st => st.get(id));
+export const delPhoto = id => photoTx('readwrite', st => st.delete(id));
 export const MAX_AREAS = 24;
 /** Keep the 24 most recently scanned areas; older ones are dropped so storage never grows without limit. */
 async function trimAreas(d, max) {

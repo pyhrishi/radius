@@ -11,8 +11,9 @@ export const TRIPS = [
 ];
 export const tripOf = mins => TRIPS.find(t => (mins ?? 0) <= t.max);
 
+const RW = { 1: -0.5, 2: 0.5, 3: 2, 4: 3, 5: 4 };
 /** What you like, from what you save (1 point) and where you go (2 points). */
-export function taste(saved, done, skipped = {}) {
+export function taste(saved, done, skipped = {}, ratings = {}, since = 0) {
   const cat = {}, names = {}, kinds = {};
   let gems = 0, n = 0;
   const seen = new Set(Object.keys(done || {}));
@@ -22,11 +23,11 @@ export function taste(saved, done, skipped = {}) {
     cat[p.primary] = (cat[p.primary] || 0) + w;
     for (const c of p.cats || []) if (c !== p.primary) cat[c] = (cat[c] || 0) + w * 0.3;
     if (p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known') gems++;
-    if (!names[p.primary] || how === 'went') { names[p.primary] = p.name; kinds[p.primary] = how; }
+    if (!names[p.primary] || how === 'went' || how === 'loved') { names[p.primary] = p.name; kinds[p.primary] = how; }
   };
-  for (const s of Object.values(saved)) add(s.place, 1, 'saved');
-  for (const d of Object.values(done)) add(d.place, 2, 'went');
-  for (const k of Object.values(skipped)) if (k.place) { cat[k.place.primary] = (cat[k.place.primary] || 0) - 0.7; n++; }
+  for (const s of Object.values(saved)) if ((s.savedAt || 0) >= since) add(s.place, 1, 'saved');
+  for (const [id, d] of Object.entries(done)) if ((d.at || 0) >= since) { const r = ratings[id]; add(d.place, r ? RW[r] : 2, r >= 4 ? 'loved' : 'went'); }
+  for (const k of Object.values(skipped)) if (k.place && (k.at || 0) >= since) { cat[k.place.primary] = (cat[k.place.primary] || 0) - 0.7; n++; }
   const max = Math.max(1, ...Object.values(cat));
   for (const k in cat) cat[k] /= max;
   return { cat, names, kinds, seen, n, gemShare: n ? gems / n : 0, ready: n >= 2 };
@@ -58,7 +59,7 @@ export function reasonFor(p, t) {
   if (p.landmark) return `One of the places ${p.landmark} is known for`;
   const why = [];
   if (t?.ready && (t.cat[p.primary] || 0) >= 0.5 && t.names[p.primary] && t.names[p.primary] !== p.name)
-    why.push(t.kinds[p.primary] === 'went' ? `Like ${t.names[p.primary]}, where you went` : `Like ${t.names[p.primary]}, which you saved`);
+    why.push(t.kinds[p.primary] === 'loved' ? `Like ${t.names[p.primary]}, which you loved` : t.kinds[p.primary] === 'went' ? `Like ${t.names[p.primary]}, where you went` : `Like ${t.names[p.primary]}, which you saved`);
   if (p.inSeason && p.verdict?.ok) why.push('In season, and the weather looks good');
   else if (p.inSeason) why.push('Best around this time of year');
   else if (p.verdict?.ok) why.push(`${p.verdict.word} that day`);

@@ -1520,3 +1520,42 @@ input, select, textarea { font-size: max(16px, 1em); } /* iOS zooms into smaller
 .lv-home { margin: 0; color: var(--muted); text-align: center; } .lv-home b { color: var(--text); }
 .lv-acts { display: grid; gap: 10px; }
 .lv-acts .btn { min-height: 56px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-weight: 700; }
+
+/* ---- been-there journal, goals, year recap ---- */
+.ix-jr .jr-stars{display:flex;gap:2px;margin:2px -6px 0}
+.ix-jr .jr-stars button{width:44px;height:44px;display:grid;place-items:center;color:var(--faint);transition:transform .18s cubic-bezier(.3,1.6,.5,1),color .15s}
+.ix-jr .jr-stars button.on{color:var(--amber)}
+.ix-jr .jr-stars button:active{transform:scale(1.25)}
+.ix-jr .jr-word{margin:0 0 10px}
+.ix-jr .jr-moods{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.ix-jr .jr-moods button{min-height:36px;padding:0 14px;border-radius:999px;background:var(--raised);border:1px solid var(--line);color:var(--text);font:inherit;font-size:.9rem}
+.ix-jr .jr-moods button[aria-pressed=true]{background:var(--amber-wash);border-color:var(--amber);color:var(--amber-text)}
+.ix-jr .jr-line input{width:100%;min-height:46px;padding:0 14px;border-radius:14px;background:var(--raised);border:1px solid var(--line);color:var(--text);font:inherit}
+.ix-jr .jr-photo{display:flex;align-items:center;gap:10px;margin:12px 0 6px;flex-wrap:wrap}
+.ix-jr .jr-photo img{width:96px;height:96px;object-fit:cover;border-radius:16px;border:1px solid var(--line)}
+.ix-goals .ix-goallist{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:10px}
+.ix-goals li{position:relative;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px 18px;border-radius:18px;background:var(--surface);border:1px solid var(--line);overflow:hidden}
+.ix-goals li div{display:grid;gap:2px}.ix-goals li b{font-weight:650}.ix-goals li span{color:var(--muted);font-size:.85rem}
+.ix-goals li em{font-style:normal;font:700 1.3rem var(--display)}.ix-goals li em small{color:var(--muted);font-size:.8rem}
+.ix-goals li i{position:absolute;left:0;bottom:0;height:4px;width:var(--w);background:var(--amber);border-radius:0 4px 4px 0;animation:m-bar .7s both}
+.ix-goals li.done i{background:var(--good)}
+.ix-memlist{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:10px}
+.ix-memlist button{display:flex;gap:12px;width:100%;text-align:left;padding:10px;border-radius:18px;background:var(--surface);border:1px solid var(--line);color:var(--text);font:inherit}
+.ix-memlist .mm-ph{flex:none;width:72px;height:72px;border-radius:14px;overflow:hidden;background:var(--raised);display:grid;place-items:center}
+.ix-memlist .mm-ph img{width:100%;height:100%;object-fit:cover}.ix-memlist .mm-none{font:700 1.6rem var(--display);color:var(--faint)}
+.ix-memlist .mm-tx{display:grid;gap:2px;align-content:center;min-width:0}.ix-memlist small{color:var(--muted)}
+.ix-memlist q{color:var(--text);font-size:.92rem;quotes:none;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.ix-year .yr-big{display:flex;align-items:baseline;gap:10px}.ix-year .yr-big b{font:800 4.6rem/1 var(--display);color:var(--amber)}
+.ix-year .yr-big span{color:var(--muted);font-size:1.2rem}
+.ix-year .yr-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
+.ix-year .yr-grid div{padding:12px;border-radius:16px;background:var(--surface);border:1px solid var(--line);display:grid;gap:2px}
+.ix-year .yr-grid b{font:700 1.3rem var(--display)}.ix-year .yr-grid span{color:var(--muted);font-size:.78rem}
+.ix-year .yr-months{list-style:none;margin:6px 0 14px;padding:0;display:grid;grid-template-columns:repeat(12,1fr);gap:4px;align-items:end;height:84px}
+.ix-year .yr-months li{display:grid;grid-template-rows:1fr auto;height:100%;justify-items:center;gap:4px}
+.ix-year .yr-months i{align-self:end;width:100%;height:var(--h);min-height:4px;background:var(--amber);border-radius:5px;animation:m-rise .5s both}
+.ix-year .yr-months i.z{background:var(--line)}.ix-year .yr-months span{font-size:.7rem;color:var(--muted)}
+.ix-year .yr-mosaic{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:6px 0 12px}
+.ix-year .yr-mosaic img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:12px}
+.ix-year .btnrow{display:flex;gap:10px;margin-top:14px}
+.btnrow{display:flex;gap:10px;flex-wrap:wrap}
+.ix-goals .ix-chips{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 0}

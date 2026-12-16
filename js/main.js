@@ -29,6 +29,8 @@ import { daylightLeft, goldenHour, clock as sunClock } from './sun.js';
 import { refineDriveTimes } from './roads.js';
 import { qualityScore, seasonNotes, crowdLevel, moodsOf, MOODS, todayPicks } from './quality.js';
 import { yearSummary } from './extras.js';
+import { cleanEntry, goalsFor, milestone, yearRecap, downscale, tripDate } from './journal.js';
+import { journalBlock, goalsSection, memoriesSection, tasteCard, yearSheet, recapBlob } from './journalui.js';
 import { parsePasted, fuzzyMatches, clusterPoints, groupByBand, fmtDistance, haptic } from './extras.js';
 import { cuteIcon, cuteWeather } from './icons.js';
 import { wikipediaImages, commonsPhoto, cachedPhoto } from './photos.js';
@@ -300,7 +302,7 @@ function filtered() {
 
 // Bump when the area builder finds new kinds of places, so cached areas are scanned again.
 const AREA_V = 3;
-const myTaste = () => taste(store.saved(), store.done(), store.skipped());
+const myTaste = () => taste(store.saved(), store.done(), store.skipped(), store.ratings(), store.tasteSince());
 const strictGems = () => !!store.getPref('strictGems');
 const hiddenKinds = () => new Set(store.getPref('hiddenCats') || []);
 let filterCache = null;
@@ -830,6 +832,45 @@ function nextWhy(p, day) {
   return bits.join(', ') || `${fmtMins(p.driveMins)} away`;
 }
 
+// ---------- journal ----------
+const photoUrls = new Map();
+/** Fill every <img data-jph="id"> under root with the photo kept on this phone. */
+async function fillPhotos(root = document) {
+  for (const img of root.querySelectorAll('img[data-jph]')) {
+    const id = img.dataset.jph; let u = photoUrls.get(id);
+    if (!u) { const b = await store.getPhoto(id); if (!b) { img.remove(); continue; } u = URL.createObjectURL(b); photoUrls.set(id, u); }
+    img.src = u;
+  }
+}
+function paintJournal(id) {
+  const w = document.querySelector('#pl-jrw'); if (!w) return;
+  w.innerHTML = store.done()[id] ? journalBlock(id, store.journal()[id], { esc }) : '';
+  fillPhotos(w);
+}
+function saveJournal(id, patch) {
+  const cur = store.journal()[id] || {};
+  const next = cleanEntry({ ...cur, ...patch, at: cur.at });
+  store.setJournal(id, next);
+  return next;
+}
+const whenOf = d => tripDate(d).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+function openYear() {
+  const r = yearRecap(store.done(), store.journal());
+  if (!r) return;
+  openSheet(yearSheet(r, { esc, catName: id => CAT_NAME[id] || id }), 'yr-title');
+  fillPhotos($('#sheet'));
+}
+async function shareYear() {
+  const r = yearRecap(store.done(), store.journal()); if (!r) return;
+  const imgs = [];
+  for (const id of r.photoIds.slice(0, 9)) { const b = await store.getPhoto(id); if (b) try { imgs.push(await createImageBitmap(b)); } catch {} }
+  const blob = await recapBlob(r, imgs, id => CAT_NAME[id] || id);
+  const file = new File([blob], `my-${r.year}-radius.png`, { type: 'image/png' });
+  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: `My ${r.year} with Radius` }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  announce('Picture saved');
+}
+
 // ---------- Been ----------
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 /** The year so far in one card you can share as text. Built on the phone from the places you marked as been. */
@@ -839,7 +880,7 @@ function yearCardHtml(trips) {
   return `<section class="yearcard" aria-label="Your ${y.year}"><p class="eyebrow">Your ${y.year} so far</p>
     <div class="yc-big"><b>${y.count}</b><span>${y.count === 1 ? 'trip' : 'trips'}</span></div>
     <p>Mostly ${esc((CAT_NAME[y.kind] || y.kind).toLowerCase())} (${y.kindN}). Busiest month: ${MONTHS[y.month]}. Farthest: <b>${esc(y.farthest.name)}</b>, ${Math.round(y.farthest.crowKm)} km away. About ${y.km.toLocaleString('en-IN')} km there and back in all.</p>
-    <button class="btn quiet" data-yearshare="${esc(line)}">Share my year</button></section>`;
+    <div class="btnrow"><button class="btn quiet" data-yearopen>Year in review</button><button class="btn quiet" data-yearshare="${esc(line)}">Share as text</button></div></section>`;
 }
 
 function renderBeen() {
@@ -875,6 +916,7 @@ function renderBeen() {
       <div><b>${Math.round(farthest.crowKm)}<small> km</small></b><span>farthest</span></div>
     </div>
     ${yearCardHtml(trips)}
+    ${goalsSection(goalsFor(done), { esc })}
     ${top ? `<p class="lede">You lean towards ${esc(CAT_NAME[top].toLowerCase())}. Your farthest trip was ${esc(farthest.name)}.</p>` : ''}
 
     ${(() => {
@@ -893,13 +935,15 @@ function renderBeen() {
     ${next.length ? `<section><h2 class="sec">Where to next</h2><p class="sec-note">New to you, picked from your trips and this month's weather.</p>
       <div class="picks">${next.map(p => pickHtml(p, reasonFor(p, t))).join('')}</div></section>` : ''}
 
+    ${memoriesSection(Object.entries(store.journal()).filter(([id, j]) => done[id] && (j.photo || j.line || j.rating)).map(([id, j]) => ({ p: done[id].place, j, when: whenOf(done[id]), t: done[id].at })).sort((a, b) => b.t - a.t).slice(0, 12), { esc })}
+
     <section><h2 class="sec">Badges</h2><p class="sec-note">${bs.filter(b => b.earned).length} of ${bs.length} earned</p>${badgeGrid}</section>
 
     <section class="radius-card"><h2 class="sec">Your rings</h2><p class="sec-note">Every place you have been, by direction and distance from here.</p>
       <div class="dial">${dialSvg({ places: trips, band: null, cityName: esc(S.city?.name || ''), doneIds: done, animate: false })}</div></section>
 
     ${Object.entries(byMonth).map(([m, ps]) => `<section><h2 class="sec">${esc(m)}</h2><ul class="list">${ps.map(p => rowHtml(p, saved, done)).join('')}</ul></section>`).join('')}`;
-  observePhotos(v);
+  observePhotos(v); fillPhotos(v);
 }
 
 const liven = p => {
@@ -1397,6 +1441,7 @@ async function openPlace(id) {
       </section>
       <section class="pl-sec pl-mine" id="s-mine" aria-label="Your notes and history"><h3 class="pl-h"><span>Yours</span><small>notes and history</small></h3>
       <div id="pl-off"></div>
+      <div id="pl-jrw"></div>
       <div class="block"><h3><label for="pl-note">Your notes</label></h3><textarea id="pl-note" class="note-box" rows="3" maxlength="2000" placeholder="Parking, who to bring, what to order…" data-noteid="${esc(p.id)}">${esc(store.getNote(p.id))}</textarea><p class="small muted">Saved on this phone and synced if you are signed in.</p></div>
       <div class="cta2">
         <ul class="rowacts">
@@ -1413,7 +1458,7 @@ async function openPlace(id) {
     </div>`, 'place-title');
   S.placeDay = S.placeDay && S.placeDay >= new Date().toISOString().slice(0, 10) ? S.placeDay : S.day;
   S.dayHere = null;
-  navSpy(); S.placeId = p.id; paintOff('place');
+  navSpy(); S.placeId = p.id; paintOff('place'); paintJournal(p.id);
   { const sh = $('#sheet'); sh.classList.add('enter'); clearTimeout(sh._en); sh._en = setTimeout(() => sh.classList.remove('enter'), 1600); }
   requestAnimationFrame(() => paintIntel(p, true));
   hourlyAt(p).then(h => { fillPlaceWeather(p, h); paintIntel(p, false); loadRoute(p); });
@@ -2292,12 +2337,9 @@ function goTo(lat, lng, name, meta = {}) {
 // ---------- settings ----------
 /** What the app has learned you like, drawn from what you save and visit. Nothing leaves the device unless you sync. */
 function tasteCardHtml() {
-  const t = myTaste();
-  if (!t.ready) return `<div class="block"><h3>Your taste</h3><p class="muted small">Save or mark a few places as visited and Radius starts learning what you like.</p></div>`;
-  const top = Object.entries(t.cat).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 4);
-  const name = id => CATEGORIES.find(c => c.id === id)?.name || id;
-  return `<div class="block"><h3>Your taste</h3><ul class="taste">${top.map(([id, v]) => `<li><span>${esc(name(id))}</span><i style="--w:${Math.round(v * 100)}%"></i></li>`).join('')}</ul>
-    <p class="muted small">${t.gemShare > 0.5 ? 'You lean towards lesser-known places.' : 'You lean towards well-known places.'} Based on ${t.n} places you saved, visited or skipped.</p></div>`;
+  const rt = store.ratings(), dn = store.done();
+  const loved = Object.keys(rt).filter(id => rt[id] >= 4 && dn[id] && dn[id].at >= store.tasteSince()).map(id => dn[id].place?.name).filter(Boolean);
+  return tasteCard(myTaste(), loved, store.tasteSince(), { esc, catName: id => CATEGORIES.find(c => c.id === id)?.name || id });
 }
 
 let installEvt = null;
@@ -2499,7 +2541,7 @@ function setViewNow(v) {
   if (v === 'explore') renderExplore();
 }
 
-document.addEventListener('click', e => {
+document.addEventListener('click', async e => {
   const ig = e.target.closest?.('a[data-ig]');
   if (ig && isIPad() && instagramAppUrl(ig.href)) {   // iPad: the web link opens Instagram's app with the hashtag summary hidden, so open the hashtag in the app directly
     e.preventDefault();
@@ -2514,7 +2556,7 @@ document.addEventListener('click', e => {
     if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every drive time' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
     return;
   }
-  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-tlen],[data-tkind],[data-topen],[data-tway],[data-mapmode],[data-gotrips],[data-tsel],[data-multi],[data-from],[data-fromlen],[data-fromway],[data-fromopen],[data-ppl],[data-dayhere],[data-jump],[data-gonow],[data-gohours],[data-weekend],[data-wkopen],[data-smonth],[data-offsave],[data-offdel],[data-live],[data-livego],[data-sharedmake]');
+  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-tlen],[data-tkind],[data-topen],[data-tway],[data-mapmode],[data-gotrips],[data-tsel],[data-multi],[data-from],[data-fromlen],[data-fromway],[data-fromopen],[data-ppl],[data-dayhere],[data-jump],[data-gonow],[data-gohours],[data-weekend],[data-wkopen],[data-smonth],[data-offsave],[data-offdel],[data-live],[data-livego],[data-sharedmake],[data-jrate],[data-jmood],[data-jphotodel],[data-tasteforget],[data-tasterestore],[data-yearopen],[data-yrimg],[data-sheetclose]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
   if (d.tab) return setView(d.tab);
@@ -2571,13 +2613,23 @@ document.addEventListener('click', e => {
   }
   if (d.done) {
     const p = findPlace(d.done); if (!p) return;
+    const before = store.done();
     store.toggleDone(p.id, slim([p])[0]); haptic(18);
     const on = !!store.done()[p.id];
-    announce(on ? `Marked ${p.name} as been` : `Unmarked ${p.name}`);
+    announce((on && milestone(before, store.done())) || (on ? `Marked ${p.name} as been` : `Unmarked ${p.name}`));
+    paintJournal(p.id);
     t.setAttribute('aria-pressed', on); (t.querySelector('.lbl') || t).textContent = on ? 'Been there' : 'Mark as been';
     const dw = document.querySelector('#pl-datewrap'); if (dw) dw.hidden = !on;
     return renderAll();
   }
+  if (d.jrate) { const id = t.dataset.jid, cur = store.journal()[id]?.rating; saveJournal(id, { rating: cur === +d.jrate ? 0 : +d.jrate }); haptic(10); paintJournal(id); return invalidateTaste(); }
+  if (d.jmood) { const id = t.dataset.jid; saveJournal(id, { mood: store.journal()[id]?.mood === d.jmood ? '' : d.jmood }); return paintJournal(id); }
+  if (d.jphotodel) { await store.delPhoto(d.jphotodel); photoUrls.delete(d.jphotodel); saveJournal(d.jphotodel, { photo: false }); return paintJournal(d.jphotodel); }
+  if (d.tasteforget !== undefined) { store.forgetTaste(); announce('Taste forgotten'); return openSettings(); }
+  if (d.tasterestore !== undefined) { store.restoreTaste(); announce('Taste restored'); return openSettings(); }
+  if (d.yearopen !== undefined) return openYear();
+  if (d.yrimg !== undefined) return shareYear();
+  if (d.sheetclose !== undefined) return closeSheet();
   if (d.open) return openPlace(d.open);
   if (d.trip) return tripAct(d);
   if (d.skip) {
@@ -2698,6 +2750,15 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => { if (e.target.dataset.sort) { S.sort = e.target.value; S.shown = 30; renderAll(); } });
 let noteTimer;
+const invalidateTaste = () => { if (S.view === 'discover' || S.view === 'been') renderAll(); };
+document.addEventListener('change', async e => {
+  if (e.target.id !== 'jr-file' || !e.target.files?.[0]) return;
+  const id = e.target.dataset.jid;
+  try { const b = await downscale(e.target.files[0]); await store.putPhoto(id, b); photoUrls.delete(id); saveJournal(id, { photo: true }); paintJournal(id); }
+  catch { announce('That photo could not be added'); }
+});
+let jrTimer;
+document.addEventListener('input', e => { if (e.target.id === 'jr-line') { clearTimeout(jrTimer); const id = e.target.dataset.jid, v = e.target.value; jrTimer = setTimeout(() => saveJournal(id, { line: v }), 500); } });
 document.addEventListener('change', e => { if (e.target.id === 'pl-date') store.setDoneDate(e.target.dataset.doneid, e.target.value); });
 document.addEventListener('input', e => {
   if (e.target.id === 'pl-note') { clearTimeout(noteTimer); const id = e.target.dataset.noteid, v = e.target.value; noteTimer = setTimeout(() => store.setNote(id, v), 500); }
