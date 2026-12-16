@@ -1316,3 +1316,49 @@ input, select, textarea { font-size: max(16px, 1em); } /* iOS zooms into smaller
 /* Directions and Plan a day sit at the end of the sheet, not pinned over the content */
 .sheet .stickybar { position: static; background: none; margin: 18px 0 0; padding: 0 0 calc(16px + var(--safe-b)); }
 .sheet .stickybar .btn { box-shadow: none; }
+
+/* ===== Motion: the place sheet unfolds, bars grow, numbers settle. Only on open, never on a repaint. ===== */
+@keyframes m-rise { from { opacity: 0; transform: translateY(14px); } }
+@keyframes m-pop { 0% { transform: scale(.6); opacity: 0; } 60% { transform: scale(1.12); } 100% { transform: scale(1); opacity: 1; } }
+@keyframes m-wipe { from { clip-path: inset(0 100% 0 0 round 99px); } to { clip-path: inset(0 0 0 0 round 99px); } }
+@keyframes m-bar { from { transform: scaleY(.08); opacity: .3; } }
+@keyframes m-drift { from { transform: scale(1.07); } to { transform: scale(1); } }
+@keyframes m-glow { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--tone, var(--amber)) 50%, transparent); } 100% { box-shadow: 0 0 0 14px transparent; } }
+@keyframes m-save { 0% { transform: scale(1); } 40% { transform: scale(1.28) rotate(-8deg); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: no-preference) {
+  .sheet.enter .hero .media img { animation: m-drift 1.6s cubic-bezier(.2,.7,.2,1) both; }
+  .sheet.enter .hero .ttl > * { animation: m-rise .55s cubic-bezier(.2,.7,.2,1) both; }
+  .sheet.enter .hero .ttl > :nth-child(2) { animation-delay: .06s; }
+  .sheet.enter .hero .ttl > :nth-child(3) { animation-delay: .12s; }
+  .sheet.enter .hero .ttl > :nth-child(4) { animation-delay: .18s; }
+  .sheet.enter .hmeta li { animation: m-rise .5s cubic-bezier(.2,.7,.2,1) both; }
+  .sheet.enter .hmeta li:nth-child(2) { animation-delay: .24s; }
+  .sheet.enter .hmeta li:nth-child(3) { animation-delay: .3s; }
+  .sheet.enter .hact button { animation: m-pop .45s cubic-bezier(.3,1.4,.5,1) .15s both; }
+  .sheet.enter .hact button + button { animation-delay: .22s; }
+  .sheet.enter .pl-nav { animation: m-rise .45s ease .2s both; }
+  .sheet.enter .pl-sec > * { animation: m-rise .6s cubic-bezier(.2,.7,.2,1) both; }
+  .sheet.enter .pl-sec > :nth-child(2) { animation-delay: .06s; }
+  .sheet.enter .pl-sec > :nth-child(3) { animation-delay: .12s; }
+  .sheet.enter .pl-sec > :nth-child(n+4) { animation-delay: .18s; }
+  .sheet.enter #s-when > *, .sheet.enter #s-how > * { animation-delay: .3s; }
+  .sheet.enter .pi-card { animation: m-rise .5s cubic-bezier(.2,.7,.2,1) both; }
+  .sheet.enter .pi-card:nth-child(2) { animation-delay: .08s; }
+  .sheet.enter .pi-card:nth-child(3) { animation-delay: .16s; }
+  .sheet.enter .pi-card:nth-child(n+4) { animation-delay: .24s; }
+  .sheet.enter .pi-day .pi-status { animation: m-pop .55s cubic-bezier(.3,1.4,.5,1) .45s both, m-glow 1.2s ease-out .6s 1 both; }
+  .sheet.enter .pi-bar { animation: m-wipe .9s cubic-bezier(.2,.7,.2,1) .5s both; }
+  .sheet.enter .pi-rain i, .sheet.enter .pi-crowd i { transform-origin: bottom; animation: m-bar .6s cubic-bezier(.2,.7,.2,1) both; }
+  .sheet.enter .pi-rain i:nth-child(3n), .sheet.enter .pi-crowd i:nth-child(3n) { animation-delay: .05s; }
+  .sheet.enter .pi-rain i:nth-child(3n+1), .sheet.enter .pi-crowd i:nth-child(3n+1) { animation-delay: .1s; }
+  .sheet.enter .pi-months i { animation: m-pop .4s ease both; }
+  .sheet.enter .pi-week button i, .sheet.enter [data-placeday] i { transform-origin: bottom; animation: m-bar .6s cubic-bezier(.2,.7,.2,1) .35s both; }
+  .hact button[aria-pressed="true"] svg { animation: m-save .45s cubic-bezier(.3,1.4,.5,1); }
+  .pl-nav button { transition: background-color .25s ease, color .25s ease, border-color .25s ease; }
+  .pi-card, .pi-day, .pl-fold, .rowacts button, .openin-btn { transition: transform .18s ease, border-color .25s ease, background-color .25s ease; }
+  .rowacts button:active, .openin-btn:active, .pi-card:active { transform: scale(.975); }
+  .pl-fold > summary::after, .pi-more summary::after { transition: transform .3s cubic-bezier(.2,.7,.2,1); }
+  .pl-fold[open] > div, .pi-more[open] .pi-grid { animation: m-rise .4s ease both; }
+  .stickybar .btn { transition: transform .15s ease; }
+  .stickybar .btn:active { transform: scale(.97); }
+}

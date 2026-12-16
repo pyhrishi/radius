@@ -1241,6 +1241,7 @@ async function openPlace(id) {
   S.placeDay = S.placeDay && S.placeDay >= new Date().toISOString().slice(0, 10) ? S.placeDay : S.day;
   S.dayHere = null;
   navSpy();
+  { const sh = $('#sheet'); sh.classList.add('enter'); clearTimeout(sh._en); sh._en = setTimeout(() => sh.classList.remove('enter'), 1600); }
   requestAnimationFrame(() => paintIntel(p, true));
   hourlyAt(p).then(h => { fillPlaceWeather(p, h); paintIntel(p, false); loadRoute(p); });
   loadGallery(p);
