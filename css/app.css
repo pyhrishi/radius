@@ -1313,3 +1313,6 @@ input, select, textarea { font-size: max(16px, 1em); } /* iOS zooms into smaller
 .pl-mine .rowacts li:last-child { grid-column: 1 / -1; }
 .pl-mine .rowacts li:last-child button { min-height: 44px; background: none; border: 0; justify-content: center; color: var(--muted); font-weight: 600; font-size: .84rem; }
 .pl-mine .rowacts li:last-child svg { width: 17px; height: 17px; }
+/* Directions and Plan a day sit at the end of the sheet, not pinned over the content */
+.sheet .stickybar { position: static; background: none; margin: 18px 0 0; padding: 0 0 calc(16px + var(--safe-b)); }
+.sheet .stickybar .btn { box-shadow: none; }
