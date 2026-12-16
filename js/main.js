@@ -19,7 +19,10 @@ import { WORLD, REGIONS, flag, fold, localMatches, fromNominatim, usable } from 
 import { placeLink, parsePlaceLink, icsEvent, fuelCost } from './share.js';
 import { placeIntel, NOUN } from './placeintel.js';
 import { goNow, weekendShape, pickTripFor, savedAlerts, seasonCalendar, nextDays } from './ideas.js';
-import { goNowBar, goNowSheet, weekendCard, weekendSheet, alertsCard, seasonSection } from './ideasui.js';
+import * as off from './offline.js';
+import { tripLink, parseTripLink } from './tripshare.js';
+import { liveState } from './live.js';
+import { offlineRow, offlineSettings, liveScreen, sharedTripSheet, goNowBar, goNowSheet, weekendCard, weekendSheet, alertsCard, seasonSection } from './ideasui.js';
 import { piHero, piCards, piDayHere, piDayHereLoading, piWeek } from './placeui.js';
 import { openNow } from './hours.js';
 import { daylightLeft, goldenHour, clock as sunClock } from './sun.js';
@@ -356,7 +359,7 @@ function goodCount(date) {
 }
 /* ---- Go now, weekend planner, saved alerts, seasonal calendar (logic in ideas.js, markup in ideasui.js) ---- */
 const todayIso = () => new Date().toLocaleDateString('en-CA');
-const ixEnv = () => ({ esc, fmt, fmtMins, clock, photo, media, CAT_NAME, DIRWORD, NOUN, wxIcon, card: cardHtml });
+const ixEnv = () => ({ esc, fmt, fmtMins, clock, photo, media, CAT_NAME, DIRWORD, NOUN, wxIcon, card: cardHtml, dayName, fmtBytes: off.fmtBytes });
 function goNowRun() {
   const now = new Date(), iso = todayIso();
   return goNow({ places: S.places, now, hours: S.goHours || 3, wxOf: p => (S.fc ? dayFor(S.fc, p, iso) : null), done: store.done(), skipped: store.skipped(), taste: myTaste() });
@@ -401,6 +404,118 @@ function seasonHtml() {
   return cal.months.some(m => m.count) ? seasonSection(cal, S.seasonMonth, ixEnv()) : '';
 }
 
+/* ---- Offline packs ---- */
+const packs = () => store.getPref('packs') || [];
+const offScope = scope => {
+  if (scope === 'trip') { const tr = S.trip; if (!tr) return null; const ps = tr.stops.map(x => findPlace(x.id)).filter(Boolean);
+    return { id: `t:${tr.anchorId}|${tr.date}`, kind: 'trip', name: `Trip: ${findPlace(tr.anchorId)?.name || 'day out'}`, points: [S.origin, ...ps], placeIds: ps.map(x => x.id), photos: ps.map(x => photo(x, 200)).filter(Boolean) }; }
+  const p = findPlace(S.placeId); if (!p) return null;
+  return { id: `p:${p.id}`, kind: 'place', name: p.name, points: [p], padKm: 6, placeIds: [p.id], photos: [photo(p, 1000)].filter(Boolean) };
+};
+function paintOff(scope) {
+  const el = $(scope === 'trip' ? '#tr-off' : '#pl-off'); if (!el) return;
+  const sc = offScope(scope); if (!sc) { el.innerHTML = ''; return; }
+  const have = packs().find(x => x.id === sc.id), est = off.makePack(sc);
+  const busy = S.offBusy?.id === sc.id ? S.offBusy : null;
+  el.innerHTML = offlineRow(busy ? { state: 'busy', done: busy.done, total: busy.total } : have ? { state: 'saved', id: have.id, size: off.fmtBytes(have.bytes) } : { state: 'none', size: off.fmtBytes(est.bytes) }, ixEnv(), scope);
+}
+async function saveOffline(scope) {
+  const sc = offScope(scope); if (!sc || S.offBusy) return;
+  if (!off.supported()) return announce('Offline storage is not available in this browser');
+  const pack = off.makePack(sc); S.offBusy = { id: pack.id, done: 0, total: pack.tiles + pack.photos.length }; paintOff(scope);
+  try {
+    const got = await off.download(pack, { onProgress: (d, t) => { S.offBusy = { id: pack.id, done: d, total: t }; if (d % 6 === 0 || d === t) paintOff(scope); } });
+    if (!got) throw new Error('nothing saved');
+    store.setPref('packs', [pack, ...packs().filter(x => x.id !== pack.id)].slice(0, 12)); announce('Saved for offline');
+  } catch (e) { announce('Could not save for offline. Check your connection.'); }
+  S.offBusy = null; paintOff(scope);
+}
+async function removePack(id) {
+  const all = packs(), pk = all.find(x => x.id === id); if (!pk) return;
+  await off.remove(off.exclusiveUrls(pk, all.filter(x => x.id !== id)));
+  store.setPref('packs', all.filter(x => x.id !== id)); announce('Removed from offline'); paintOff('place'); paintOff('trip');
+  if (!$('#sheet').hidden && $('#set-title')) openSettings();
+}
+
+/* ---- Trip links and shared trips ---- */
+function tripLinkNow() {
+  const { stops, tl } = tripModel(), tr = S.trip;
+  const day = stops.map((s, i) => ({ name: s.place.name, lat: s.place.lat, lng: s.place.lng, primary: s.place.primary, stay: s.stay, wikidata: s.place.wikidata, t: tl.steps.find(x => x.kind === 'stop' && x.index === i)?.t }));
+  return tripLink({ from: { lat: S.origin.lat, lng: S.origin.lng, label: S.mode === 'gps' ? '' : (S.placeName || S.label.replace(/^(Near|Around) /, '')) }, date: tr.date, leave: tl.leave, back: tl.back, days: [day] });
+}
+function sharedStop(x) {
+  const cand = mergeCandidates([{ src: 'wikidata', srcId: x.wikidata || x.name, name: x.name, lat: x.lat, lng: x.lng, types: [], desc: '', wikidata: x.wikidata || undefined, sitelinks: 0 }])[0];
+  const p = prepareFar(cand, S.origin || { lat: x.lat, lng: x.lng }); if (x.primary) p.primary = x.primary;
+  const lp = liven(p); S.extra.set(lp.id, lp); return lp;
+}
+function openSharedTrip(t) {
+  S.sharedTrip = t;
+  openSheet(sharedTripSheet(t, { esc, fmt, clock, dayName }), 'st-t');
+}
+function makeSharedMine() {
+  const t = S.sharedTrip; if (!t) return;
+  if (!S.origin) return announce('Set your start point first, then open the link again.');
+  const days = t.days.filter(d => d.length).map(d => d.map(x => ({ id: sharedStop(x).id, stay: x.stay })));
+  const today = todayIso(), date = t.date && t.date >= today ? t.date : (S.day || today);
+  if (days.length === 1) return openPlan(days[0][0].id, date, null, days[0]);
+  const byDay = days.map(d => d.map(s => ({ ...s, place: findPlace(s.id) })));
+  openMulti({ date, name: 'Shared trip', anchor: byDay[0][0].place, oneWay: false, saved: false, days: byDay.map(stops => ({ stops })) });
+}
+
+/* ---- Live trip mode ---- */
+const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60; };
+function startLive() {
+  const { tl } = tripModel(), tr = S.trip; if (!tl || !S.origin) return;
+  const plan = { date: tr.date, home: { lat: S.origin.lat, lng: S.origin.lng }, homeBy: tl.back,
+    stops: tl.steps.filter(x => x.kind === 'stop').map(x => ({ id: x.place.id, name: x.place.name, lat: x.place.lat, lng: x.place.lng, arrive: x.t, stay: x.stay })) };
+  S.live = { plan, run: { idx: 0, arrivedAt: null, skipped: [] }, pos: null };
+  store.setPref('live', { plan, run: S.live.run, day: todayIso() });
+  closeSheet(); mountLive();
+}
+function resumeLive() {
+  const saved = store.getPref('live'); if (!saved || saved.day !== todayIso()) { store.setPref('live', null); return; }
+  S.live = { plan: saved.plan, run: saved.run, pos: null }; mountLive();
+}
+function mountLive() {
+  let el = $('#livetrip');
+  if (!el) { el = document.createElement('div'); el.id = 'livetrip'; el.className = 'livetrip'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Live trip'); document.body.append(el); }
+  $('#app').inert = true;
+  if (navigator.geolocation) S.live.watch = navigator.geolocation.watchPosition(p => { S.live.pos = { lat: p.coords.latitude, lng: p.coords.longitude, speed: p.coords.speed }; paintLive(); }, () => { S.live.pos = null; paintLive(); }, { enableHighAccuracy: true, maximumAge: 8000, timeout: 20000 });
+  try { navigator.wakeLock?.request('screen').then(w => { S.live.wake = w; }).catch(() => {}); } catch {}
+  clearInterval(S.live.tick); S.live.tick = setInterval(paintLive, 20000);
+  paintLive();
+}
+function paintLive() {
+  const L = S.live, el = $('#livetrip'); if (!L || !el) return;
+  const now = nowMin(); let ls = liveState(L.plan, L.run, L.pos, now);
+  if (ls.phase === 'there' && L.run.arrivedAt == null) { L.run.arrivedAt = now; ls = liveState(L.plan, L.run, L.pos, now); haptic?.(20); }
+  if (ls.phase === 'there' && ls.toLeave <= 0 && L.nudged !== ls.next.id) { L.nudged = ls.next.id; haptic?.([30, 60, 30]); }
+  store.setPref('live', { plan: L.plan, run: L.run, day: todayIso() });
+  el.innerHTML = liveScreen(ls, L.plan, L.run, { esc, fmt, clock, today: todayIso(), dayName });
+  L.last = ls;
+}
+function liveAct(a) {
+  const L = S.live; if (!L) return;
+  const now = nowMin(), ls = L.last;
+  if (a === 'here') L.run.arrivedAt = now;
+  else if (a === 'next' && ls?.next) { L.run.idx = ls.next.i + 1; L.run.arrivedAt = null; }
+  else if (a === 'skip' && ls?.next) { L.run.skipped.push(ls.next.id); L.run.idx = ls.next.i + 1; L.run.arrivedAt = null; }
+  else if (a === 'end') return endLive();
+  paintLive();
+}
+function endLive() {
+  const L = S.live; if (!L) return;
+  const sk = new Set(L.run.skipped), went = L.plan.stops.filter((x, i) => i < L.run.idx && !sk.has(x.id)), fresh = went.filter(x => !store.done()[x.id]);
+  if (went.length && (L.last?.phase === 'headhome' || L.last?.phase === 'home')) {
+    for (const x of fresh) { const p = findPlace(x.id); if (p) { store.toggleDone(x.id, slim([p])[0]); store.setDoneDate(x.id, todayIso()); } }
+    if (fresh.length) announce(`Marked ${fresh.length} ${fresh.length === 1 ? 'place' : 'places'} as been`);
+  }
+  if (L.watch != null) navigator.geolocation?.clearWatch(L.watch);
+  clearInterval(L.tick); try { L.wake?.release(); } catch {}
+  S.live = null; store.setPref('live', null); $('#livetrip')?.remove(); $('#app').inert = false; renderAll();
+}
+const liveBanner = () => { const l = store.getPref('live'); return l && l.day === todayIso() && !S.live ? `<button class="ix-live" data-live="resume"><span class="pulse"></span><span><b>Trip in progress</b><small>${esc(l.plan.stops[Math.min(l.run.idx, l.plan.stops.length - 1)]?.name || '')} is next. Tap to resume.</small></span></button>` : ''; };
+
 function renderDiscover() {
   const v = $('#view-discover');
   const keepScroll = v.scrollTop;
@@ -442,6 +557,7 @@ function renderDiscover() {
     : S.skyState === 'loading' ? `<div class="wkstrip" aria-hidden="true">${S.days.map(() => '<div class="wkpill"><span class="skel skel-icon" style="width:30px;height:30px"></span><span style="flex:1"><span class="skel skel-line w60"></span><span class="skel skel-line w80"></span></span></div>').join('')}</div>`
     : S.skyState === 'error' ? `<div class="inline-error slim"><p>Forecast unavailable, so picks ignore the weather.</p><button class="chip small" data-act="retrysky">Retry</button></div>` : ''}
 
+  ${liveBanner()}
   ${S.mode === 'gps' && S.places.length ? goNowBar() : ''}
   ${alertsCard(alertsNow(), ixEnv(), 2)}
   ${S.mode === 'gps' && S.fc ? weekendCard(weekendDays(), ixEnv()) : ''}
@@ -852,7 +968,7 @@ function addBaseMap(map, { maxZoom = 18, onLoad } = {}) {
   map.setMaxZoom(maxZoom);
   if (!map._loaded) { map.once('load', () => addBaseMap(map, { maxZoom, onLoad })); return null; } // MapLibre needs a centre first
   const raster = () => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, className: 'osm-tiles', attribution: OSM_ATTR }).addTo(map);
-  if (!(window.maplibregl && L.maplibreGL && hasWebGL())) {
+  if (!navigator.onLine || !(window.maplibregl && L.maplibreGL && hasWebGL())) {
     const r = raster(); r.on('load', () => onLoad?.()); return r;
   }
   let layer = L.maplibreGL({ style: OFM_STYLE, attribution: OFM_ATTR }).addTo(map), shown = false, fell = false;
@@ -1280,6 +1396,7 @@ async function openPlace(id) {
 
       </section>
       <section class="pl-sec pl-mine" id="s-mine" aria-label="Your notes and history"><h3 class="pl-h"><span>Yours</span><small>notes and history</small></h3>
+      <div id="pl-off"></div>
       <div class="block"><h3><label for="pl-note">Your notes</label></h3><textarea id="pl-note" class="note-box" rows="3" maxlength="2000" placeholder="Parking, who to bring, what to order…" data-noteid="${esc(p.id)}">${esc(store.getNote(p.id))}</textarea><p class="small muted">Saved on this phone and synced if you are signed in.</p></div>
       <div class="cta2">
         <ul class="rowacts">
@@ -1296,7 +1413,7 @@ async function openPlace(id) {
     </div>`, 'place-title');
   S.placeDay = S.placeDay && S.placeDay >= new Date().toISOString().slice(0, 10) ? S.placeDay : S.day;
   S.dayHere = null;
-  navSpy();
+  navSpy(); S.placeId = p.id; paintOff('place');
   { const sh = $('#sheet'); sh.classList.add('enter'); clearTimeout(sh._en); sh._en = setTimeout(() => sh.classList.remove('enter'), 1600); }
   requestAnimationFrame(() => paintIntel(p, true));
   hourlyAt(p).then(h => { fillPlaceWeather(p, h); paintIntel(p, false); loadRoute(p); });
@@ -1978,8 +2095,10 @@ function renderTrip() {
     <h3 class="trip-h">What to carry</h3>
     <ul class="carry">${carry.map(c => `<li>${esc(c)}</li>`).join('')}</ul>
 
+    <div id="tr-off"></div>
     <div class="cta">
       <a class="btn wide" target="_blank" rel="noopener" href="${esc(mapsRoute(S.origin, stops.map(s => s.place)))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8z"/></svg>Open the route in Google Maps</a>
+      <button class="btn" data-livego="1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></svg>Start trip</button>
       <button class="btn quiet" data-trip="share"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7"/></svg>Send the plan</button>
       <button class="btn quiet" data-trip="save" aria-pressed="${tr.saved}">${tr.saved ? 'Trip saved' : 'Save this trip'}</button>
     </div>
@@ -1988,6 +2107,7 @@ function renderTrip() {
   $('#sheet').scrollTop = scrollY;
   S.tripLast = tl;
   drawTripMap(stops, tr.legsFor === legsKey(stops) ? tr.legs : null);
+  paintOff('trip');
 }
 
 /** Re-sequence the day so the stops are visited in the quickest order that also suits the hour of the day. Skipped while the person has fixed the order by hand. */
@@ -2030,7 +2150,7 @@ function tripAct(d) {
       const r = tr.locked ? null : resequence(tr, `Added ${p.name}`), at = tr.stops.findIndex(x => x.id === d.id) + 1;
       announce(`Added ${p.name} as stop ${at}, +${fmt(Math.round(ins.delta))} on the day.${sameWay(r)}`, false); return done();
     }
-    case 'share': { const tl = S.tripLast; return share('Day out', planText(tl, dayName(tr.date)), mapsRoute(S.origin, st.map(s => findPlace(s.id)).filter(Boolean))); }
+    case 'share': { const tl = S.tripLast, route = mapsRoute(S.origin, st.map(s => findPlace(s.id)).filter(Boolean)); return share('Day out', `${planText(tl, dayName(tr.date))}\n\nRoute: ${route}\nOpen it in Radius:`, tripLinkNow()); }
     case 'save': {
       const a = findPlace(tr.anchorId);
       store.saveTrip({ key: `${tr.anchorId}|${tr.date}`, title: `A day at ${a.name}`, date: tr.date, start: tr.start, anchorId: tr.anchorId, at: Date.now(),
@@ -2195,6 +2315,7 @@ function openSettings() {
     <div class="field"><span>Distances</span>${seg('unit', 'Distances', [['km', 'Kilometres'], ['mi', 'Miles']], S.unit)}</div>
     <div class="field"><span>Hidden gems filter</span>${seg('strict', 'Hidden gems', [['off', 'Lesser known'], ['on', 'Truly hidden']], store.getPref('strictGems') ? 'on' : 'off')}</div>
     ${tasteCardHtml()}
+    ${offlineSettings(packs(), ixEnv())}
     <div class="block" style="margin-top:18px"><h3>Kinds of place to show</h3><p class="muted small">Switch off the kinds you never want to see. They disappear from the list, picks and map.</p>
       <div class="kinds" role="group" aria-label="Kinds of place">${CATEGORIES.map(c => `<button class="chip small" data-hidecat="${c.id}" aria-pressed="${!hiddenKinds().has(c.id)}">${catIcon(c.id, 18)}${esc(c.name)}</button>`).join('')}</div></div>
     <div class="block" style="margin-top:18px"><h3>Refresh</h3>
@@ -2393,7 +2514,7 @@ document.addEventListener('click', e => {
     if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every drive time' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
     return;
   }
-  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-tlen],[data-tkind],[data-topen],[data-tway],[data-mapmode],[data-gotrips],[data-tsel],[data-multi],[data-from],[data-fromlen],[data-fromway],[data-fromopen],[data-ppl],[data-dayhere],[data-jump],[data-gonow],[data-gohours],[data-weekend],[data-wkopen],[data-smonth]');
+  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-tlen],[data-tkind],[data-topen],[data-tway],[data-mapmode],[data-gotrips],[data-tsel],[data-multi],[data-from],[data-fromlen],[data-fromway],[data-fromopen],[data-ppl],[data-dayhere],[data-jump],[data-gonow],[data-gohours],[data-weekend],[data-wkopen],[data-smonth],[data-offsave],[data-offdel],[data-live],[data-livego],[data-sharedmake]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
   if (d.tab) return setView(d.tab);
@@ -2468,6 +2589,11 @@ document.addEventListener('click', e => {
   }
   if (d.deltrip) { store.deleteTrip(d.deltrip); renderAll(); return announce('Trip deleted'); }
   if (d.layer) { S.mapLayer = S.mapLayer === d.layer ? null : d.layer; S.mapSel = null; S.mapSpot = null; return renderMap(); }
+  if (d.offsave) return saveOffline(d.offsave);
+  if (d.offdel) return removePack(d.offdel);
+  if (d.live) return d.live === 'resume' ? resumeLive() : liveAct(d.live);
+  if (d.livego) return startLive();
+  if (d.sharedmake) return makeSharedMine();
   if (d.gonow) return openGoNow();
   if (d.gohours) { S.goHours = +d.gohours; const out = $('#gn-out'), r = goNowRun(); if (out) { out.innerHTML = goNowSheet(r, S.goHours, ixEnv()).split('<div id="gn-out" class="ix-list">')[1].replace(/<\/div><\/div>$/, ''); observePhotos(out); } document.querySelectorAll('#sheet [data-gohours]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.gohours === S.goHours))); return; }
   if (d.weekend) return openWeekend();
@@ -2614,6 +2740,7 @@ matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => {
 
 // A shared link opens its place once the app is ready: the place travels in the link, so it works even if this scan never found it.
 function openSharedLink() {
+  const st = parseTripLink(location.hash); if (st) { history.replaceState(null, '', location.pathname); return openSharedTrip(st); }
   const sp = parsePlaceLink(location.hash); if (!sp) return;
   history.replaceState(null, '', location.pathname);
   const cand = mergeCandidates([{ src: 'wikidata', srcId: sp.wikidata || sp.name, name: sp.name, lat: sp.lat, lng: sp.lng, types: [], desc: '', wikidata: sp.wikidata || undefined, sitelinks: 0 }])[0];

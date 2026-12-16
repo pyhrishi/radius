@@ -89,3 +89,56 @@ export function seasonSection(cal, sel, e) {
     <div class="ix-months" role="group" aria-label="Month">${cal.months.map(x => `<button data-smonth="${x.m}" aria-pressed="${x.m === sel}" class="${x.m === now ? 'now' : ''}" style="--h:${Math.min(100, Math.round(x.peaks / Math.max(1, ...cal.months.map(y => y.peaks)) * 100))}%"><i></i><span>${MONTHS[x.m]}</span></button>`).join('')}</div>
     <div class="shelf">${m.items.map(p => e.card(p)).join('')}</div></section>`;
 }
+
+/* ---------- offline packs ---------- */
+/** The row in a place or trip sheet. st: { state: 'none'|'busy'|'saved', est, done, total, at } */
+export function offlineRow(st, e, scope = 'place') {
+  const icon = '<path d="M12 3v12M7 10l5 5 5-5M5 20h14"/>';
+  if (st.state === 'busy') return `<div class="ix-off busy" role="status"><span class="ix-off-i">${ico(icon, 20)}</span><span class="ix-off-t"><b>Saving for offline</b><small>${st.done} of ${st.total} map tiles</small></span><i class="ix-off-bar"><u style="width:${Math.round(st.done / Math.max(1, st.total) * 100)}%"></u></i></div>`;
+  if (st.state === 'saved') return `<div class="ix-off saved"><span class="ix-off-i">${ico('<path d="M5 12l5 5 9-10"/>', 20)}</span><span class="ix-off-t"><b>Available offline</b><small>Map and photo kept on this phone, about ${e.esc(st.size)}</small></span><button class="chip small" data-offdel="${e.esc(st.id)}">Remove</button></div>`;
+  return `<button class="ix-off" data-offsave="${scope}"><span class="ix-off-i">${ico(icon, 20)}</span><span class="ix-off-t"><b>Save for offline</b><small>Map and photo for patchy signal, about ${e.esc(st.size)}</small></span></button>`;
+}
+export function offlineSettings(packs, e) {
+  if (!packs.length) return `<div class="block"><h3>Offline packs</h3><p class="muted small">Save a place or a trip for offline from its page. Its map and photo stay on this phone for signal-free drives.</p></div>`;
+  return `<div class="block"><h3>Offline packs</h3><ul class="ix-packs">${packs.map(p => `<li><span><b>${e.esc(p.name)}</b><small>${p.kind === 'trip' ? 'Trip' : 'Place'}, about ${e.esc(e.fmtBytes(p.bytes))}</small></span><button class="chip small" data-offdel="${e.esc(p.id)}">Remove</button></li>`).join('')}</ul></div>`;
+}
+
+/* ---------- live trip ---------- */
+const m2 = m => (m >= 0 ? `${m}` : `${-m}`);
+export function liveScreen(ls, plan, run, e) {
+  const total = plan.stops.length, sk = new Set(run.skipped || []);
+  const dots = plan.stops.map((s, i) => `<i class="${sk.has(s.id) ? 'skip' : i < run.idx ? 'done' : i === run.idx ? 'now' : ''}" title="${e.esc(s.name)}"></i>`).join('');
+  const head = `<header class="lv-h"><div><small>Live trip</small><b>${Math.min(run.idx + 1, total)} of ${total} stops</b></div><button class="chip small" data-live="end">End trip</button></header><div class="lv-dots" aria-hidden="true">${dots}</div>`;
+  let main = '';
+  const pill = b => (Math.abs(b) <= 5 ? '<span class="lv-pill ok">On time</span>' : b > 0 ? `<span class="lv-pill late">${b} min behind</span>` : `<span class="lv-pill early">${m2(b)} min ahead</span>`);
+  if (ls.phase === 'headhome' || ls.phase === 'home') {
+    main = `<div class="lv-card"><small>${ls.phase === 'home' ? 'You are home' : 'All stops done'}</small><h2>${ls.phase === 'home' ? 'Welcome back' : 'Head home'}</h2>
+      ${ls.distKm != null && ls.phase !== 'home' ? `<p class="lv-big">${Math.round(ls.distKm * 1.3)} km<span>${e.fmt(ls.etaMin)}</span></p>` : ''}</div>`;
+  } else if (ls.phase === 'there') {
+    const stayLeft = ls.toLeave;
+    main = `<div class="lv-card there"><small>You are at</small><h2>${e.esc(ls.next.name)}</h2>
+      <p class="lv-big">${stayLeft > 0 ? `${e.fmt(stayLeft)}<span>left, leave by ${e.clock(ls.leaveBy)}</span>` : `Time to go<span>planned leave was ${e.clock(ls.leaveBy)}</span>`}</p>${pill(ls.behind)}</div>`;
+  } else {
+    main = `<div class="lv-card"><small>Next stop</small><h2>${e.esc(ls.next.name)}</h2>
+      ${ls.distKm != null ? `<p class="lv-big">${Math.round(ls.distKm * 1.3 * 10) / 10} km<span>${e.fmt(ls.etaMin)} at this pace</span></p>` : '<p class="lv-big">Finding you<span>allow location to see the distance</span></p>'}
+      <p class="muted small">Planned arrival ${e.clock(ls.next.arrive)}</p>${ls.distKm != null ? pill(ls.behind) : ''}</div>`;
+  }
+  const off = plan.date && e.today && plan.date !== e.today ? `<p class="lv-tip">${ico('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', 18)}This plan is for ${e.esc(e.dayName(plan.date))}, so the timings will look off today.</p>` : '';
+  const tip = off || (ls.tip ? `<p class="lv-tip">${ico('<path d="M12 8v5M12 16.5v.5"/><circle cx="12" cy="12" r="9"/>', 18)}${e.esc(ls.tip)}</p>` : '');
+  const home = ls.homeEta != null && plan.homeBy != null ? `<p class="lv-home">Home by about <b>${e.clock(ls.homeEta)}</b> <span>(plan ${e.clock(plan.homeBy)})</span></p>` : '';
+  const acts = ls.next
+    ? `<div class="lv-acts"><a class="btn" href="https://www.google.com/maps/dir/?api=1&destination=${ls.next.lat},${ls.next.lng}" target="_blank" rel="noopener">${ico(ICON.go, 18)}Directions</a>
+       ${ls.phase === 'there' ? '<button class="btn quiet" data-live="next">Done here, next stop</button>' : '<button class="btn quiet" data-live="here">I am here</button>'}
+       <button class="btn quiet" data-live="skip">Skip this stop</button></div>`
+    : `<div class="lv-acts"><a class="btn" href="https://www.google.com/maps/dir/?api=1&destination=${plan.home.lat},${plan.home.lng}" target="_blank" rel="noopener">${ico(ICON.go, 18)}Directions home</a><button class="btn quiet" data-live="end">Finish trip</button></div>`;
+  return `${head}${main}${tip}${home}${acts}`;
+}
+
+/* ---------- a trip someone sent you ---------- */
+export function sharedTripSheet(t, e) {
+  return `<div class="pad"><h2 class="sheet-title" id="st-t">A trip shared with you</h2>
+    <p class="sec-note">${t.from?.label ? `Planned from ${e.esc(t.from.label)}` : 'A planned trip'}${t.date ? ` for ${e.esc(e.dayName(t.date))}` : ''}. Open it in your own start point and Radius re-times it for you.</p>
+    ${t.days.map((d, i) => `<article class="ix-day"><header><b>${t.days.length > 1 ? `Day ${i + 1}` : 'The plan'}</b><span class="ix-mode">${d.length} ${d.length === 1 ? 'stop' : 'stops'}</span></header>
+      <ol class="ix-stops">${d.map(s => `<li><div class="ix-stopline"><span class="ix-dot" style="background:var(--c-${e.esc(s.primary)}, var(--amber))"></span><b>${e.esc(s.name)}</b><small>${s.t ? `${e.clock(s.t)} · ` : ''}${e.fmt(s.stay)}</small></div></li>`).join('')}</ol></article>`).join('')}
+    <div class="ix-act"><button class="btn" data-sharedmake="1">Make it my plan</button></div></div>`;
+}
