@@ -135,3 +135,20 @@ test('scan: places from a box appear as soon as that box answers, not when the w
   await overpassBox('47,1,50,4', 0, async (_u, init) => json({ elements: [{ id: 1 }] }), [], 0, { onBox: (d, els) => seen.push([d, els.length]) });
   assert.deepEqual(seen, [[0, 1]]);
 });
+
+import { fetchT } from '../js/area.js';
+
+test('fetchT: a server that answers headers then stalls the body is cut off at the limit', { timeout: 5000 }, async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = (_u, init) => Promise.resolve({ ok: true, json: () => new Promise((_, rej) => init.signal.addEventListener('abort', () => rej(new Error('aborted')))) });
+  try {
+    const res = await fetchT('http://x', {}, 100);
+    await assert.rejects(res.json(), /aborted/);
+  } finally { globalThis.fetch = real; }
+});
+
+test('scan: if every server hangs it still ends at 100% once the hard cap passes', { timeout: 20000 }, async () => {
+  const ups = await run(() => new Promise(() => {}), { hardCapMs: 800, osmBudgetMs: 100, retryBudgetMs: 100, retrySleepMs: 10 });
+  const last = ups.at(-1);
+  assert.equal(last.phase, 'done'); assert.equal(last.pct, 1);
+});

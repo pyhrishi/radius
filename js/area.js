@@ -43,7 +43,11 @@ export function prepareFar(merged, origin) {
 /** fetch with a time limit, so one slow server can't stall the scan */
 export function fetchT(url, init = {}, ms = 30000) {
   const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
-  return fetch(url, { ...init, signal: ac.signal }).finally(() => clearTimeout(t));
+  // The limit also covers reading the body: a server that answers the headers and then stalls must not hang the scan.
+  return fetch(url, { ...init, signal: ac.signal }).then(res => {
+    for (const m of ['json', 'text']) { const f = res[m]?.bind(res); if (f) res[m] = () => f().finally(() => clearTimeout(t)); }
+    return res;
+  }, e => { clearTimeout(t); throw e; });
 }
 
 function bbox(cell) {
@@ -185,9 +189,9 @@ export async function buildAreaLive(origin, opt) {
   const inner = BAND.minKmFromUser > 0 ? Math.max(5, BAND.minKmFromUser - 5) : 0;
   const cells = annulusCells(origin, inner, BAND.maxCrowKm, 150).sort((a, b) => a.ring - b.ring);
   const total = cells.length + 2;
-  let lastEmit = 0;
+  let lastEmit = 0, finished = false;
   const emit = phase => {
-    if (opt.signal?.aborted) return [];
+    if (opt.signal?.aborted || (finished && phase !== 'done')) return [];
     lastEmit = Date.now();
     const { places, dropped } = finish(mergeCandidates(cand), origin, city, text);
     opt.onUpdate({ phase, done: phase === 'done' ? total : (cityDone ? 1 : 0) + (wdDone ? 1 : 0) + (wdDone ? 0 : wdAsked / 5) + Math.min(osmFrac, cells.length), total, places, city, dropped, errors, gaps: phase === 'done' ? osmGaps : 0, key: areaKey(origin), origin,
@@ -226,7 +230,7 @@ export async function buildAreaLive(origin, opt) {
   });
 
   // OpenStreetMap: two sections at a time, nearest ring first
-  let next = 0;
+  let next = 0, halted = false;
   const missing = [];
   // Once a box is found too heavy, later boxes start already split that far (at most two levels), so a dense city
   // does not pay the wait for a failed big query again and again.
@@ -239,7 +243,7 @@ export async function buildAreaLive(origin, opt) {
   const onBox = (d, els) => { addEls(els); osmFrac += 4 ** -d; if (Date.now() - lastEmit > 2500) emit('osm'); };
   // Three workers, one preferred server each, so the servers' per-client limits are not shared.
   const worker = async mirror => {
-    while (next < cells.length && !opt.signal?.aborted) {
+    while (next < cells.length && !halted && !opt.signal?.aborted) {
       const cell = cells[next++];
       try {
         for (const bb of presplit(bbox(cell), startDepth)) await overpassBox(bb, startDepth, fetchT, missing, 120, { mirror, onHeavy, onBox, deadline });
@@ -249,7 +253,12 @@ export async function buildAreaLive(origin, opt) {
       if (osmDone >= cells.length || Date.now() - lastEmit > 2500) emit('osm');
     }
   };
-  await Promise.all([cityTask, townTask, tileTask, wdTask, worker(0), worker(1), worker(2)]);
+  // Nothing may stop the scan from finishing: each task is isolated, and a hard cap ends the wait for stragglers
+  // so the person always gets a final result at 100% with whatever was found.
+  const safe = p => Promise.resolve(p).catch(e => { errors.push(String(e?.message || e)); });
+  const all = Promise.all([cityTask, townTask, tileTask, wdTask, worker(0), worker(1), worker(2)].map(safe)).then(() => false);
+  const hardCap = new Promise(r => setTimeout(() => r(true), opt.hardCapMs ?? 330000));
+  if (await Promise.race([all, hardCap])) { halted = true; errors.push('The scan hit its time limit; showing what was found'); }
   // Second chance for every small box that did not answer: three at a time, one per server, for at most a minute.
   let gaps = missing.splice(0).slice(0, 60);
   const retryEnd = Date.now() + (opt.retryBudgetMs ?? 60000);
@@ -258,7 +267,7 @@ export async function buildAreaLive(origin, opt) {
     retrying = gaps.length; emit('osm');
     const again = []; let k = 0;
     const retryWorker = async mirror => {
-      while (k < gaps.length && !opt.signal?.aborted) {
+      while (k < gaps.length && !halted && !opt.signal?.aborted) {
         const bb = gaps[k++];
         if (Date.now() > retryEnd) { again.push(bb); continue; }
         const onBox = (_d, els) => { addEls(els); if (Date.now() - lastEmit > 2500) emit('osm'); };
@@ -270,5 +279,6 @@ export async function buildAreaLive(origin, opt) {
   }
   retrying = 0; osmGaps = gaps.length;
   if (osmGaps) errors.push(`OpenStreetMap: ${osmGaps} small areas did not answer`);
+  finished = true;
   return emit('done');
 }
