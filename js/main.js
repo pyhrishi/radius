@@ -126,7 +126,7 @@ async function reverseName(o) {
 function setWhere(label, sub) { S.label = label; S.sub = sub; renderWhere(); }
 function renderWhere() {
   $('#whereLabel').textContent = S.label;
-  $('#whereSub').textContent = S.scanLine || S.sub || 'Everything within 300 km · tap to change';
+  $('#whereSub').textContent = (S.scanLine && ['discover', 'map'].includes(S.view) ? S.scanLine : '') || S.sub || 'Within 300 km · tap to change';
 }
 
 async function setOrigin(o, label) {
@@ -1407,6 +1407,11 @@ async function openPlace(id) {
         </ul></div>
     </div>
     <div class="pad">
+      <div class="pl-act" role="group" aria-label="Go or mark">
+        <a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8z"/></svg>Directions</a>
+        <button class="btn quiet" data-done="${esc(p.id)}" aria-pressed="${done}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg><span class="lbl">${done ? 'Been there' : 'Mark as been'}</span></button>
+      </div>
+      ${rankWhy(p) ? `<p class="pl-why">${esc(rankWhy(p))}</p>` : ''}
       <nav class="pl-nav" aria-label="Sections"><button data-jump="s-place">Place</button><button data-jump="s-when">When</button><button data-jump="s-how">Plan</button><button data-jump="s-near">Nearby</button><button data-jump="s-mine">Yours</button></nav>
       <div id="pl-intel" data-id="${esc(p.id)}" hidden></div>
       <section class="pl-sec" id="s-place" aria-labelledby="s-place-h"><h3 class="pl-h" id="s-place-h"><span>The place</span><small>what it is like</small></h3>
@@ -1423,7 +1428,6 @@ async function openPlace(id) {
       </details>
       ${p.aliases?.length ? `<p class="small muted" style="margin:12px 0 0">Also called ${p.aliases.slice(0, 3).map(esc).join(', ')}</p>` : ''}
 
-      ${rankWhy(p) ? `<p class="small muted rankwhy">${esc(rankWhy(p))}</p>` : ''}
       </section>
       <section class="pl-sec pl-tools" id="s-tools" aria-label="Open elsewhere and your own notes"><h3 class="pl-h"><span>Open elsewhere</span><small>maps, videos, photos</small></h3>
       <div class="openin" role="group" aria-label="Explore this place">
@@ -2569,6 +2573,7 @@ function goTab(t) {
 const yoursSeg = on => `<div class="yoursseg" role="group" aria-label="Your places">${['saved', 'been'].map(k => `<button data-tab="${k}" aria-pressed="${on === k}">${k === 'saved' ? 'Saved' : 'Been there'}</button>`).join('')}</div>`;
 function setViewNow(v) {
   S.view = v; if (v === 'saved' || v === 'been') S.yours = v;
+  document.body.dataset.view = v; renderWhere();
   paintTabs();
   document.querySelectorAll('.view').forEach(x => { x.hidden = x.dataset.view !== v; });
   { const cur = document.querySelector(`.view[data-view="${v}"]`); if (cur && !reduced()) { cur.classList.remove('v-enter'); void cur.offsetWidth; cur.classList.add('v-enter'); clearTimeout(cur._ve); cur._ve = setTimeout(() => cur.classList.remove('v-enter'), 1300); } }
