@@ -112,13 +112,17 @@ export function seasonFit(place, climate) {
   return { fit: norm, best: norm.map((f, m) => (f >= 0.8 ? m + 1 : 0)).filter(Boolean), isFall, rain: c.rain, tmax: c.tmax };
 }
 
+/** Whether the forecast has told us this place's real UTC offset. */
+export const placeClockKnown = (fc, place) => Number.isFinite(fc?.tz?.get(fc.cellOf(place)));
 /**
  * The wall-clock time at a place, as a Date whose local getters read that time (so it works anywhere, not just where the
- * phone is). Falls back to the phone's own clock when the place's UTC offset is not known yet.
+ * phone is). Without the real UTC offset it estimates from longitude, which beats using the phone's own clock for a far place.
  */
 export function placeClock(fc, place, now = new Date()) {
-  const off = fc?.tz?.get(fc.cellOf(place));
-  if (!Number.isFinite(off)) return now;
-  const t = new Date(now.getTime() + off * 1000 + now.getTimezoneOffset() * 60000);
-  return t;
+  let off = fc?.tz?.get(fc.cellOf(place));
+  if (!Number.isFinite(off)) {
+    if (!Number.isFinite(place?.lng)) return now;
+    off = Math.round(place.lng / 15) * 3600;
+  }
+  return new Date(now.getTime() + off * 1000 + now.getTimezoneOffset() * 60000);
 }

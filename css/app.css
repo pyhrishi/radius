@@ -128,7 +128,7 @@ h2.sec { font-family: var(--display); font-weight: 800; font-size: 1.3rem; lette
 .wx .sun { stroke: var(--amber-text); }
 
 /* ---------- picks ---------- */
-.picks { display: grid; grid-auto-flow: column; grid-auto-columns: min(82%, 340px); gap: 12px; overflow-x: auto; margin: 0 -16px; padding: 2px 16px 8px; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.picks { display: grid; grid-auto-flow: column; grid-auto-columns: min(82%, 340px); gap: 12px; overflow-x: auto; margin: 0 -16px; padding: 2px 16px 8px; scroll-padding-inline: 16px; scroll-snap-type: x mandatory; scrollbar-width: none; }
 .picks::-webkit-scrollbar { display: none; }
 .pick { scroll-snap-align: start; position: relative; aspect-ratio: 4 / 5; border-radius: 26px; overflow: hidden; background: var(--raised); text-align: left; color: #fff; }
 .pick .ph { position: absolute; inset: 0; background-size: cover; background-position: center; transition: transform .5s; }

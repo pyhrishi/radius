@@ -6,7 +6,7 @@ import { areaKey, haversineKm, bearingDeg, offset } from './engine/geo.js';
 import { estimateMins } from './engine/drive.js';
 import { CATEGORIES } from './engine/config.js';
 import * as store from './store.js';
-import { fetchForecast, fetchClimate, placeClock, dayFor, dayVerdict, wmo, weekendDates, seasonFit } from './weather.js';
+import { fetchForecast, fetchClimate, placeClock, placeClockKnown, dayFor, dayVerdict, wmo, weekendDates, seasonFit } from './weather.js';
 import { localLeg, draftTrip, timeline, suggestStops, nextStops, rainPlan, carryList, stayFor, STAY_STEPS, bestHour, mapsRoute, planText, clock, fmt } from './plan.js';
 import { roadLegs } from './route.js';
 import { buildIndex, potentialLine } from './pockets.js';
@@ -212,7 +212,7 @@ async function build(o) {
         decorate();
         const pct = st.phase === 'done' ? 100 : Math.min(99, Math.round((st.done / st.total) * 100));
         if (st.phase !== 'done' && st.places.length) setStatus(pct, st.steps.retrying ? `${st.places.length} places so far · retrying ${st.steps.retrying} areas that did not answer` : `${st.places.length} places so far · still scanning, ${pct}%`);
-        const cn = document.getElementById('countNum'); if (cn) cn.textContent = st.places.length;
+        const cn = document.getElementById('countNum'); if (cn) cn.textContent = st.places.length.toLocaleString('en-IN');
         renderWhere();
         if (!skyStarted && st.places.length) { skyStarted = true; loadSky(); }
         if (st.phase === 'wikidata') wikipediaImages(st.places, fetchT).then(() => { if (!signal.aborted) { S.imgv = (S.imgv || 0) + 1; renderAuto(); } });
@@ -367,7 +367,7 @@ function goodCount(date) {
 /* ---- Go now, weekend planner, saved alerts, seasonal calendar (logic in ideas.js, markup in ideasui.js) ---- */
 const todayIso = () => new Date().toLocaleDateString('en-CA');
 const ixEnv = () => ({ esc, fmt, fmtMins, clock, photo, media, CAT_NAME, DIRWORD, NOUN, wxIcon, card: cardHtml, dayName, fmtBytes: off.fmtBytes });
-const placeNow = () => placeClock(S.fc, S.origin, new Date());
+const placeNow = () => S.mode === 'gps' ? new Date() : placeClock(S.fc, S.origin, new Date());
 const placeToday = () => { const d = placeNow(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 function goNowRun() {
   const now = placeNow(), iso = placeToday();
@@ -375,7 +375,7 @@ function goNowRun() {
 }
 function openGoNow() {
   S.goHours ||= 3;
-  const t = placeNow().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), at = S.mode === 'gps' ? '' : ` in ${S.placeName || S.label.replace(/^(Near|Around) /, '')}`;
+  const t = placeNow().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), at = S.mode === 'gps' || !placeClockKnown(S.fc, S.origin) ? '' : ` in ${S.placeName || S.label.replace(/^(Near|Around) /, '')}`;
   openSheet(goNowSheet(goNowRun(), S.goHours, ixEnv(), { nowLabel: `It is ${t}${at}. ` }), 'gn-t');
   observePhotos($('#sheet'));
 }
@@ -586,11 +586,11 @@ function renderDiscover() {
     <div class="shelf">${c.items.map(p => cardHtml(p)).join('')}</div></section>`).join('')}
 
   <section class="radius-card" aria-labelledby="dial-h">
-    <h2 class="sec" id="dial-h"><span id="countNum">${S.places.length}</span> places within 300 km</h2>
+    <h2 class="sec" id="dial-h"><span id="countNum">${S.places.length.toLocaleString('en-IN')}</span> places within 300 km</h2>
     <p class="sec-note">Around ${esc(where)}. Each dot is a place, by direction and distance. Tap a ring to filter the list.</p>
     <div class="dial">${dialSvg({ places: S.places, band: S.band === 'all' ? null : S.band, cityName: esc(S.city?.name || ''), doneIds: done, animate })}</div>
     <div class="bands" role="group" aria-label="Filter by drive time">${BANDS.map(b =>
-      `<button class="band" data-band="${b.id}" aria-pressed="${S.band === b.id}"><b>${bandCount[b.id]}</b><span>${b.label}</span></button>`).join('')}</div>
+      `<button class="band" data-band="${b.id}" aria-pressed="${S.band === b.id}"><b>${bandCount[b.id].toLocaleString('en-IN')}</b><span>${b.label}</span></button>`).join('')}</div>
   </section>
 
   ${todayHtml()}
