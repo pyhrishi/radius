@@ -11,7 +11,7 @@ export const BAND = {
 export const CATEGORIES = [
   { id: 'night-sky', name: 'Night sky & science', rx: /observatory|astronom|planetarium|dark sky|stargaz|telescope/i, q: ['observatory'] },
   { id: 'wildlife', name: 'Wildlife & birds', rx: /wildlife|sanctuar|bird|safari|national park|tiger|elephant|butterfly|grassland|zoo|reserve forest|nature reserve/i, q: ['wildlife sanctuary', 'bird sanctuary', 'national park'] },
-  { id: 'water', name: 'Falls, lakes & rivers', rx: /waterfall|\bfalls?\b|lake|dam|reservoir|river|sagar|sarovar|talav|kere\b|kund\b|backwater|confluence|sangam|coracle|kayak|cascade|hot spring|spring|beach|gorge|creek/i, q: ['waterfall', 'lake', 'dam reservoir', 'river viewpoint', 'beach'] },
+  { id: 'water', name: 'Falls, lakes & rivers', rx: /waterfall|\bfalls?\b|lake|\bdams?\b|reservoir|river|sagar|sarovar|talav|kere\b|kund\b|backwater|confluence|sangam|coracle|kayak|cascade|hot spring|spring|beach|gorge|creek/i, q: ['waterfall', 'lake', 'dam reservoir', 'river viewpoint', 'beach'] },
   { id: 'history', name: 'Forts & history', rx: /\bfort|castle|ruin|archaeolog|historic|monument|inscription|palace|museum|heritage|stepwell|cave temple|mission/i, q: ['fort', 'heritage site ruins', 'museum'] },
   { id: 'spiritual', name: 'Temples & spiritual', rx: /temple|mandir|devasthan|sansthan|place of worship|monaster|ashram|church|cathedral|mosque|masjid|dargah|basadi|jain|gurdwara|shrine|abbey|pagoda|stupa|gompa|math\b|mutt\b/i, q: ['ancient temple', 'monastery'] },
   { id: 'crafts', name: 'Crafts & culture', rx: /craft|weav|pottery|toy|artisan|gallery|art village|folk|cultural centre|handloom/i, q: ['craft village', 'artisan village'] },
