@@ -602,7 +602,7 @@ function renderDiscover() {
 
   <section class="radius-card" aria-labelledby="dial-h">
     <h2 class="sec" id="dial-h"><span id="countNum">${S.places.length.toLocaleString('en-IN')}</span> places within 300 km</h2>
-    <p class="sec-note">Around ${esc(where)}. Each dot is a place, by direction and distance. Tap a ring to filter the list.</p>
+    <p class="sec-note">Around ${esc(where)}. Darker shading is where places gather; dots are the best of them, by direction and distance. Tap a ring to filter the list.</p>
     <div class="dial">${dialSvg({ places: S.places, band: S.band === 'all' ? null : S.band, cityName: esc(S.city?.name || ''), doneIds: done, animate })}</div>
     <div class="bands" role="group" aria-label="Filter by drive time">${BANDS.map(b =>
       `<button class="band" data-band="${b.id}" aria-pressed="${S.band === b.id}"><b>${bandCount[b.id].toLocaleString('en-IN')}</b><span>${b.label}</span></button>`).join('')}</div>

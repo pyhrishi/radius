@@ -1615,3 +1615,6 @@ input, select, textarea { font-size: max(16px, 1em); } /* iOS zooms into smaller
 .pl-why { margin: 10px 2px 4px; font-size: .92rem; line-height: 1.4; color: var(--muted); }
 /* the scan meter belongs to Discover and the map only */
 body[data-view="explore"] #status, body[data-view="saved"] #status, body[data-view="been"] #status { display: none; }
+
+.dial-svg .heat { fill: var(--moss); stroke: none; }
+.dial-svg .heatmap { mix-blend-mode: normal; }

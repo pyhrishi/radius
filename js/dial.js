@@ -24,13 +24,32 @@ function dialSvg0({ places, band, cityName, doneIds, animate, scanning }) {
   const contours = [10, 25, 75, 150, 250].map(m => ring(m, 'contour')).join('');
   const sel = BANDS.find(b => b.id === band);
   const selArc = sel ? `<path class="band-sel" fill-rule="evenodd" d="${annulus(rOf(sel.min), rOf(Math.min(sel.max, MAX)))}"/>` : '';
-  const dots = places.map((p, i) => {
+  // Thousands of places would be noise as dots: show where they gather as a soft density map, and draw only the
+  // best few hundred (plus everywhere you have been) as dots on top.
+  const inBand = p => !sel || (p.crowKm >= sel.min && p.crowKm < sel.max);
+  const EDGES = [0, 5, 10, 20, 35, 50, 75, 100, 150, 200, 250, 300.01], NA = 48, grid = new Map();
+  for (const p of places) {
+    const ri = EDGES.findIndex((e, i) => p.crowKm >= e && p.crowKm < EDGES[i + 1]); if (ri < 0) continue;
+    const ai = Math.floor((((p.bearing ?? 0) % 360 + 360) % 360) / (360 / NA)), key = ri * NA + ai;
+    grid.set(key, (grid.get(key) || 0) + 1);
+  }
+  const peak = Math.max(1, ...grid.values());
+  const heat = [...grid].map(([key, n]) => {
+    const ri = Math.floor(key / NA), ai = key % NA, r1 = rOf(EDGES[ri]), r2 = rOf(Math.min(EDGES[ri + 1], MAX));
+    const mid = (EDGES[ri] + Math.min(EDGES[ri + 1], MAX)) / 2, on = !sel || (mid >= sel.min && mid < sel.max);
+    const a1 = (ai * 360 / NA - 90) * Math.PI / 180, a2 = ((ai + 1) * 360 / NA - 90) * Math.PI / 180, pt = (r, a) => `${(C + r * Math.cos(a)).toFixed(1)} ${(C + r * Math.sin(a)).toFixed(1)}`;
+    const op = ((.07 + .5 * Math.sqrt(n / peak)) * (on ? 1 : .22)).toFixed(2);
+    return `<path class="heat" style="opacity:${op}" d="M${pt(r1, a1)}L${pt(r2, a1)}A${r2.toFixed(1)} ${r2.toFixed(1)} 0 0 1 ${pt(r2, a2)}L${pt(r1, a2)}A${r1.toFixed(1)} ${r1.toFixed(1)} 0 0 0 ${pt(r1, a1)}Z"/>`;
+  }).join('');
+  const rankKey = p => (p.fame || 0) + (p.gem || 0) * .5;
+  const shown = places.length <= 400 ? places : [...places].sort((a, b) => rankKey(b) - rankKey(a)).slice(0, 360);
+  const drawn = new Set(shown); for (const p of places) if (doneIds[p.id]) drawn.add(p);
+  const dots = [...drawn].filter(p => inBand(p) || doneIds[p.id]).map((p, i) => {
     const a = ((p.bearing ?? 0) - 90) * Math.PI / 180, r = rOf(p.crowKm);
     const x = C + r * Math.cos(a), y = C + r * Math.sin(a);
-    const dim = sel && (p.crowKm < sel.min || p.crowKm >= sel.max) ? ' dim' : '';
     const done = doneIds[p.id] ? ' done' : '';
     const delay = animate ? ` style="animation-delay:${(300 + r * 4 + (i % 7) * 15).toFixed(0)}ms"` : '';
-    return `<circle class="dot c-${p.primary}${dim}${done}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${done ? 4 : 2.6}"${delay}/>`;
+    return `<circle class="dot c-${p.primary}${done}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${done ? 4 : (p.fame || 0) >= .9 ? 3.1 : 2.4}"${delay}/>`;
   }).join('');
   const labels = BANDS.map(b => {
     const r = rOf(Math.min(b.max, MAX));
@@ -42,6 +61,7 @@ function dialSvg0({ places, band, cityName, doneIds, animate, scanning }) {
     <circle cx="${C}" cy="${C}" r="${R}" fill="url(#dialglow)"/>
     ${contours}
     ${selArc}
+    <g class="heatmap">${heat}</g>
     ${[50, 100, 200, MAX].map(m => ring(m, m === MAX ? 'ring edge' : 'ring')).join('')}
     <path class="tick" d="M${C} ${C - R - 2}v-8"/><text class="north" x="${C}" y="${C - R - 14}" text-anchor="middle">N</text>
     ${labels}
