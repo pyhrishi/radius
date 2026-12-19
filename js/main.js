@@ -282,7 +282,7 @@ function renderAuto() {
   renderAll();
 }
 /** A dot on the Saved tab when a saved place has something worth knowing this week. */
-function paintSavedDot() { const b = document.querySelector('.tab[data-tab="saved"]'); if (!b) return; let n = 0; try { n = alertsNow().length; } catch {} b.classList.toggle('has-dot', n > 0); b.setAttribute('aria-label', n ? `Saved, ${n} ${n === 1 ? 'update' : 'updates'}` : 'Saved'); }
+function paintSavedDot() { const b = document.querySelector('.tab[data-tab="yours"]'); if (!b) return; let n = 0; try { n = alertsNow().length; } catch {} b.classList.toggle('has-dot', n > 0); b.setAttribute('aria-label', n ? `Yours, ${n} ${n === 1 ? 'update' : 'updates'}` : 'Yours'); }
 /** Contour lines that draw themselves: the quiet art behind loading and empty screens. */
 const drawnContours = (cls = '') => `<svg class="ix-contour ${cls}" viewBox="0 0 200 120" aria-hidden="true">${[0, 1, 2, 3, 4].map(i => `<path style="--i:${i}" d="M${100 - 18 - i * 17} ${64 + i * 2} C ${96 - i * 15} ${40 - i * 8}, ${150 + i * 12} ${34 - i * 6}, ${166 + i * 14} ${66 + i * 3} S ${130 + i * 6} ${106 + i * 3}, ${96 - i * 4} ${96 + i * 3} S ${78 - i * 16} ${86}, ${100 - 18 - i * 17} ${64 + i * 2}z"/>`).join('')}</svg>`;
 function renderAll() {
@@ -796,10 +796,10 @@ function renderSaved() {
   const all = Object.values(saved).sort((a, b) => b.savedAt - a.savedAt).map(x => liven(x.place));
   if (!all.length && !store.trips().length) { // with saved trips but no saved places, the full page below still shows the trips
     const starters = S.places.length ? forYou(S.places, t, done, saved, nowMonth, 6) : [];
-    v.innerHTML = `<h1 class="title">Saved</h1>
+    v.innerHTML = `${yoursSeg('saved')}<h1 class="title">Saved</h1>
       <div class="empty-hero">${drawnContours()}<div><h2>Keep the places you like</h2>
         <p>Tap the bookmark on any place. Radius then tells you which one to do next, and which saved places fit into one day out.</p></div></div>
-      ${starters.length ? `<h2 class="sec">Good ones to start with</h2><div class="picks">${starters.map(p => pickHtml(p, reasonFor(p, t))).join('')}</div>` : ''}`;
+      ${starters.length ? `<h2 class="sec">Good ones to start with</h2><div class="picks feat">${starters.map(p => pickHtml(p, reasonFor(p, t))).join('')}</div>` : ''}`;
     observePhotos(v); return;
   }
   const near = all.filter(p => S.origin && p.crowKm < 300), far = all.filter(p => !near.includes(p));
@@ -811,7 +811,7 @@ function renderSaved() {
 
   const trips = store.trips();
   const ready = live.filter(p => p !== next && p.verdict?.ok && (p.inSeason || !p.fits)).slice(0, 4);
-  v.innerHTML = `<h1 class="title">Saved</h1>
+  v.innerHTML = `${yoursSeg('saved')}<h1 class="title">Saved</h1>
     ${alertsCard(alertsNow(), ixEnv(), 3)}
     <p class="lede">${all.length} ${all.length === 1 ? 'place' : 'places'}${near.length && far.length ? `, ${near.length} within 300 km of here` : ''}${trips.length ? `, ${trips.length} planned ${trips.length === 1 ? 'trip' : 'trips'}` : ''}.</p>
     ${trips.length ? `<section aria-labelledby="trips-h"><h2 class="sec" id="trips-h">Your trips</h2>
@@ -915,11 +915,11 @@ function renderBeen() {
 
   if (!trips.length) {
     const firsts = TRIPS.map(tr => ({ tr, p: S.places.length ? forYou(S.places.filter(p => tripOf(p.driveMins).id === tr.id), t, done, saved, nowMonth, 1)[0] : null })).filter(x => x.p);
-    v.innerHTML = `<h1 class="title">Been there</h1>
+    v.innerHTML = `${yoursSeg('been')}<h1 class="title">Been there</h1>
       <div class="empty-hero">${drawnContours()}<div><h2>Your trips collect here</h2>
         <p>After a day out, open the place and tap Mark as been. You earn badges, and Radius learns what you like.</p></div></div>
       ${firsts.length ? `<h2 class="sec">One for every trip length</h2><p class="sec-note">From an evening out to a weekend away, picked for this month.</p>
-        <div class="picks">${firsts.map(x => pickHtml(x.p, x.tr.name)).join('')}</div>` : ''}
+        <div class="picks feat">${firsts.map(x => pickHtml(x.p, x.tr.name)).join('')}</div>` : ''}
       <h2 class="sec">Badges to earn</h2>${badgeGrid}`;
     observePhotos(v); return;
   }
@@ -930,7 +930,7 @@ function renderBeen() {
   const byMonth = {};
   for (const p of trips) { const k = new Date(p.at).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }); (byMonth[k] ||= []).push(p); }
 
-  v.innerHTML = `<h1 class="title">Been there</h1>
+  v.innerHTML = `${yoursSeg('been')}<h1 class="title">Been there</h1>
     <div class="stats">
       <div><b>${trips.length}</b><span>${trips.length === 1 ? 'trip' : 'trips'}</span></div>
       <div><b>${kinds}<small>/10</small></b><span>kinds of place</span></div>
@@ -2555,9 +2555,21 @@ function setView(v) {
   if (document.startViewTransition && !reduced() && v !== S.view) { document.startViewTransition(() => setViewNow(v)); return; }
   setViewNow(v);
 }
+/** Which bottom tab is lit: Trips is the Map in trips mode, and Yours holds both Saved and Been. */
+function paintTabs() {
+  const on = S.view === 'saved' || S.view === 'been' ? 'yours' : S.view === 'map' && S.mapMode === 'trips' ? 'trips' : S.view;
+  document.querySelectorAll('.tab').forEach(b => { if (b.dataset.tab === on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+}
+/** Tabs that are not views of their own: Trips opens the map in trips mode, Yours opens Saved or Been (whichever you used last). */
+function goTab(t) {
+  if (t === 'trips') { S.mapMode = 'trips'; $('#mapCards').dataset.mode = ''; S.mapFitKey = null; return setView('map'); }
+  if (t === 'map' && S.mapMode === 'trips') { S.mapMode = 'places'; $('#mapCards').dataset.mode = ''; S.mapFitKey = null; }
+  return setView(t === 'yours' ? (S.yours || 'saved') : t);
+}
+const yoursSeg = on => `<div class="yoursseg" role="group" aria-label="Your places">${['saved', 'been'].map(k => `<button data-tab="${k}" aria-pressed="${on === k}">${k === 'saved' ? 'Saved' : 'Been there'}</button>`).join('')}</div>`;
 function setViewNow(v) {
-  S.view = v;
-  document.querySelectorAll('.tab').forEach(b => { if (b.dataset.tab === v) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  S.view = v; if (v === 'saved' || v === 'been') S.yours = v;
+  paintTabs();
   document.querySelectorAll('.view').forEach(x => { x.hidden = x.dataset.view !== v; });
   { const cur = document.querySelector(`.view[data-view="${v}"]`); if (cur && !reduced()) { cur.classList.remove('v-enter'); void cur.offsetWidth; cur.classList.add('v-enter'); clearTimeout(cur._ve); cur._ve = setTimeout(() => cur.classList.remove('v-enter'), 1300); } }
   renderAll();
@@ -2582,7 +2594,7 @@ document.addEventListener('click', async e => {
   const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-tlen],[data-tkind],[data-topen],[data-tway],[data-mapmode],[data-gotrips],[data-tsel],[data-multi],[data-from],[data-fromlen],[data-fromway],[data-fromopen],[data-ppl],[data-dayhere],[data-jump],[data-gonow],[data-gohours],[data-weekend],[data-wkopen],[data-smonth],[data-offsave],[data-offdel],[data-live],[data-livego],[data-sharedmake],[data-jrate],[data-jmood],[data-jphotodel],[data-tasteforget],[data-tasterestore],[data-yearopen],[data-yrimg],[data-sheetclose]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
-  if (d.tab) return setView(d.tab);
+  if (d.tab) return goTab(d.tab);
   if (d.reportopen) return openReport(d.reportopen);
   if (d.report) {
     const [id, reason] = d.report.split(/:(?=[^:]*$)/), p = findPlace(id); if (!p) return;
@@ -2692,7 +2704,7 @@ document.addEventListener('click', async e => {
   if (d.fromway) { S.from.way = d.fromway; return renderFrom(); }
   if (d.fromopen != null) return openAutoTrip(fromTrips()[Number(d.fromopen)]);
   if (d.act === 'mapfilters') { S.mapFiltersOpen = !S.mapFiltersOpen; $('#mapFilters').hidden = !S.mapFiltersOpen; $('#mbar')?.querySelector('.fbtn')?.setAttribute('aria-expanded', String(S.mapFiltersOpen)); return; }
-  if (d.mapmode) { S.mapFiltersOpen = false; S.mapMode = d.mapmode; $('#mapCards').dataset.mode = ''; S.mapFitKey = null; return renderMap(); }
+  if (d.mapmode) { S.mapFiltersOpen = false; S.mapMode = d.mapmode; $('#mapCards').dataset.mode = ''; S.mapFitKey = null; paintTabs(); return renderMap(); }
   if (d.gotrips) { S.mapMode = 'trips'; $('#mapCards').dataset.mode = ''; return setViewNow('map'); }
   if (d.tsel != null) { const out = $('#tr-out'), c = out?.children[Number(d.tsel)]; if (c) out.scrollTo({ left: c.offsetLeft - out.offsetLeft - 16, behavior: 'smooth' }); return; }
   if (d.tlen) { S.tv.len = d.tlen; return renderMap(); }
@@ -2835,7 +2847,7 @@ function openSharedLink() {
 // ---------- start ----------
 (async () => {
   setTimeout(openSharedLink, 600);
-  { const v = new URLSearchParams(location.search).get('view'); if (['discover', 'explore', 'saved', 'map', 'been'].includes(v)) setTimeout(() => setView(v), 300);
+  { const v = new URLSearchParams(location.search).get('view'); if (['discover', 'explore', 'saved', 'map', 'been', 'trips', 'yours'].includes(v)) setTimeout(() => goTab(v), 300);
     if (v === 'today') { let n = 0; const iv = setInterval(() => { if (S.places.length >= SHOW_AT || ++n > 90) { clearInterval(iv); if (S.places.length) openGoNow(); } }, 500); } }
   const last = store.getPref('last');
   if (!store.getPref('onboarded')) { showOnboarding(); }

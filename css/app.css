@@ -1599,3 +1599,12 @@ input, select, textarea { font-size: max(16px, 1em); } /* iOS zooms into smaller
 .ix-card:not(.top) .ix-act .btn:not(.quiet) { background: transparent; color: color-mix(in srgb, var(--amber) 55%, var(--text)); border: 1.5px solid color-mix(in srgb, var(--amber) 70%, var(--line)); }
 .ix-act .btn.quiet { background: transparent; color: var(--muted); font-weight: 600; justify-content: center; }
 .see { color: var(--moss); }
+
+/* Yours: Saved and Been share one tab with a switch, and each has its own accent */
+.yoursseg { display: flex; gap: 4px; width: max-content; max-width: 100%; margin: 6px 0 2px; padding: 4px; border-radius: 999px; background: var(--raised); }
+.yoursseg button { min-height: 40px; padding: 0 18px; border-radius: 999px; font-weight: 700; color: var(--muted); }
+.yoursseg button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 6px rgba(0,0,0,.12); }
+#view-saved { --yours: var(--amber); } #view-been { --yours: var(--moss); }
+#view-saved .yoursseg button[aria-pressed="true"], #view-been .yoursseg button[aria-pressed="true"] { box-shadow: inset 0 -3px 0 var(--yours), 0 1px 6px rgba(0,0,0,.12); }
+#view-saved .title, #view-been .title { position: relative; padding-left: 14px; }
+#view-saved .title::before, #view-been .title::before { content: ''; position: absolute; left: 0; top: .18em; bottom: .18em; width: 5px; border-radius: 3px; background: var(--yours); }
