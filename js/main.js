@@ -564,7 +564,7 @@ function renderDiscover() {
       const good = goodCount(d.date);
       return `<button class="wkpill" data-day="${d.date}" aria-pressed="${d.date === S.day}">${w ? wxIcon(w.code) : ''}<span><b>${esc(d.label)}</b> ${w ? `${w.tmax}°, ${esc(wmo(w.code).label.toLowerCase())}` : ''}<small>${good} places look good</small></span></button>`; }).join('')}</div>`
     : S.skyState === 'loading' ? `<div class="wkstrip" aria-hidden="true">${S.days.map(() => '<div class="wkpill"><span class="skel skel-icon" style="width:30px;height:30px"></span><span style="flex:1"><span class="skel skel-line w60"></span><span class="skel skel-line w80"></span></span></div>').join('')}</div>`
-    : S.skyState === 'error' ? `<div class="inline-error slim"><p>Forecast unavailable, so picks ignore the weather.</p><button class="chip small" data-act="retrysky">Retry</button></div>` : ''}
+    : S.skyState === 'error' ? `<button class="chip small fc-note" data-act="retrysky" aria-label="Forecast unavailable, so picks ignore the weather. Retry">Forecast unavailable · Retry</button>` : ''}
 
   ${liveBanner()}
   ${S.places.length ? goNowBar(S.mode === 'gps' ? '' : esc(S.placeName || S.label.replace(/^(Near|Around) /, ''))) : ''}
@@ -689,7 +689,7 @@ function observePhotos(root) {
 /** Photo with a shimmer until it loads; the contour art underneath shows if it fails. */
 function media(p, url, size) {
   const ask = !url && cachedPhoto(p.id) === null && p.id;
-  return `<div class="media${url ? '' : ' loaded'}"${ask ? ` data-pid="${esc(p.id)}"` : ''}>${contourArt(p, size)}${url ? `<img src="${esc(url)}" alt="" loading="lazy" decoding="async" onload="this.parentNode.classList.add('loaded')" onerror="this.parentNode.classList.add('loaded');this.remove()">` : ''}</div>`;
+  return `<div class="media${url ? '' : ' loaded'}"${p.primary ? ` style="--tint:var(--c-${esc(p.primary)})"` : ''}${ask ? ` data-pid="${esc(p.id)}"` : ''}>${contourArt(p, size)}${url ? `<img src="${esc(url)}" alt="" loading="lazy" decoding="async" onload="this.parentNode.classList.add('loaded')" onerror="this.parentNode.classList.add('loaded');this.remove()">` : ''}</div>`;
 }
 const skelRows = n => `<ul class="list" aria-hidden="true">${Array.from({ length: n }, () => '<li class="row skel-row"><span class="skel skel-thumb"></span><span><span class="skel skel-line w80"></span><span class="skel skel-line w50"></span></span><span></span></li>').join('')}</ul>`;
 
@@ -1786,7 +1786,7 @@ function railScrolled() {
 /** Discover only shows a doorway into Trips: nothing to calculate while the scan redraws it. */
 function tripsTeaserHtml() {
   if (!S.origin || S.places.length < 20) return '';
-  return `<section class="trips-teaser" aria-label="Trips"><div><h2>Plan a trip, not just a place</h2><p>Evenings, full days and weekends, drawn on the map and built from ${S.places.length.toLocaleString('en-IN')} places.</p></div><button class="btn" data-gotrips="1">Open Trips on the map</button></section>`;
+  return `<section class="trips-teaser" aria-label="Trips"><div><h2>Plan a trip, not just a place</h2><p>Evenings to weekends, on the map</p></div><button class="btn" data-gotrips="1">Open Trips</button></section>`;
 }
 
 // ----- trips built around one place -----
