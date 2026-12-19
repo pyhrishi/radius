@@ -30,8 +30,8 @@ export function goNow({ places, now = new Date(), hours = 3, wxOf = () => null, 
     const reasons = [], warns = [];
     if (p.primary === 'night-sky') { if (arrive < sunset + 25 || arrive > 23 * 60 + 30) continue; reasons.push('Dark by the time you arrive'); }
     else if (DAYLIGHT.has(p.primary)) { if (arrive < sunrise || arrive + Math.min(stay, 45) > sunset) continue; if (arrive + stay > sunset) warns.push(`Sunset at ${clock(sunset)}, so keep the stay short`); }
-    // nothing is worth leaving for in the small hours or late at night, whatever the category (night-sky trips aside)
-    if (p.primary !== 'night-sky' && (arrive < 7 * 60 || arrive > 21 * 60)) continue;
+    // nothing is worth leaving for in the small hours or after dark, whatever the category (night-sky trips aside)
+    if (p.primary !== 'night-sky' && (arrive < 7 * 60 || arrive > 19 * 60)) continue;
     let open = null;
     if (p.openingHours) { const at = new Date(now); at.setHours(0, 0, 0, 0); at.setMinutes(arrive + Math.min(stay, 30)); const o = openNow(p.openingHours, at); if (o.open === false) continue; if (o.open === true) open = true; }
     const v = w ? dayVerdict(w, p.primary) : null;

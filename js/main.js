@@ -1801,7 +1801,7 @@ function railScrolled() {
 /** Discover only shows a doorway into Trips: nothing to calculate while the scan redraws it. */
 function tripsTeaserHtml() {
   if (!S.origin || S.places.length < 20) return '';
-  return `<section class="trips-teaser" aria-label="Trips"><div><h2>Plan a trip, not just a place</h2><p>Evenings to weekends, on the map</p></div><button class="btn" data-gotrips="1">Open Trips</button></section>`;
+  return `<section class="trips-teaser" aria-label="Trips"><div><h2>Plan a trip, not just a place</h2><p>Evenings to weekends, on the map</p></div><button class="btn outline" data-gotrips="1">Open Trips</button></section>`;
 }
 
 // ----- trips built around one place -----
@@ -2410,7 +2410,7 @@ function showOnboarding() {
       <article><span>03</span><div><b>Make it yours</b><p>Save places, mark where you have been and build simple trips. Your personal lists stay on this device.</p></div></article>
     </div>
     <p class="welcome-note">Free to use. No account required. Your Saved and Been data is stored on this device.</p>
-    <div class="welcome-actions"><button class="btn primary" data-act="onboardlocate">Use my location</button><button class="btn quiet" data-act="onboardsearch">Choose a place instead</button></div>
+    <div class="welcome-actions"><button class="btn primary" data-act="onboardlocate">Use my location</button><button class="btn textlink" data-act="onboardsearch">Choose a place instead</button></div>
   </section>`;
 }
 async function completeOnboarding(action) {

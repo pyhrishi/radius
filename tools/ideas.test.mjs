@@ -70,7 +70,7 @@ test('placeClock shows the wall clock at the place, from its UTC offset', () => 
   const now = new Date(); assert.equal(placeClock(null, {}, now), now);  // no offset yet: the phone's clock
 });
 
-test('goNow suggests nothing in the small hours, and only places you would reach by 9 pm', () => {
+test('goNow suggests nothing in the small hours, and only places you would reach by 7 pm', () => {
   const places = [{ id: 'a', name: 'A', primary: 'forts-history', driveMins: 30, lat: 0, lng: 0 }];
   const night = goNow({ places, now: new Date(2026, 11, 20, 0, 40), hours: 3 });
   assert.equal(night.picks.length, 0);
