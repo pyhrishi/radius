@@ -550,11 +550,24 @@ function renderDiscover() {
   if (hi < 0) { S.heroSkip.clear(); hi = 0; }
   const top = pk[hi], rest = pk.filter((_, j) => j !== hi);
   S.heroId = top?.id;
-  const cols = COLLECTIONS.map(c => ({ ...c, items: S.places.filter(c.f).sort((a, b) => colRank(b) - colRank(a)).slice(0, 12) })).filter(c => c.items.length >= (c.id === 'famous' ? 1 : 3))
+  const colsAll = COLLECTIONS.map(c => ({ ...c, items: S.places.filter(c.f).sort((a, b) => colRank(b) - colRank(a)) })).filter(c => c.items.length >= (c.id === 'famous' ? 1 : 3))
     .map(c => c.id === 'famous' && S.city?.name ? { ...c, title: `Famous in ${S.city.name}` } : c);
   // Rows you are likely to care about come first: famous and in-season stay on top, then by your taste.
   { const t = myTaste(), w = c => (c.id === 'famous' ? 9 : c.id === 'season' ? 8 : t.ready ? (t.cat[c.see?.cat] || 0) * 2 + (c.id === 'hidden' ? t.gemShare : 0) : 0);
-    cols.sort((x, y) => w(y) - w(x)); }
+    colsAll.sort((x, y) => w(y) - w(x)); }
+  // Four shelves, in three different shapes, and no place shown twice down the page; the rest sit behind "More ways to browse".
+  const seen = new Set([top?.id, ...rest.map(p => p.id)].filter(Boolean)), SHAPES = ['feature', 'card', 'list', 'card'];
+  const cols = [], more = [];
+  for (const c of colsAll) {
+    const fresh = c.items.filter(p => !seen.has(p.id));
+    if (cols.length < 4 && fresh.length >= 3) { const shape = SHAPES[cols.length]; const items = fresh.slice(0, shape === 'list' ? 4 : 12); items.forEach(p => seen.add(p.id)); cols.push({ ...c, items, shape }); }
+    else more.push(c);
+  }
+  const shelfBody = c => c.shape === 'feature' ? `<div class="picks feat">${c.items.slice(0, 8).map(p => pickHtml(p)).join('')}</div>`
+    : c.shape === 'list' ? `<ul class="list">${c.items.map(p => rowHtml(p, saved, done)).join('')}</ul>`
+    : `<div class="shelf">${c.items.map(p => cardHtml(p)).join('')}</div>`;
+  const moreHtml = more.length ? `<section class="morecols" aria-labelledby="more-h"><h2 class="sec" id="more-h">More ways to browse</h2>
+    <div class="moregrid">${more.map(c => `<button class="moretile" data-see="${c.id}" style="--tint:var(--c-${esc(c.see?.cat || '')})"><b>${esc(c.title)}</b><span>${c.items.length.toLocaleString('en-IN')} places</span></button>`).join('')}</div></section>` : '';
 
   v.innerHTML = `
   ${top ? heroHtml(top, day, saved) : ''}
@@ -580,10 +593,12 @@ function renderDiscover() {
 
   ${seasonHtml()}
 
-  ${cols.map(c => `<section class="col" aria-labelledby="col-${c.id}">
+  ${cols.map(c => `<section class="col col-${c.shape}" aria-labelledby="col-${c.id}">
     <div class="rowhead"><div><h2 class="sec" id="col-${c.id}">${esc(c.title)}</h2>${c.note ? `<p class="sec-note">${esc(c.note)}</p>` : ''}</div>
       <button class="see" data-see="${c.id}" aria-label="See all ${esc(c.title)}">See all</button></div>
-    <div class="shelf">${c.items.map(p => cardHtml(p)).join('')}</div></section>`).join('')}
+    ${shelfBody(c)}</section>`).join('')}
+
+  ${moreHtml}
 
   <section class="radius-card" aria-labelledby="dial-h">
     <h2 class="sec" id="dial-h"><span id="countNum">${S.places.length.toLocaleString('en-IN')}</span> places within 300 km</h2>
@@ -607,7 +622,7 @@ function renderDiscover() {
         ${S.band !== 'all' ? `<button class="chip" data-band="${S.band}" aria-pressed="true">${esc(BANDS.find(b => b.id === S.band).label)} ✕</button>` : ''}
       </div>
     </div>
-    <div class="sortrow"><span>${list.length} ${list.length === 1 ? 'place' : 'places'}</span>
+    <div class="sortrow"><span>${list.length.toLocaleString('en-IN')} ${list.length === 1 ? 'place' : 'places'}</span>
       <label><span class="sr">Sort by</span><select class="select" data-sort="1">
         ${[['near', 'Nearest first'], ['rings', 'Grouped by drive time'], ['season', 'Best this month'], ['gems', 'Least known first'], ['famous', 'Best known first']].map(([k, n]) => `<option value="${k}" ${S.sort === k ? 'selected' : ''}>${n}</option>`).join('')}
       </select></label></div>
