@@ -6,7 +6,7 @@ import { areaKey, haversineKm, bearingDeg, offset } from './engine/geo.js';
 import { estimateMins } from './engine/drive.js';
 import { CATEGORIES } from './engine/config.js';
 import * as store from './store.js';
-import { fetchForecast, fetchClimate, dayFor, dayVerdict, wmo, weekendDates, seasonFit } from './weather.js';
+import { fetchForecast, fetchClimate, placeClock, dayFor, dayVerdict, wmo, weekendDates, seasonFit } from './weather.js';
 import { localLeg, draftTrip, timeline, suggestStops, nextStops, rainPlan, carryList, stayFor, STAY_STEPS, bestHour, mapsRoute, planText, clock, fmt } from './plan.js';
 import { roadLegs } from './route.js';
 import { buildIndex, potentialLine } from './pockets.js';
@@ -367,14 +367,16 @@ function goodCount(date) {
 /* ---- Go now, weekend planner, saved alerts, seasonal calendar (logic in ideas.js, markup in ideasui.js) ---- */
 const todayIso = () => new Date().toLocaleDateString('en-CA');
 const ixEnv = () => ({ esc, fmt, fmtMins, clock, photo, media, CAT_NAME, DIRWORD, NOUN, wxIcon, card: cardHtml, dayName, fmtBytes: off.fmtBytes });
+const placeNow = () => placeClock(S.fc, S.origin, new Date());
+const placeToday = () => { const d = placeNow(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 function goNowRun() {
-  const now = new Date(), iso = todayIso();
+  const now = placeNow(), iso = placeToday();
   return goNow({ places: S.places, now, hours: S.goHours || 3, wxOf: p => (S.fc ? dayFor(S.fc, p, iso) : null), done: store.done(), skipped: store.skipped(), taste: myTaste() });
 }
 function openGoNow() {
   S.goHours ||= 3;
-  const t = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  openSheet(goNowSheet(goNowRun(), S.goHours, ixEnv(), { nowLabel: `It is ${t}. ` }), 'gn-t');
+  const t = placeNow().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), at = S.mode === 'gps' ? '' : ` in ${S.placeName || S.label.replace(/^(Near|Around) /, '')}`;
+  openSheet(goNowSheet(goNowRun(), S.goHours, ixEnv(), { nowLabel: `It is ${t}${at}. ` }), 'gn-t');
   observePhotos($('#sheet'));
 }
 function weekendDays() {
@@ -565,7 +567,7 @@ function renderDiscover() {
     : S.skyState === 'error' ? `<div class="inline-error slim"><p>Forecast unavailable, so picks ignore the weather.</p><button class="chip small" data-act="retrysky">Retry</button></div>` : ''}
 
   ${liveBanner()}
-  ${S.mode === 'gps' && S.places.length ? goNowBar() : ''}
+  ${S.places.length ? goNowBar(S.mode === 'gps' ? '' : esc(S.placeName || S.label.replace(/^(Near|Around) /, ''))) : ''}
   ${alertsCard(alertsNow(), ixEnv(), 2)}
   ${S.mode === 'gps' && S.fc ? weekendCard(weekendDays(), ixEnv()) : ''}
 

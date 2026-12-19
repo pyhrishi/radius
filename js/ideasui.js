@@ -13,10 +13,10 @@ const ICON = {
 export const ixIcon = (n, s) => ico(ICON[n] || '', s);
 
 /** The "Go now" button on Discover. */
-export function goNowBar(e) {
+export function goNowBar(where = '') {
   return `<button class="ix-go" data-gonow="1" aria-label="Go now: what to do with the next few free hours">
     <span class="ix-go-i">${ico(ICON.bolt, 22)}</span>
-    <span class="ix-go-t"><b>Free for a few hours?</b><small>Go now: what is worth leaving for, this minute</small></span>${ico(ICON.go, 20)}</button>`;
+    <span class="ix-go-t"><b>Free for a few hours?</b><small>Go now: what is worth leaving for${where ? ` around ${where}` : ''}, this minute</small></span>${ico(ICON.go, 20)}</button>`;
 }
 
 const dirsUrl = p => `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`;

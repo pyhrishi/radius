@@ -61,3 +61,11 @@ test('season calendar: peak month is the middle of the run, including across the
   const cal = seasonCalendar([P('a', { best: [6, 7, 8] }), P('b', { best: [1, 2] })], 6);
   assert.equal(cal.months[6].count, 1); assert.equal(cal.months[6].peaks, 1); assert.equal(cal.months[3].count, 0);
 });
+
+import { placeClock } from '../js/weather.js';
+test('placeClock shows the wall clock at the place, from its UTC offset', () => {
+  const fc = { cellOf: () => 'c', tz: new Map([['c', 19800]]) };      // India, UTC+5:30
+  const t = placeClock(fc, {}, new Date('2026-12-19T12:00:00Z'));
+  assert.equal(t.getHours() * 60 + t.getMinutes(), 17 * 60 + 30);
+  const now = new Date(); assert.equal(placeClock(null, {}, now), now);  // no offset yet: the phone's clock
+});

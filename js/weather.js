@@ -12,16 +12,16 @@ const cellOf = p => `${Math.round(p.lat * 2) / 2},${Math.round(p.lng * 2) / 2}`;
 
 export async function fetchForecast(places) {
   const cells = [...new Set(places.map(cellOf))];
-  const out = new Map();
+  const out = new Map(), tz = new Map();
   for (let i = 0; i < cells.length; i += 25) {
     const part = cells.slice(i, i + 25).map(c => c.split(',').map(Number));
     const url = `${FORECAST}?latitude=${part.map(c => c[0]).join(',')}&longitude=${part.map(c => c[1]).join(',')}` +
       '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset&timezone=auto&forecast_days=10';
     const r = await fetch(url);
     if (!r.ok) throw new Error(`forecast ${r.status}`);
-    asArr(await r.json()).forEach((j, k) => out.set(cells[i + k], j.daily));
+    asArr(await r.json()).forEach((j, k) => { out.set(cells[i + k], j.daily); if (Number.isFinite(j.utc_offset_seconds)) tz.set(cells[i + k], j.utc_offset_seconds); });
   }
-  return { byCell: out, cellOf };
+  return { byCell: out, cellOf, tz };
 }
 
 /** Daily forecast for one place on a date (YYYY-MM-DD), or null. */
@@ -110,4 +110,15 @@ export function seasonFit(place, climate) {
   const max = Math.max(...fit);
   const norm = fit.map(f => f / (max || 1));
   return { fit: norm, best: norm.map((f, m) => (f >= 0.8 ? m + 1 : 0)).filter(Boolean), isFall, rain: c.rain, tmax: c.tmax };
+}
+
+/**
+ * The wall-clock time at a place, as a Date whose local getters read that time (so it works anywhere, not just where the
+ * phone is). Falls back to the phone's own clock when the place's UTC offset is not known yet.
+ */
+export function placeClock(fc, place, now = new Date()) {
+  const off = fc?.tz?.get(fc.cellOf(place));
+  if (!Number.isFinite(off)) return now;
+  const t = new Date(now.getTime() + off * 1000 + now.getTimezoneOffset() * 60000);
+  return t;
 }
