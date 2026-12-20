@@ -98,8 +98,14 @@ function setStatus(pct, text) {
   // the line under the place name carries the progress, so the header stays one slim row
   const m = text.match(/^([\d,]+) places so far · still scanning, (\d+)%/);
   S.scanLine = m ? `${Number(m[1].replace(/,/g, '')).toLocaleString('en-IN')} places · scanning ${m[2]}%` : text;
+  if (!S.scanSeen || S.scanSeen.line !== S.scanLine) S.scanSeen = { line: S.scanLine, at: Date.now(), pct };
   renderWhere();
 }
+// A scan that has not moved for a while says so, instead of looking frozen at the same percentage.
+setInterval(() => {
+  if (!S.building || !S.scanSeen || !S.scanLine || S.scanLine.includes('slow')) return;
+  if (Date.now() - S.scanSeen.at > 20000) { S.scanLine = S.scanLine.replace(/scanning \d+%/, 'slow connection, still trying'); renderWhere(); }
+}, 5000);
 
 // ---------- location ----------
 function locate({ quiet = false } = {}) {
@@ -658,7 +664,7 @@ function heroHtml(p, day, saved) {
         <button class="glass newpick" data-skip="${esc(p.id)}" aria-label="Not for me: hide ${esc(p.name)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
         <button class="glass newpick" data-act="newpick" aria-label="Show a different top pick"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg>Another</button></div>
       <h1 id="hero-name">${esc(p.name)}</h1>
-      <p class="hero-meta">${esc(CAT_NAME[p.primary])} · ${fmtMins(p.driveMins)} ${esc(DIRWORD[p.dir] || '')}</p>
+      <p class="hero-meta">${esc(CAT_NAME[p.primary])} · ${fmtMins(p.driveMins)} · ${esc(DIRWORD[p.dir] || '')}</p>
       ${(() => { const w = heroWhy(p, day); return w ? `<p class="hero-why">${esc(w)}</p>` : ''; })()}
       <div class="hero-acts">
         <button class="btn" data-open="${esc(p.id)}">See the place</button>
@@ -674,7 +680,7 @@ function cardHtml(p) {
     ${media(p, photo(p, 420), 240)}<div class="shade"></div>
     ${photo(p, 420) ? '' : `<span class="cc-ico">${cuteIcon(p.primary, 22, true)}</span>`}
     ${p.inSeason ? '<span class="dotseason" aria-hidden="true"></span>' : ''}
-    <span class="cc-body" aria-hidden="true"><b>${esc(p.name)}</b><span>${fmtMins(p.driveMins)} ${esc(p.dir)}</span></span>
+    <span class="cc-body" aria-hidden="true"><b>${esc(p.name)}</b><span>${fmtMins(p.driveMins)} · ${esc(p.dir)}</span></span>
   </button>`;
 }
 
@@ -746,7 +752,7 @@ function pickHtml(p, why = '') {
     ${media(p, ph, 400)}
     <div class="shade"></div>
     <div class="tags">${p.inSeason ? '<span class="tag season">In season</span>' : ''}${p.verdict ? `<span class="tag">${esc(p.verdict.word)}${p.wx ? `, ${p.wx.tmax}°` : ''}</span>` : ''}</div>
-    <div class="meta"><div class="t">${esc(p.name)}</div><div class="s">${esc(CAT_NAME[p.primary])} · ${fmtMins(p.driveMins)} ${esc(DIRWORD[p.dir] || '')}</div>${why ? `<div class="why">${esc(why)}</div>` : ''}</div>
+    <div class="meta"><div class="t">${esc(p.name)}</div><div class="s">${esc(CAT_NAME[p.primary])} · ${fmtMins(p.driveMins)} · ${esc(DIRWORD[p.dir] || '')}</div>${why ? `<div class="why">${esc(why)}</div>` : ''}</div>
   </button>`;
 }
 
@@ -836,7 +842,7 @@ function renderSaved() {
       ${groups.map(g => `<div class="combo">
         <div class="combo-icons" aria-hidden="true">${g.map(p => cuteIcon(p.primary, 22, true)).join('')}</div>
         <div class="combo-body"><b>${g.map(p => esc(p.name)).join(' + ')}</b>
-          <span>${tripOf(Math.max(...g.map(p => p.driveMins))).name} · about ${fmtMins(Math.max(...g.map(p => p.driveMins)))} ${esc(DIRWORD[g[0].dir] || '')}</span></div>
+          <span>${tripOf(Math.max(...g.map(p => p.driveMins))).name} · about ${fmtMins(Math.max(...g.map(p => p.driveMins)))} · ${esc(DIRWORD[g[0].dir] || '')}</span></div>
         <button class="btn quiet" data-plangroup="${g.map(p => esc(p.id)).join('|')}">Plan this day</button>
       </div>`).join('')}</section>` : ''}
 
@@ -1221,6 +1227,7 @@ function openSheet(html, labelId, edge = 'bottom') {
   if (target) { target.setAttribute('tabindex', '-1'); target.focus({ preventScroll: true }); }
 }
 function closeSheet() {
+  if (document.body.classList.contains('picking')) { document.body.classList.remove('picking'); setTimeout(() => { if (!S.origin && !S.places.length) document.body.classList.add('onboarding-active'); }, 600); }
   if (S.pmap) { try { S.pmap.remove(); } catch {} S.pmap = null; S.pdot = null; }
   if ($('#sheet').hidden) return;
   $('#sheet').hidden = true; $('#sheetBack').hidden = true;
@@ -1249,6 +1256,7 @@ addEventListener('popstate', () => {
   if (S.ex.iso && S.exH) { S.exH = false; S.cmap?.remove(); S.cmap = null; S.ex.iso = null; if (S.view === 'explore') renderExplore(); }
 });
 function closeSheetNow() {
+  if (document.body.classList.contains('picking')) { document.body.classList.remove('picking'); setTimeout(() => { if (!S.origin && !S.places.length) document.body.classList.add('onboarding-active'); }, 600); }
   if (S.pmap) { try { S.pmap.remove(); } catch {} S.pmap = null; S.pdot = null; }
   $('#sheet').hidden = true; $('#sheetBack').hidden = true; $('#app').inert = false;
   if (S.lastFocus && document.contains(S.lastFocus)) S.lastFocus.focus({ preventScroll: true });
@@ -2375,18 +2383,27 @@ function openSettings() {
   const seg = (key, label, opts, cur) => `<div class="seg" role="group" aria-label="${label}">${opts.map(([v, n]) => `<button data-set="${key}:${v}" aria-pressed="${(cur || opts[0][0]) === v}">${n}</button>`).join('')}</div>`;
   openSheet(`<div class="pad">
     <h2 class="sheet-title" id="set-title">Display</h2>
+    <details class="set-group" open><summary><span>Display</span><small>look, text size, distances</small></summary>
     <div class="field"><span>Appearance</span>${seg('theme', 'Appearance', [['auto', 'Match phone'], ['dark', 'Dark'], ['light', 'Light']], s.theme)}</div>
     <div class="field"><span>Text size</span>${seg('text', 'Text size', [['standard', 'Standard'], ['large', 'Large'], ['largest', 'Largest']], s.text)}</div>
     <div class="field"><span>Motion</span>${seg('motion', 'Motion', [['auto', 'Match phone'], ['reduce', 'Reduce']], s.motion)}</div>
     <div class="field"><span>Vibration</span>${seg('haptic', 'Vibration', [['on', 'On'], ['off', 'Off']], s.haptic)}</div>
-    <div class="block ix-today"><h3>Today on your home screen</h3><p class="muted small">Radius cannot make a live widget, because web apps are not allowed to. What it can do: once it is added to your home screen, press and hold its icon and choose Today. That opens Go now straight away, with what is worth doing in the next few hours.</p></div>
-    ${installEvt ? `<div class="field"><span>Install</span><button class="btn quiet" data-act="install">Add Radius to your home screen</button></div>` : ''}
     <div class="field"><span>Distances</span>${seg('unit', 'Distances', [['km', 'Kilometres'], ['mi', 'Miles']], S.unit)}</div>
+    </details>
+    <details class="set-group"><summary><span>Places</span><small>gems filter, kinds of place</small></summary>
     <div class="field"><span>Hidden gems filter</span>${seg('strict', 'Hidden gems', [['off', 'Lesser known'], ['on', 'Truly hidden']], store.getPref('strictGems') ? 'on' : 'off')}</div>
+    <div class="block" style="margin-top:18px"><h3>Kinds of place to show</h3><p class="muted small">A tick means the kind is shown. Tap to switch a kind off; it disappears from the list, picks and map.</p>
+      <div class="kinds" role="group" aria-label="Kinds of place">${CATEGORIES.map(c => `<button class="chip small" data-hidecat="${c.id}" aria-pressed="${!hiddenKinds().has(c.id)}">${catIcon(c.id, 18)}${esc(c.name)}</button>`).join('')}</div></div>
+    </details>
+    <details class="set-group"><summary><span>For you</span><small>your taste, offline areas</small></summary>
     ${tasteCardHtml()}
     ${offlineSettings(packs(), ixEnv())}
-    <div class="block" style="margin-top:18px"><h3>Kinds of place to show</h3><p class="muted small">Switch off the kinds you never want to see. They disappear from the list, picks and map.</p>
-      <div class="kinds" role="group" aria-label="Kinds of place">${CATEGORIES.map(c => `<button class="chip small" data-hidecat="${c.id}" aria-pressed="${!hiddenKinds().has(c.id)}">${catIcon(c.id, 18)}${esc(c.name)}</button>`).join('')}</div></div>
+    </details>
+    <details class="set-group"><summary><span>Home screen</span><small>install and today on your phone</small></summary>
+    <div class="block ix-today"><h3>Today on your home screen</h3><p class="muted small">Radius cannot make a live widget, because web apps are not allowed to. What it can do: once it is added to your home screen, press and hold its icon and choose Today. That opens Go now straight away, with what is worth doing in the next few hours.</p></div>
+    ${installEvt ? `<div class="field"><span>Install</span><button class="btn quiet" data-act="install">Add Radius to your home screen</button></div>` : ''}
+    </details>
+    <details class="set-group"><summary><span>Maintenance</span><small>refresh, saved areas, reset</small></summary>
     <div class="block" style="margin-top:18px"><h3>Refresh</h3>
       <div class="set-acts">
         <button class="btn quiet" data-act="newpick">Show a different top pick</button>
@@ -2399,6 +2416,7 @@ function openSettings() {
     <div class="block"><h3>Saved areas</h3><p class="muted small">Areas you have looked at stay on this phone for 30 days so they open instantly. Clearing them makes the next visit scan again; your Saved and Been lists stay.</p>
       <button class="btn quiet" data-act="clear">Clear saved areas</button></div>
     <div class="block"><h3>App data</h3><p class="muted small">A complete reset permanently deletes this phone's Saved and Been places, trips, preferences, recent searches, hidden-place choices, scanned areas and cached app files. Radius will restart with its welcome guide.</p><button class="btn danger" data-act="resetapp">Reset the entire app</button></div>
+    </details>
     <div class="block"><h3>Where the data comes from</h3><p class="muted small">Places: OpenStreetMap contributors and Wikidata. Photos: Wikimedia Commons. Summaries: Wikipedia. Weather and climate: Open-Meteo. Place search: Nominatim. Map: OpenFreeMap, OpenMapTiles and OpenStreetMap. Your location stays on this phone.</p></div>
   </div>`, 'set-title');
 }
@@ -2420,7 +2438,7 @@ function showOnboarding() {
 async function completeOnboarding(action) {
   store.setPref('onboarded', true);
   document.body.classList.remove('onboarding-active');
-  if (action === 'search') return askPlace();
+  if (action === 'search') { document.body.classList.add('picking'); return askPlace(); }
   locate();
 }
 function confirmFullReset() {

@@ -1618,3 +1618,35 @@ body[data-view="explore"] #status, body[data-view="saved"] #status, body[data-vi
 
 .dial-svg .heat { fill: var(--moss); stroke: none; }
 .dial-svg .heatmap { mix-blend-mode: normal; }
+
+/* Chip rows that scroll sideways fade out at the edge, so it is clear there is more */
+.region-row { padding-right: 30px; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 34px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 34px), transparent); }
+/* Picking a place on first launch: nothing from the welcome page or the tab bar shows behind the picker */
+body.picking .welcome, body.picking .tabs { visibility: hidden; }
+/* Explore: first row fits the screen, and the search field uses the same focus ring as everything else */
+.ex-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+.ex-controls .exview { max-width: none; }
+.ex-controls .btn { flex: none; white-space: nowrap; padding: 0 14px; }
+#view-explore .exbox input { border: 1.5px solid var(--line); background: var(--surface); color: var(--text); box-shadow: none; }
+#view-explore .exbox input:focus, #view-explore .exbox input:focus-visible { outline: none; border-color: var(--amber); box-shadow: 0 0 0 3px var(--amber-wash); }
+/* Go now: the four time windows always fit on one screen */
+.ix-chips { flex-wrap: wrap; }
+.ix-chips .chip { flex: 1 1 auto; justify-content: center; }
+/* Card names break long words instead of being cut off */
+.cc-body b { overflow-wrap: anywhere; hyphens: auto; font-size: .98rem; }
+
+/* Settings: grouped into sections that open and close, so it is not one endless sheet */
+.set-group { border-top: 1px solid var(--line); margin: 0; }
+.set-group:last-of-type { border-bottom: 1px solid var(--line); }
+.set-group > summary { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-height: 56px; padding: 14px 2px; cursor: pointer; list-style: none; }
+.set-group > summary::-webkit-details-marker { display: none; }
+.set-group > summary span { font-family: var(--display); font-weight: 800; font-size: 1.08rem; }
+.set-group > summary small { color: var(--muted); font-size: .8rem; flex: 1; text-align: right; }
+.set-group > summary::after { content: ''; width: 9px; height: 9px; flex: none; margin-left: 6px; align-self: center; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); transition: transform .2s ease; }
+.set-group[open] > summary::after { transform: rotate(-135deg); }
+.set-group > :not(summary) { margin-bottom: 14px; }
+@media (prefers-reduced-motion: reduce) { .set-group > summary::after { transition: none; } }
+/* Kinds of place: on has a tick and a warm fill, off is dashed and struck through, so it is clear which is which */
+.kinds .chip[aria-pressed="true"] { background: var(--amber-wash); color: var(--text); border: 1.5px solid color-mix(in srgb, var(--amber) 55%, var(--line)); }
+.kinds .chip[aria-pressed="true"]::after { content: '\2713'; margin-left: 6px; font-weight: 800; color: var(--amber-text); }
+.kinds .chip[aria-pressed="false"] { background: transparent; color: var(--muted); border: 1.5px dashed var(--line); opacity: .75; text-decoration: line-through; }

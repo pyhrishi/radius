@@ -65,3 +65,10 @@ test('today: only what can be seen and got back from in the daylight that is lef
   assert.equal(todayPicks(ps, { daylightMins: 100 }).picks.length, 0);
   assert.ok(todayPicks(ps, {}).reachMins === 150);
 });
+
+import { categorise } from '../js/engine/score.js';
+test('theme parks are Adventure, not Farms, gardens & villages', () => {
+  assert.equal(categorise({ name: 'Disneyland Paris', desc: 'resort with Disney Village and a market', types: [], queries: [] }).primary, 'adventure');
+  assert.equal(categorise({ name: 'Parc Astérix', desc: 'theme park', types: [] }).primary, 'adventure');
+  assert.notEqual(categorise({ name: 'Jardin des Plantes', desc: 'botanical garden', types: [] }).primary, 'adventure');
+});

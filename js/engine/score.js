@@ -11,7 +11,9 @@ export function categorise(place) {
     .replace(/wd:q(23397|131681|12323)/g, 'lake').replace(/wd:q(46169|473972)/g, 'national park')
     .replace(/wd:q(33506)/g, 'museum').replace(/wd:q(839954|4989906)/g, 'archaeological monument').replace(/wd:q35509/g, 'cave').replace(/wd:q22698/g, 'park').replace(/wd:q(2416723|194195)/g, 'theme park');
   const cats = CATEGORIES.filter(c => c.rx.test(all)).map(c => c.id);
-  const primary = CATEGORIES.find(c => c.rx.test(own))?.id || cats[0] || 'hills';
+  // theme parks are often caught by 'village' or 'market' in a resort name or description, so they are recognised first
+  const park = /theme park|amusement park|water park/.test(all) || /disneyland|legoland|europa-park|parc ast[ée]rix|six flags|universal studios|futuroscope|puy du fou|walibi|phantasialand|efteling/.test(own);
+  const primary = (park && !/zoo|safari|museum/.test(own) ? 'adventure' : null) || CATEGORIES.find(c => c.rx.test(own))?.id || cats[0] || 'hills';
   return { primary, cats: [...new Set([primary, ...cats])] };
 }
 
