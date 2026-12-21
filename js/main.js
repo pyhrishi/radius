@@ -115,10 +115,15 @@ function locate({ quiet = false } = {}) {
   navigator.geolocation.getCurrentPosition(pos => {
     S.locating = false;
     const o = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-    if (quiet && S.origin && haversineKm(S.origin, o) < 15) return; // still in the same area: keep what's on screen
+    if (quiet && S.origin) {
+      const moved = haversineKm(S.origin, o);
+      if (moved < 0.5) return;                                  // standing still: nothing to redo
+      if ((S.key === areaKey(o) || moved < 15) && S.places.length && !S.building) { moveOrigin(o); return; }   // same scanned area: re-measure from where you are now, no rescan
+      if (moved < 15 && S.building) return;                     // a scan is running here already
+    }
     setOrigin(o, 'Near you');
     reverseName(o).then(n => { if (n && S.mode === 'gps') { S.placeName = n; S.label = `Near ${n}`; renderWhere(); store.setPref('last', { origin: o, label: S.label, mode: 'gps' }); } });
-  }, () => { if (quiet) return; S.locating = false; setWhere('Location is off', 'Pick a place to start from'); renderAll(); askPlace('Location is off for Radius. Turn it on in your phone settings, or pick a place instead.'); }, { timeout: 15000, maximumAge: 600000 });
+  }, () => { if (quiet) return; S.locating = false; setWhere('Location is off', 'Pick a place to start from'); renderAll(); askPlace('Location is off for Radius. Turn it on in your phone settings, or pick a place instead.'); }, { timeout: 15000, maximumAge: quiet ? 20000 : 600000 });
 }
 
 async function reverseName(o) {
@@ -134,6 +139,23 @@ function renderWhere() {
   $('#whereLabel').textContent = S.label;
   $('#whereSub').textContent = (S.scanLine && ['discover', 'map'].includes(S.view) ? S.scanLine : '') || S.sub || 'Within 300 km · tap to change';
 }
+
+/** You moved inside the area already scanned: every distance and time is measured again from your real position. */
+const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+function moveOrigin(o) {
+  S.origin = o;
+  const re = p => { const km = Math.round(haversineKm(o, p) * 10) / 10; p.crowKm = km; p.driveMins = estimateMins(km); p.road = false; p.bearing = Math.round(bearingDeg(o, p)); p.dir = COMPASS[Math.round(p.bearing / 45) % 8]; };
+  S.places.forEach(re); S.all?.forEach?.(re);
+  S.places.sort((x, y) => x.crowKm - y.crowKm);
+  const roads = roadCache(); for (const p of S.places) if (roads[p.id]) { p.driveMins = roads[p.id]; p.road = true; }
+  store.setPref('last', { origin: o, label: S.label, mode: 'gps' });
+  decorate(); renderAll(); idle(() => refineRoads());
+}
+// Live location: look again when the app comes back to the front and every few minutes while it is open.
+let lastLocate = 0;
+function relocateQuiet() { if (S.mode !== 'gps' || S.locating || document.hidden || Date.now() - lastLocate < 60000) return; lastLocate = Date.now(); locate({ quiet: true }); }
+document.addEventListener('visibilitychange', relocateQuiet);
+setInterval(relocateQuiet, 180000);
 
 async function setOrigin(o, label) {
   S.origin = o; S.sub = ''; S.label = label; renderWhere();
@@ -176,7 +198,7 @@ function netBanner() {
 }
 addEventListener('online', netBanner); addEventListener('offline', netBanner); netBanner();
 const idle = f => (window.requestIdleCallback || (g => setTimeout(g, 1500)))(f);
-const roadKey = () => `radius:roads:${S.key}`;
+const roadKey = () => `radius:roads:${S.key}:${S.mode === 'gps' && S.origin ? `${S.origin.lat.toFixed(2)},${S.origin.lng.toFixed(2)}` : 'fixed'}`;
 const roadCache = () => { try { return JSON.parse(localStorage.getItem(roadKey())) || {}; } catch { return {}; } };
 /** Real road times for the 40 places most likely to be opened, once per area; the rest keep the straight-line estimate. */
 async function refineRoads() {
@@ -2908,3 +2930,4 @@ function openSharedLink() {
   }
   (window.requestIdleCallback || (f => setTimeout(f, 4000)))(() => ensureLeaflet().catch(() => {}));
 })();
+if (location.search.includes('debug')) window.__r = { S, moveOrigin };
