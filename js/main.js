@@ -39,7 +39,7 @@ import { TRIPS, tripOf, taste, smartScore, reasonFor, forYou, diversify, notabil
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const fmtMins = m => (m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ' ' + String(m % 60).padStart(2, '0') : ''}`);
+const fmtMins = m => (m < 5 ? 'Under 5 min' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ' ' + String(m % 60).padStart(2, '0') : ''}`);
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DIRWORD = { N: 'north', NE: 'north-east', E: 'east', SE: 'south-east', S: 'south', SW: 'south-west', W: 'west', NW: 'north-west' };
 const FAME = { hidden: 'Hidden', 'lesser-known': 'Lesser known', known: 'Known', classic: 'Classic' };
@@ -350,7 +350,8 @@ function picks() {
   const done = store.done(), week = Math.floor(Date.now() / (7 * 864e5));
   const jitter = id => { let h = 0; for (const c of id + week) h = (h * 31 + c.charCodeAt(0)) >>> 0; return (h % 1000) / 1000; };
   const t = myTaste();
-  const score = p => (p.fits ? p.fits[nowMonth] * 0.35 : 0.15) + (p.verdict ? (p.verdict.ok ? 0.3 : -0.3) : 0) + (hasPhoto(p) ? 0.35 : 0) + (1 - (p.fame ?? 0.5)) * 0.15 + jitter(p.id) * 0.12 + (t.ready ? (t.cat[p.primary] || 0) * 0.25 : 0) + (p.landmark ? 0.3 : 0);
+  const reach = p => Math.min(0.6, Math.max(0, (p.driveMins ?? 0) - 120) / 480);   // a top pick should be a day out, not a 7 hour drive
+  const score = p => -reach(p) + (p.fits ? p.fits[nowMonth] * 0.35 : 0.15) + (p.verdict ? (p.verdict.ok ? 0.3 : -0.3) : 0) + (hasPhoto(p) ? 0.35 : 0) + (1 - (p.fame ?? 0.5)) * 0.15 + jitter(p.id) * 0.12 + (t.ready ? (t.cat[p.primary] || 0) * 0.25 : 0) + (p.landmark ? 0.3 : 0);
   const pool = S.places.filter(p => p.trust !== 'unconfirmed' && !done[p.id] && p.gemLabel !== 'classic' && (hasPhoto(p) || p.sitelinks > 0 || p.landmark)).sort((a, b) => score(b) - score(a));
   const out = [], cats = {}, dirs = {};
   for (const p of pool) {
