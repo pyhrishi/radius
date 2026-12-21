@@ -1213,8 +1213,9 @@ function fitMap() {
   S.map.invalidateSize();
   const key = `${S.key}|${S.band}`;
   if (S.mapFitKey === key) return;
-  S.mapFitKey = key;
-  const km = S.band === 'all' ? 300 : Math.min(300, BANDS.find(x => x.id === S.band).max);
+  if (S.mapFitKey !== key && !S.refit) S.mapWide = false;   // a new place or band opens close in; the fit button widens to the whole ring
+  S.refit = false; S.mapFitKey = key;
+  const km = S.band === 'all' ? (S.mapWide ? 300 : 120) : Math.min(300, BANDS.find(x => x.id === S.band).max);
   S.map.fitBounds(L.latLng(S.origin.lat, S.origin.lng).toBounds(km * 2000), {
     paddingTopLeft: [8, $('#mapTop').offsetHeight + 8], paddingBottomRight: [8, $('#mapCards').offsetHeight + 8], animate: !reduced(),
   });
@@ -2827,7 +2828,7 @@ document.addEventListener('click', async e => {
   }
   if (d.act === 'install') { const e = installEvt; installEvt = null; closeSheet(); return e?.prompt(); }
   if (d.act === 'close') return closeSheet();
-  if (d.act === 'recenter') { S.mapFitKey = null; return renderMap(); }
+  if (d.act === 'recenter') { S.mapWide = !S.mapWide; S.refit = true; S.mapFitKey = null; return renderMap(); }
   if (d.act === 'zoomin') return S.map?.zoomIn();
   if (d.act === 'zoomout') return S.map?.zoomOut();
   if (d.act === 'newpick') { if (S.heroId) (S.heroSkip ||= new Set()).add(S.heroId); if (S.view !== 'discover') setView('discover'); else renderAll(); closeSheet(); $('#view-discover').scrollTo?.(0, 0); const h = $('#hero-name'); if (h) announce(`New top pick: ${h.textContent}`, false); return; }

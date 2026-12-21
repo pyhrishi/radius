@@ -99,3 +99,8 @@ test('today: rain moves the pick away from outdoor places', () => {
   const r = todayPlan({ places: [P('hill', { primary: 'hills' }), P('fort', { primary: 'history' })], now: new Date(2026, 11, 19, 6, 0), wxOf: () => rain });
   assert.ok(r.none || r.pick.p.id !== 'hill');
 });
+test('today: worth-leaving-for beats the park next door', () => {
+  const ps = [P('park', { primary: 'farms', driveMins: 3, sitelinks: 0 }), P('fort', { primary: 'history', driveMins: 35, sitelinks: 60, landmark: 'its walls' })];
+  const r = todayPlan({ places: ps, now: new Date(2026, 11, 16, 9, 0), wxOf: () => clear });
+  assert.equal(r.pick.p.id, 'fort');
+});
