@@ -17,12 +17,12 @@ export const FREE = [{ h: 2, label: '2 hours' }, { h: 3, label: '3 hours' }, { h
  * Needs: now (Date), hours free, places with driveMins, and wxOf(place) for today's weather (or null).
  * A place qualifies if there and back plus a worthwhile stay fits, it is open and in daylight when you would be there, and the weather is not against it.
  */
-export function goNow({ places, now = new Date(), hours = 3, wxOf = () => null, done = {}, skipped = {}, taste = null, minStay = 40, distBias = 0.5, nearPenalty = 0, fameW = 0.2 }) {
+export function goNow({ places, now = new Date(), hours = 3, wxOf = () => null, done = {}, skipped = {}, taste = null, minStay = 40, distBias = 0.5, nearPenalty = 0, fameW = 0.2, minDrive = 0 }) {
   const free = Math.round(hours * 60);
   const leave = Math.ceil((now.getHours() * 60 + now.getMinutes() + 5) / 5) * 5;
   const month = now.getMonth(), out = [];
   for (const p of places) {
-    if (p.far || p.driveMins == null || skipped[p.id] || done[p.id]) continue;
+    if (p.far || p.driveMins == null || p.driveMins < minDrive || skipped[p.id] || done[p.id]) continue;
     const d = p.driveMins, room = free - 2 * d;
     if (room < Math.min(minStay, stayFor(p))) continue;
     const stay = Math.min(stayFor(p), room), arrive = leave + d, back = leave + 2 * d + stay;
@@ -147,14 +147,16 @@ export function todayPlan({ places, now = new Date(), wxOf = () => null, done = 
   const options = weekend
     ? [{ start: 6 * 60 + 45, hours: 8 }, { start: 6 * 60 + 45, hours: 6 }, { start: 6 * 60 + 45, hours: 4 }, { start: 11 * 60, hours: 5 }]
     : [{ start: 16 * 60, hours: 2.5 }, { start: 16 * 60, hours: 2 }];
-  for (const o of options) {
-    const start = Math.max(o.start, Math.ceil(nowMin / 5) * 5);
-    if (start > (weekend ? 15 * 60 : 16 * 60 + 30)) continue;       // too late in the day to start an outing
-    const base = new Date(now); base.setHours(0, 0, 0, 0); base.setMinutes(start - 5);
-    const r = goNow({ places, now: base, hours: o.hours - (start - o.start) / 60 > 1.5 ? o.hours : o.hours, wxOf, done, skipped, taste, minStay: weekend ? 60 : 40, distBias: 0.25, nearPenalty: 0.35, fameW: 0.6 });
-    if (r.none) continue;
-    const pick = r.picks[0];
-    return { none: false, weekend, kind: weekend ? 'day out' : 'after work', pick, backup: r.picks[1] || null, weather: wxOf(pick.p) };
+  for (const minDrive of [12, 0]) {          // something worth leaving for first; the park next door only if nothing else fits
+    for (const o of options) {
+      const start = Math.max(o.start, Math.ceil(nowMin / 5) * 5);
+      if (start > (weekend ? 15 * 60 : 16 * 60 + 30)) continue;       // too late in the day to start an outing
+      const base = new Date(now); base.setHours(0, 0, 0, 0); base.setMinutes(start - 5);
+      const r = goNow({ places, now: base, hours: o.hours, wxOf, done, skipped, taste, minStay: weekend ? 60 : 40, distBias: 0.25, nearPenalty: 0.35, fameW: 0.6, minDrive });
+      if (r.none) continue;
+      const pick = r.picks[0];
+      return { none: false, weekend, kind: weekend ? 'day out' : 'after work', pick, backup: r.picks[1] || null, weather: wxOf(pick.p) };
+    }
   }
   return { none: true, weekend };
 }

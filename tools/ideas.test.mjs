@@ -104,3 +104,9 @@ test('today: worth-leaving-for beats the park next door', () => {
   const r = todayPlan({ places: ps, now: new Date(2026, 11, 16, 9, 0), wxOf: () => clear });
   assert.equal(r.pick.p.id, 'fort');
 });
+test('today: never the place next door when something else fits, but falls back to it', () => {
+  const near = P('next', { driveMins: 3, sitelinks: 90, landmark: 'fame' }), mid = P('mid', { primary: 'history', driveMins: 30, sitelinks: 5 });
+  const now = new Date(2026, 11, 16, 9, 0);
+  assert.equal(todayPlan({ places: [near, mid], now, wxOf: () => clear }).pick.p.id, 'mid');
+  assert.equal(todayPlan({ places: [near], now, wxOf: () => clear }).pick.p.id, 'next');
+});
