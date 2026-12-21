@@ -18,11 +18,11 @@ import { fetchT } from './area.js';
 import { WORLD, REGIONS, flag, fold, localMatches, fromNominatim, usable } from './worldcities.js';
 import { placeLink, parsePlaceLink, icsEvent, fuelCost } from './share.js';
 import { placeIntel, NOUN } from './placeintel.js';
-import { goNow, weekendShape, pickTripFor, savedAlerts, seasonCalendar, nextDays } from './ideas.js';
+import { goNow, todayPlan, weekendShape, pickTripFor, savedAlerts, seasonCalendar, nextDays } from './ideas.js';
 import * as off from './offline.js';
 import { tripLink, parseTripLink } from './tripshare.js';
 import { liveState } from './live.js';
-import { offlineRow, offlineSettings, liveScreen, sharedTripSheet, goNowBar, goNowSheet, weekendCard, weekendSheet, alertsCard, seasonSection } from './ideasui.js';
+import { offlineRow, offlineSettings, liveScreen, sharedTripSheet, goNowBar, goNowSheet, todayCard, todayAsk, weekendCard, weekendSheet, alertsCard, seasonSection } from './ideasui.js';
 import { piHero, piCards, piDayHere, piDayHereLoading, piWeek } from './placeui.js';
 import { openNow } from './hours.js';
 import { daylightLeft, goldenHour, clock as sunClock } from './sun.js';
@@ -379,6 +379,19 @@ function goNowRun() {
   const now = placeNow(), iso = placeToday();
   return goNow({ places: S.places, now, hours: S.goHours || 3, wxOf: p => (S.fc ? dayFor(S.fc, p, iso) : null), done: store.done(), skipped: store.skipped(), taste: myTaste() });
 }
+const todaySkips = () => { const v = store.getPref('todayskip'); return v && v.date === placeToday() ? v.ids : []; };
+function dailyPickHtml() {
+  if (!S.places.length || !S.origin) return '';
+  const iso = placeToday(), sk = { ...store.skipped() };
+  for (const id of todaySkips()) sk[id] = true;
+  const plan = todayPlan({ places: S.places, now: placeNow(), wxOf: p => (S.fc ? dayFor(S.fc, p, iso) : null), done: store.done(), skipped: sk, taste: myTaste() });
+  const gone = store.getPref('todaygo');
+  let ask = '';
+  if (gone && gone.date !== iso && Date.now() - gone.at < 4 * 86400000) { const gp = S.places.find(p => p.id === gone.id) || store.saved()[gone.id]?.place; if (gp) ask = todayAsk(gp, ixEnv()); }
+  if (plan.none) return ask;
+  const d = placeNow(), word = d.getDay() === 0 || d.getDay() === 6 ? d.toLocaleDateString([], { weekday: 'long' }) : 'Today';
+  return ask + todayCard(plan, ixEnv(), { dayWord: word });
+}
 function openGoNow() {
   S.goHours ||= 3;
   const t = placeNow().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), at = S.mode === 'gps' || !placeClockKnown(S.fc, S.origin) ? '' : ` in ${S.placeName || S.label.replace(/^(Near|Around) /, '')}`;
@@ -586,7 +599,8 @@ function renderDiscover() {
     : S.skyState === 'error' ? `<button class="chip small fc-note" data-act="retrysky" aria-label="Forecast unavailable, so picks ignore the weather. Retry">Forecast unavailable · Retry</button>` : ''}
 
   ${liveBanner()}
-  ${S.places.length ? goNowBar(S.mode === 'gps' ? '' : esc(S.placeName || S.label.replace(/^(Near|Around) /, ''))) : ''}
+  ${dailyPickHtml()}
+  ${S.places.length ? goNowBar(S.mode === 'gps' ? '' : esc(S.placeName || S.label.replace(/^(Near|Around) /, '')), true) : ''}
   ${alertsCard(alertsNow(), ixEnv(), 2)}
   ${S.mode === 'gps' && S.fc ? weekendCard(weekendDays(), ixEnv()) : ''}
 
@@ -2614,7 +2628,7 @@ document.addEventListener('click', async e => {
     if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every drive time' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
     return;
   }
-  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-tlen],[data-tkind],[data-topen],[data-tway],[data-mapmode],[data-gotrips],[data-tsel],[data-multi],[data-from],[data-fromlen],[data-fromway],[data-fromopen],[data-ppl],[data-dayhere],[data-jump],[data-gonow],[data-gohours],[data-weekend],[data-wkopen],[data-smonth],[data-offsave],[data-offdel],[data-live],[data-livego],[data-sharedmake],[data-jrate],[data-jmood],[data-jphotodel],[data-tasteforget],[data-tasterestore],[data-yearopen],[data-yrimg],[data-sheetclose]');
+  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-tlen],[data-tkind],[data-topen],[data-tway],[data-mapmode],[data-gotrips],[data-tsel],[data-multi],[data-from],[data-fromlen],[data-fromway],[data-fromopen],[data-ppl],[data-dayhere],[data-jump],[data-gonow],[data-todaygo],[data-todayskip],[data-todayrate],[data-gohours],[data-weekend],[data-wkopen],[data-smonth],[data-offsave],[data-offdel],[data-live],[data-livego],[data-sharedmake],[data-jrate],[data-jmood],[data-jphotodel],[data-tasteforget],[data-tasterestore],[data-yearopen],[data-yrimg],[data-sheetclose]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
   if (d.tab) return goTab(d.tab);
@@ -2704,6 +2718,15 @@ document.addEventListener('click', async e => {
   if (d.live) return d.live === 'resume' ? resumeLive() : liveAct(d.live);
   if (d.livego) return startLive();
   if (d.sharedmake) return makeSharedMine();
+  if (d.todayskip) { const v = store.getPref('todayskip'), iso = placeToday(); store.setPref('todayskip', { date: iso, ids: [...(v && v.date === iso ? v.ids : []), d.todayskip] }); renderDiscover(); return announce('Here is another pick'); }
+  if (d.todaygo) { store.setPref('todaygo', { id: d.todaygo, date: placeToday(), at: Date.now() }); return; }
+  if (d.todayrate) {
+    const id = t.dataset.id, g = store.getPref('todaygo'), pl = S.places.find(x => x.id === id);
+    if (d.todayrate === 'up' && pl && !store.done()[id]) store.toggleDone(id, pl);
+    if (d.todayrate === 'down' && pl && !store.skipped()[id]) store.toggleSkipped(id, pl);
+    if (g && g.id === id) store.setPref('todaygo', null);
+    invalidateTaste(); renderDiscover(); return announce(d.todayrate === 'x' ? 'Okay' : 'Thanks, noted');
+  }
   if (d.gonow) return openGoNow();
   if (d.gohours) { S.goHours = +d.gohours; const out = $('#gn-out'), r = goNowRun(); if (out) { out.innerHTML = goNowSheet(r, S.goHours, ixEnv()).split('<div id="gn-out" class="ix-list">')[1].replace(/<\/div><\/div>$/, ''); observePhotos(out); } document.querySelectorAll('#sheet [data-gohours]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.gohours === S.goHours))); return; }
   if (d.weekend) return openWeekend();

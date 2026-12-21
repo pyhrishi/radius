@@ -77,3 +77,25 @@ test('goNow suggests nothing in the small hours, and only places you would reach
   const day = goNow({ places, now: new Date(2026, 11, 20, 10, 0), hours: 3 });
   assert.equal(day.picks.length, 1);
 });
+
+import { todayPlan } from '../js/ideas.js';
+test('today: weekend gets a long outing leaving early, weekday an after-work window', () => {
+  const ps = [P('near', { driveMins: 30 }), P('far', { driveMins: 150, crowKm: 120 })];
+  const sat = todayPlan({ places: ps, now: new Date(2026, 11, 19, 6, 0), wxOf: () => clear });   // Saturday
+  assert.equal(sat.none, false); assert.equal(sat.weekend, true);
+  assert.equal(sat.pick.leave, 6 * 60 + 45);
+  const wed = todayPlan({ places: ps, now: new Date(2026, 11, 16, 9, 0), wxOf: () => clear });  // Wednesday
+  assert.equal(wed.weekend, false); assert.equal(wed.pick.leave, 16 * 60);
+  assert.equal(wed.pick.p.id, 'near');                       // 150 min each way cannot fit after work
+});
+test('today: nothing in the evening after dark, and skipped or been places are not offered', () => {
+  const ps = [P('a', { driveMins: 30 })];
+  assert.equal(todayPlan({ places: ps, now: new Date(2026, 11, 16, 20, 0), wxOf: () => clear }).none, true);
+  assert.equal(todayPlan({ places: ps, now: new Date(2026, 11, 19, 6, 0), wxOf: () => clear, skipped: { a: true } }).none, true);
+  assert.equal(todayPlan({ places: ps, now: new Date(2026, 11, 19, 6, 0), wxOf: () => clear, done: { a: true } }).none, true);
+});
+test('today: rain moves the pick away from outdoor places', () => {
+  const rain = { ...clear, code: 65, rainMm: 30, rainProb: 90 };
+  const r = todayPlan({ places: [P('hill', { primary: 'hills' }), P('fort', { primary: 'history' })], now: new Date(2026, 11, 19, 6, 0), wxOf: () => rain });
+  assert.ok(r.none || r.pick.p.id !== 'hill');
+});

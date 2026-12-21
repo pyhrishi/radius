@@ -137,3 +137,24 @@ export function nextDays(now = new Date(), n = 7) {
     return { date: iso(d), label: i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : WD[d.getDay()], weekend: [0, 6].includes(d.getDay()) };
   });
 }
+
+/**
+ * Today's one decision. A weekend day gets a long outing from early morning, a weekday gets an after-work window.
+ * Returns { kind, label, pick, backup, weather } or { none: true }. Uses goNow for the hard rules (daylight, open hours, weather, time fit).
+ */
+export function todayPlan({ places, now = new Date(), wxOf = () => null, done = {}, skipped = {}, taste = null }) {
+  const dow = now.getDay(), weekend = dow === 0 || dow === 6, nowMin = now.getHours() * 60 + now.getMinutes();
+  const options = weekend
+    ? [{ start: 6 * 60 + 45, hours: 8 }, { start: 6 * 60 + 45, hours: 6 }, { start: 6 * 60 + 45, hours: 4 }, { start: 11 * 60, hours: 5 }]
+    : [{ start: 16 * 60, hours: 2.5 }, { start: 16 * 60, hours: 2 }];
+  for (const o of options) {
+    const start = Math.max(o.start, Math.ceil(nowMin / 5) * 5);
+    if (start > (weekend ? 15 * 60 : 16 * 60 + 30)) continue;       // too late in the day to start an outing
+    const base = new Date(now); base.setHours(0, 0, 0, 0); base.setMinutes(start - 5);
+    const r = goNow({ places, now: base, hours: o.hours - (start - o.start) / 60 > 1.5 ? o.hours : o.hours, wxOf, done, skipped, taste, minStay: weekend ? 60 : 40 });
+    if (r.none) continue;
+    const pick = r.picks[0];
+    return { none: false, weekend, kind: weekend ? 'day out' : 'after work', pick, backup: r.picks[1] || null, weather: wxOf(pick.p) };
+  }
+  return { none: true, weekend };
+}

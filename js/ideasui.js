@@ -13,8 +13,8 @@ const ICON = {
 export const ixIcon = (n, s) => ico(ICON[n] || '', s);
 
 /** The "Go now" button on Discover. */
-export function goNowBar(where = '') {
-  return `<button class="ix-go" data-gonow="1" aria-label="Go now: what to do with the next few free hours">
+export function goNowBar(where = '', quiet = false) {
+  return `<button class="ix-go${quiet ? ' alt' : ''}" data-gonow="1" aria-label="Go now: what to do with the next few free hours">
     <span class="ix-go-i">${ico(ICON.bolt, 22)}</span>
     <span class="ix-go-t"><b>Free for a few hours?</b><small>Go now: what is worth leaving for${where ? ` around ${where}` : ''}, this minute</small></span>${ico(ICON.go, 20)}</button>`;
 }
@@ -141,4 +141,28 @@ export function sharedTripSheet(t, e) {
     ${t.days.map((d, i) => `<article class="ix-day"><header><b>${t.days.length > 1 ? `Day ${i + 1}` : 'The plan'}</b><span class="ix-mode">${d.length} ${d.length === 1 ? 'stop' : 'stops'}</span></header>
       <ol class="ix-stops">${d.map(s => `<li><div class="ix-stopline"><span class="ix-dot" style="background:var(--c-${e.esc(s.primary)}, var(--amber))"></span><b>${e.esc(s.name)}</b><small>${s.t ? `${e.clock(s.t)} · ` : ''}${e.fmt(s.stay)}</small></div></li>`).join('')}</ol></article>`).join('')}
     <div class="ix-act"><button class="btn" data-sharedmake="1">Make it my plan</button></div></div>`;
+}
+
+/** The one decision for today, on top of Discover. */
+export function todayCard(plan, e, { dayWord = 'Today' } = {}) {
+  const c = plan.pick, p = c.p, ph = e.photo(p, 480), w = plan.weather;
+  const wx = w ? ` · ${w.tmax}°` : '';
+  return `<section class="todaycard" aria-labelledby="td-h">
+    <p class="td-kick"><b>${e.esc(dayWord)}</b> · ${e.esc(plan.kind)}${e.esc(wx)}</p>
+    <button class="td-open" data-open="${e.esc(p.id)}" aria-label="Open ${e.esc(p.name)}">
+      <span class="td-th">${e.media(p, ph, 220)}</span>
+      <span class="td-tx"><small>${e.esc(e.CAT_NAME[p.primary] || '')}</small><b id="td-h">${e.esc(p.name)}</b></span></button>
+    <span class="ix-chain td-chain"><i><em>Leave</em>${e.clock(c.leave)}</i><u></u><i><em>There</em>${e.clock(c.arrive)}</i><u></u><i><em>Back by</em>${e.clock(c.back)}</i></span>
+    <ul class="ix-why">${c.reasons.slice(0, 3).map(r => `<li>${e.esc(r)}</li>`).join('')}${c.warns.map(r => `<li class="w">${e.esc(r)}</li>`).join('')}</ul>
+    <div class="ix-act"><a class="btn" href="${dirsUrl(p)}" target="_blank" rel="noopener" data-todaygo="${e.esc(p.id)}">${ico(ICON.go, 18)}Let's go</a>
+      <button class="btn textlink" data-todayskip="${e.esc(p.id)}">Not today</button></div></section>`;
+}
+
+/** After a Let's go, a day later: was it good? */
+export function todayAsk(p, e) {
+  return `<section class="todayask" aria-label="How was ${e.esc(p.name)}">
+    <p><b>How was ${e.esc(p.name)}?</b><small>It sharpens tomorrow's pick.</small></p>
+    <div class="ix-act"><button class="btn outline" data-todayrate="up" data-id="${e.esc(p.id)}">Loved it</button>
+      <button class="btn quiet" data-todayrate="down" data-id="${e.esc(p.id)}">Not for me</button>
+      <button class="btn textlink" data-todayrate="x" data-id="${e.esc(p.id)}">Didn't go</button></div></section>`;
 }

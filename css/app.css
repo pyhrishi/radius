@@ -1650,3 +1650,23 @@ body.picking .welcome, body.picking .tabs { visibility: hidden; }
 .kinds .chip[aria-pressed="true"] { background: var(--amber-wash); color: var(--text); border: 1.5px solid color-mix(in srgb, var(--amber) 55%, var(--line)); }
 .kinds .chip[aria-pressed="true"]::after { content: '\2713'; margin-left: 6px; font-weight: 800; color: var(--amber-text); }
 .kinds .chip[aria-pressed="false"] { background: transparent; color: var(--muted); border: 1.5px dashed var(--line); opacity: .75; text-decoration: line-through; }
+
+/* Today: one decision at the top of Discover */
+.todaycard { margin: 14px 0 0; padding: 16px; border-radius: 24px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 10px 30px rgba(30,40,30,.08); display: grid; gap: 12px; }
+.td-kick { margin: 0; font-size: .78rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.td-kick b { color: var(--amber-text); }
+.td-open { display: grid; grid-template-columns: 96px 1fr; gap: 14px; align-items: center; text-align: left; padding: 0; background: none; border: 0; color: inherit; }
+.td-th { display: block; position: relative; width: 96px; height: 96px; border-radius: 18px; overflow: hidden; background: var(--raised); }
+.td-th .media { position: absolute; inset: 0; }
+.td-tx { display: grid; gap: 4px; min-width: 0; }
+.td-tx small { color: var(--muted); font-size: .8rem; }
+.td-tx b { font-family: var(--display); font-weight: 800; font-size: 1.35rem; line-height: 1.15; overflow-wrap: anywhere; }
+.td-chain { margin: 0; }
+.todaycard .ix-act { display: flex; gap: 10px; align-items: center; }
+.todaycard .ix-act .btn:first-child { flex: 1; justify-content: center; }
+.ix-go.alt { background: var(--surface); color: var(--text); border: 1px solid var(--line); box-shadow: none; min-height: 60px; }
+.ix-go.alt .ix-go-i { background: color-mix(in srgb, var(--amber) 22%, transparent); color: var(--amber-text); }
+.todayask { margin: 14px 0 0; padding: 14px 16px; border-radius: 20px; background: var(--amber-wash); border: 1px solid color-mix(in srgb, var(--amber) 40%, var(--line)); display: grid; gap: 10px; }
+.todayask p { margin: 0; display: grid; gap: 2px; }
+.todayask small { color: var(--muted); }
+.todayask .ix-act { display: flex; flex-wrap: wrap; gap: 8px; }
