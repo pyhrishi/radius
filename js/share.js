@@ -5,6 +5,13 @@ export function placeLink(p, base = 'https://pyhrishi.github.io/radius/') {
   const d = [p.name, +p.lat.toFixed(5), +p.lng.toFixed(5), p.primary || '', p.wikidata || ''];
   return `${base}#p=${encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify(d)))))}`;
 }
+/** ?around=lat,lng,name : another app (The Great Atlas) opens Radius centred on a place. */
+export function parseAround(search) {
+  const v = new URLSearchParams(search || '').get('around'); if (!v) return null;
+  const [a, b, ...n] = v.split(','), lat = parseFloat(a), lng = parseFloat(b), name = n.join(',').replace(/[<>]/g, '').trim().slice(0, 80);
+  if (!(Math.abs(lat) <= 90) || !(Math.abs(lng) <= 180)) return null;
+  return { lat, lng, name: name || 'this place' };
+}
 export function parsePlaceLink(hash) {
   const m = /^#p=(.+)$/.exec(hash || ''); if (!m) return null;
   try {

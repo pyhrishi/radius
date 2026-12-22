@@ -16,7 +16,7 @@ import { routeStops, hourlyAt, rainBetween, dayLine, foodNear, staysNear } from 
 import { dialSvg, bandAt, BANDS, bandOf } from './dial.js';
 import { fetchT } from './area.js';
 import { WORLD, REGIONS, flag, fold, localMatches, fromNominatim, usable } from './worldcities.js';
-import { placeLink, parsePlaceLink, icsEvent, fuelCost } from './share.js';
+import { placeLink, parsePlaceLink, parseAround, icsEvent, fuelCost } from './share.js';
 import { placeIntel, NOUN } from './placeintel.js';
 import { goNow, todayPlan, weekendShape, pickTripFor, savedAlerts, seasonCalendar, nextDays } from './ideas.js';
 import * as off from './offline.js';
@@ -2919,8 +2919,12 @@ function openSharedLink() {
   setTimeout(openSharedLink, 600);
   { const v = new URLSearchParams(location.search).get('view'); if (['discover', 'explore', 'saved', 'map', 'been', 'trips', 'yours'].includes(v)) setTimeout(() => goTab(v), 300);
     if (v === 'today') { let n = 0; const iv = setInterval(() => { if (S.places.length >= SHOW_AT || ++n > 90) { clearInterval(iv); if (S.places.length) openGoNow(); } }, 500); } }
-  const last = store.getPref('last');
-  if (!store.getPref('onboarded')) { showOnboarding(); }
+  const last = store.getPref('last'), around = parseAround(location.search);
+  if (around) {   // opened from another app at a place: show that area once, and keep your own start point for next time
+    history.replaceState(null, '', location.pathname); store.setPref('onboarded', true);
+    goTo(around.lat, around.lng, around.name); store.setPref('last', last || null);
+  }
+  else if (!store.getPref('onboarded')) { showOnboarding(); }
   else if (last?.mode === 'place') { S.mode = 'place'; S.placeName = last.label.replace(/^Around /, ''); setOrigin(last.origin, last.label); }
   else if (last?.origin) { S.mode = 'gps'; S.placeName = last.label.replace(/^Near /, ''); setOrigin(last.origin, last.label); locate({ quiet: true }); }
   else locate();
