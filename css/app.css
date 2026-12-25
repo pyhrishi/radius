@@ -36,6 +36,8 @@ html[data-text="largest"] { font-size: 128%; }
   --display: Overpass, "Arial Narrow", system-ui, sans-serif; --body: "Atkinson Hyperlegible", system-ui, -apple-system, sans-serif; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--body); line-height: 1.45; }
+/* On the iPhone Home Screen iOS opens the page one status bar short and leaves an empty strip at the bottom, unless the page asks for the whole screen (WebKit bug 301108) */
+@media (display-mode: standalone), (display-mode: fullscreen) { html, body { height: 100vh; } }
 body { overscroll-behavior: none; -webkit-font-smoothing: antialiased; }
 button, input, select { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; cursor: pointer; }
