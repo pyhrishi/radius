@@ -9,7 +9,7 @@ const SHELL = ['./', 'index.html', 'cloud-sync.js', 'css/app.css', 'js/main.js',
   'js/engine/geo.js', 'js/engine/config.js', 'js/engine/merge.js', 'js/engine/band.js', 'js/engine/score.js', 'js/engine/drive.js',
   'js/engine/sources/osm.js', 'js/engine/sources/wikidata.js', 'manifest.webmanifest', 'icons/icon-192.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())); });
-self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V && k !== 'radius-offline').map(k => caches.delete(k)))).then(() => self.clients.claim())); });
+self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('radius-v') && k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 
 const networkFirst = req => fetch(req).then(r => { if (r.ok) { const copy = r.clone(); caches.open(V).then(c => c.put(req, copy)); } return r; }).catch(() => caches.match(req));
 const fromCacheThenRefresh = (req, e) => caches.match(req, { ignoreSearch: e.request.mode === 'navigate' }).then(hit => {
