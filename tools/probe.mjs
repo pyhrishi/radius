@@ -1,35 +1,10 @@
-// Diagnostic: what Wikidata and OpenStreetMap hold near a point. Usage: node tools/probe.mjs <lat> <lng> [km] [nameRegex]
-// It also runs the app's own two lookups against the real services, so a change there shows up here first.
-import { lookupIds } from '../js/engine/sources/wikidata.js';
-import { fromWorld } from '../js/find.js';
-const [lat, lng, km = '8', rx = ''] = process.argv.slice(2);
-const UA = 'RadiusApp/1.0 (https://github.com/pyhrishi/radius)';
-const q = `SELECT ?i ?l (GROUP_CONCAT(DISTINCT ?cl; separator=", ") AS ?cls) ?links WHERE {
-  SERVICE wikibase:around { ?i wdt:P625 ?x. bd:serviceParam wikibase:center "Point(${lng} ${lat})"^^geo:wktLiteral; wikibase:radius "${km}" }
-  ?i wikibase:sitelinks ?links. OPTIONAL { ?i rdfs:label ?l FILTER(lang(?l)="en") }
-  OPTIONAL { ?i wdt:P31 ?c. ?c rdfs:label ?cl FILTER(lang(?cl)="en") }
-} GROUP BY ?i ?l ?links ORDER BY DESC(?links) LIMIT 150`;
-const wd = await fetch('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q), { headers: { 'User-Agent': UA, Accept: 'application/sparql-results+json' } }).then(r => r.json());
-console.log(`== Wikidata within ${km} km ==`);
-for (const b of wd.results.bindings) console.log(b.i.value.split('/').pop(), '|', b.l?.value, '|', b.cls?.value, '| links', b.links.value);
-const top = wd.results.bindings.slice(0, 5).map(b => ({ wikidata: b.i.value.split('/').pop(), lat: +lat, lng: +lng }));
-const facts = await lookupIds(top, { userAgent: UA, onError: e => console.log('facts error', e) });
-console.log('== App: facts for the first five ==');
-for (const f of facts) console.log(f.srcId, '|', f.name, '|', f.types[0], '| links', f.sitelinks, '|', f.enwiki, '| photo', !!f.image);
-if (rx) {
-  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&namedetails=1&dedupe=1&limit=5&accept-language=en&q=${encodeURIComponent(rx)}`, { headers: { 'User-Agent': UA } });
-  console.log('== App: world search ==', r.status); if (r.ok) for (const w of (await r.json()).map(fromWorld)) console.log(w?.town ? 'town' : 'place', '|', w?.cand.name, '|', w?.sub, '|', w?.cand.types[0], '|', w?.cand.wikidata);
-}
-const d = Number(km) / 111, box = `${lat - d},${lng - d},${+lat + d},${+lng + d}`;
-const oq = `[out:json][timeout:90][bbox:${box}];(nwr["amenity"="place_of_worship"]["name"];nwr["leisure"]["name"];nwr["tourism"]["name"];nwr["natural"="water"]["name"];nwr["historic"]["name"];);out center tags;`;
-let os;
-for (const url of ['https://overpass.kumi.systems/api/interpreter', 'https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter']) {
-  try { os = await fetch(url, { method: 'POST', headers: { 'User-Agent': UA, 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(oq) }).then(r => r.json()); break; }
-  catch (e) { console.log('overpass failed at', url, e.message); }
-}
-console.log(`== OSM within ${km} km: ${os.elements.length} named features ==`);
-const re = rx ? new RegExp(rx, 'i') : null;
-for (const e of os.elements) {
-  const t = e.tags, keep = ['amenity', 'leisure', 'tourism', 'natural', 'historic', 'religion', 'wikidata', 'wikipedia', 'building', 'heritage'].filter(k => t[k]).map(k => `${k}=${t[k]}`).join(' ');
-  if (!re || re.test(t.name) || re.test(t['name:en'] || '')) console.log(e.type, e.id, '|', t.name, '|', t['name:en'] || '', '|', keep);
+import { sparqlFamous, PREFILTER } from '../js/engine/kinds.js';
+const UA = 'RadiusTiles/1.0 (https://github.com/pyhrishi/radius; timing one query)';
+const run = async (name, q) => { const t = Date.now(); try { const r = await fetch('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q), { headers: { 'User-Agent': UA, Accept: 'application/sparql-results+json' } }); const x = await r.text(); let n = '-'; try { n = JSON.parse(x).results.bindings.length; } catch {} console.log('T', name, r.status, ((Date.now() - t) / 1000).toFixed(1) + 's', 'rows', n, 'KB', Math.round(x.length / 1024)); } catch (e) { console.log('T', name, 'error', e.message, ((Date.now() - t) / 1000).toFixed(1)); } await new Promise(r => setTimeout(r, 2500)); };
+const box = (sw, ne) => `SERVICE wikibase:box { ?item wdt:P625 ?loc . bd:serviceParam wikibase:cornerSouthWest "Point(${sw.lng} ${sw.lat})"^^geo:wktLiteral . bd:serviceParam wikibase:cornerNorthEast "Point(${ne.lng} ${ne.lat})"^^geo:wktLiteral . }`;
+const B = (sw, ne, m) => `SELECT ?item ?itemLabel ?lat ?lng ?links ?cls ?clsLabel ?image ?title WITH { SELECT ?item ?loc ?links WHERE { hint:Query hint:optimizer "None" . ${box(sw, ne)} ?item wikibase:sitelinks ?links . FILTER(?links >= ${m}) } } AS %i WHERE { hint:Query hint:optimizer "None" . INCLUDE %i . ?item wdt:P31 ?cls . ?cls rdfs:label ?clsLabel . FILTER(LANG(?clsLabel) = "en") FILTER(REGEX(LCASE(STR(?clsLabel)), "${PREFILTER}")) OPTIONAL { ?item rdfs:label ?itemLabel . FILTER(LANG(?itemLabel) = "en") } OPTIONAL { ?item wdt:P18 ?image . } OPTIONAL { ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } BIND(geof:latitude(?loc) AS ?lat) BIND(geof:longitude(?loc) AS ?lng) }`;
+const C = (sw, ne, m) => `SELECT ?item ?lat ?lng ?links ?cls WHERE { hint:Query hint:optimizer "None" . ${box(sw, ne)} ?item wikibase:sitelinks ?links . FILTER(?links >= ${m}) ?item wdt:P31 ?cls . BIND(geof:latitude(?loc) AS ?lat) BIND(geof:longitude(?loc) AS ?lng) }`;
+for (const [n, s, w, d] of [['S India 5', 10, 75, 5], ['Agra 5', 25, 75, 5], ['France 5', 45, 0, 5], ['France 2.5', 47.5, 0, 2.5]]) {
+  const sw = { lat: s, lng: w }, ne = { lat: s + d, lng: w + d };
+  await run(n + ' A now', sparqlFamous(sw, ne)); await run(n + ' B named', B(sw, ne, 3)); await run(n + ' C ids', C(sw, ne, 3)); await run(n + ' C ids>=5', C(sw, ne, 5));
 }
