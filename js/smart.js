@@ -1,5 +1,5 @@
 // The on-device brain: learns taste from saves and trips, ranks places, groups saved places into days,
-// and tracks badges. Nothing leaves the phone.
+// and tracks badges. Worked out on the device; no server is asked.
 import { haversineKm } from './engine/geo.js';
 
 /** Trip types, by estimated drive time each way. */

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePasted, editDistance, fuzzyMatches, clusterPoints, groupByBand, fmtDistance, countryProgress } from '../js/extras.js';
+import { parsePasted, editDistance, fuzzyMatches, clusterPoints, groupByDrive, fmtDistance, countryProgress } from '../js/extras.js';
 
 test('pasted text: plain coordinates and the common Google Maps link shapes', () => {
   assert.deepEqual(parsePasted('12.9716, 77.5946'), { lat: 12.9716, lng: 77.5946, name: '12.972, 77.595' });
@@ -33,10 +33,10 @@ test('clustering: close points share a marker at a low zoom and separate when zo
   assert.equal(high.length, 3); assert.ok(high.every(c => c.count === 1));
 });
 
-test('grouping by trip band keeps order and drops empty bands', () => {
-  const bands = [{ id: '1' }, { id: '2' }, { id: '3' }], of = km => (km < 50 ? '1' : km < 150 ? '2' : '3');
-  const g = groupByBand([{ crowKm: 10 }, { crowKm: 20 }, { crowKm: 200 }], bands, of);
-  assert.deepEqual(g.map(x => [x.band.id, x.items.length]), [['1', 2], ['3', 1]]);
+test('grouped by drive time means hours, and each heading counts the whole list, not only the rows shown', () => {
+  const all = [20, 55, 60, 95, 200, 500, 505].map((driveMins, id) => ({ id, driveMins })), g = groupByDrive(all.slice(0, 4), all);
+  assert.deepEqual(g.map(x => [x.band.label, x.items.length, x.total]), [['Under 1 hour', 2, 2], ['1 to 2 hours', 2, 2]]);
+  assert.deepEqual(groupByDrive(all).map(x => [x.band.label, x.total]), [['Under 1 hour', 2], ['1 to 2 hours', 2], ['3 to 4 hours', 1], ['Over 6 hours', 2]]);
 });
 
 test('distances in km or miles', () => {

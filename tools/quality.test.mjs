@@ -22,11 +22,11 @@ test('opening hours: anything not understood is unknown, never wrong', () => {
   assert.equal(parseHours('Mo-Su 09:00-18:00; PH off').length, 1);
 });
 
-test('roads: one table call, times rounded to 5 minutes, failures change nothing', async () => {
+test('roads: one table call, times with traffic rounded to 5 minutes, failures change nothing', async () => {
   const origin = { lat: 12.97, lng: 77.59 }, ps = [{ id: 'a', lat: 13, lng: 77.6, driveMins: 20 }, { id: 'b', lat: 13.1, lng: 77.7, driveMins: 40 }];
   assert.match(tableUrl(origin, ps), /77\.59000,12\.97000;77\.60000,13\.00000;77\.70000,13\.10000\?sources=0&annotations=duration/);
   const n = await refineDriveTimes(origin, ps, { fetchImpl: async () => ({ ok: true, json: async () => ({ code: 'Ok', durations: [[0, 1520, null]] }) }) });
-  assert.equal(n, 1); assert.equal(ps[0].driveMins, 25); assert.equal(ps[0].road, true); assert.equal(ps[1].driveMins, 40);
+  assert.equal(n, 1); assert.equal(ps[0].driveMins, 35); assert.equal(ps[0].road, true); assert.equal(ps[1].driveMins, 40);
   const bad = [{ id: 'c', lat: 1, lng: 1, driveMins: 10 }];
   assert.equal(await refineDriveTimes(origin, bad, { fetchImpl: async () => { throw new Error('offline'); } }), 0);
   assert.equal(await refineDriveTimes(origin, bad, { fetchImpl: async () => ({ ok: false }) }), 0); assert.equal(bad[0].driveMins, 10);

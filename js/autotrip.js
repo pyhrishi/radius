@@ -9,8 +9,7 @@
 //               and nothing reached when it is closed or after dark.
 //  4. explain:  every trip says why it was picked, from facts about its stops.
 import { haversineKm, approxKm } from './engine/geo.js';
-import { estimateMins } from './engine/drive.js';
-import { stayFor, localLeg } from './plan.js';
+import { stayFor, localLeg, homeLeg } from './plan.js';
 import { notability, smartScore } from './smart.js';
 import { openNow } from './hours.js';
 
@@ -48,7 +47,7 @@ function legger(H) {
   return (a, b) => {
     const k = a.id < b.id ? a.id + '|' + b.id : b.id + '|' + a.id;
     let v = memo.get(k);
-    if (v === undefined) { const km = haversineKm(a, b); v = a.id === 'H' || b.id === 'H' ? estimateMins(km) : localLeg(km); memo.set(k, v); }
+    if (v === undefined) { const km = haversineKm(a, b); v = a.id === 'H' || b.id === 'H' ? homeLeg(km, a.id === 'H' ? b : a) : localLeg(km); memo.set(k, v); }
     return v;
   };
 }
@@ -104,12 +103,15 @@ function slotPenalty(p, arrive, leave, c) {
   return pen;
 }
 
+/** Nothing in daylight comes after the stars: going on from a night-sky stop to any other kind costs as much as arriving in the dark. */
+const afterDark = (from, to) => (from.primary === 'night-sky' && to.primary !== 'night-sky' ? 1.5 : 0);
+
 /** Walk a route through the day and score it: driving time plus how badly stops sit in the day. */
 function evalOrder(order, H, leg, c, loop, start) {
   let clock = start, prev = H, minutes = 0, pen = 0;
   for (const s of order) {
     const m = leg(prev, s.p); clock += m; minutes += m;
-    pen += slotPenalty(s.p, clock, clock + s.stay, c);
+    pen += slotPenalty(s.p, clock, clock + s.stay, c) + afterDark(prev, s.p);
     clock += s.stay; minutes += s.stay; prev = s.p;
   }
   if (loop && prev !== H) { const m = leg(prev, H); minutes += m; clock += m; }
@@ -165,7 +167,7 @@ export function optimizeRoute(origin, route, c, { loop = true, start = 450 } = {
         if (used[i]) continue;
         const s = route[i], m = leg(prev, s.p), arr = clock + m;
         used[i] = true; cur.push(i);
-        dfs(arr + s.stay, s.p, minutes + m + s.stay, pen + slotPenalty(s.p, arr, arr + s.stay, c));
+        dfs(arr + s.stay, s.p, minutes + m + s.stay, pen + slotPenalty(s.p, arr, arr + s.stay, c) + afterDark(prev, s.p));
         cur.pop(); used[i] = false;
       }
     };
@@ -272,7 +274,7 @@ export function buildTrips(origin, places, len, opts = {}) {
   const okIds = new Set(ok.map(p => p.id));
   // one base value per place for the whole run (smartScore is the app's own judgement of "how good a pick is this now, for you")
   const base = new Map(); for (const p of ok) base.set(p.id, Math.max(0.02, smartScore(p, c.taste, c.month) + 0.5));
-  const reachMemo = new Map(), reach = p => { let v = reachMemo.get(p.id); if (v === undefined) { v = estimateMins(haversineKm(H, p)); reachMemo.set(p.id, v); } return v; }, back = loop ? 2 : 1;
+  const reachMemo = new Map(), reach = p => { let v = reachMemo.get(p.id); if (v === undefined) { v = homeLeg(haversineKm(H, p), p); reachMemo.set(p.id, v); } return v; }, back = loop ? 2 : 1;
   const out = [], taken = new Set();
 
   for (const prof of Object.values(PROFILES)) {

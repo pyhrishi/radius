@@ -7,7 +7,7 @@
 
 import { annulusCells, haversineKm, bearingDeg, areaKey, offset } from './engine/geo.js';
 import { BAND, CATEGORIES } from './engine/config.js';
-import { toCandidate as osmCandidate, fetchCities } from './engine/sources/osm.js';
+import { SHUT, toCandidate as osmCandidate, fetchCities } from './engine/sources/osm.js';
 import { searchWikidata, lookupIds } from './engine/sources/wikidata.js';
 import { loadTiles } from './tiles.js';
 import { isNonOutingName } from './quality.js';
@@ -156,6 +156,7 @@ function finish(merged, origin, city, text = '') {
   const dropped = {};
   const drop = w => { dropped[w] = (dropped[w] || 0) + 1; };
   let places = merged.filter(p => (isOuting(p) && !(isNonOutingName(p.name) && !(p.sitelinks >= 3))) || (drop('not an outing'), false));
+  places = places.filter(p => !SHUT.test(p.access || '') || p.sources.includes('wikidata') || (drop('closed to visitors'), false));
   places = places.filter(p => (p.name.length >= 3 && !GENERIC.test(p.name.trim())) || (drop('no real name'), false));
   places = places.filter(p => { const b = inBand(p, origin, city, null); if (!b.ok) drop(b.why); return b.ok; });
   for (const p of places) {
@@ -241,7 +242,7 @@ export async function buildAreaLive(origin, opt) {
   const onHeavy = d => { startDepth = Math.max(startDepth, Math.min(2, d + 1)); };
   const presplit = (bb, d) => d <= 0 ? [bb] : splitBbox(bb).flatMap(q => presplit(q, d - 1));
   // Every box that answers adds its places at once (not when the whole 200 km section ends) and moves the bar by its share.
-  const addEls = els => { for (const el of els) { const c = osmCandidate(el); if (c.name && c.lat != null && c.access !== 'private' && c.access !== 'no') cand.push(c); } };
+  const addEls = els => { for (const el of els) { const c = osmCandidate(el); if (c.name && c.lat != null && (!SHUT.test(c.access || '') || c.wikidata)) cand.push(c); } };
   const deadline = Date.now() + (opt.osmBudgetMs ?? 180000); // keep splitting dense boxes for at most 3 minutes
   const onBox = (d, els) => { addEls(els); osmFrac += 4 ** -d; if (Date.now() - lastEmit > 2500) emit('osm'); };
   // Three workers, one preferred server each, so the servers' per-client limits are not shared.

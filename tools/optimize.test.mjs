@@ -13,7 +13,7 @@ test('a zig-zag order is straightened out (exact, 6 stops on a line out and back
 });
 test('an order that is already the quickest is left alone', () => {
   const route = [pl('a', 0.2, 0), pl('b', 0.4, 0), pl('c', 0.6, 0)];
-  const r = optimizeRoute(O, route, C, { start: 7 * 60 });
+  const r = optimizeRoute(O, route, C, { start: 7 * 60 + 15 });
   assert.equal(r.changed, false); assert.deepEqual(ids(r.order), ['a', 'b', 'c']);
 });
 test('a stop that is closed early goes first even if it costs a little driving', () => {
@@ -42,4 +42,8 @@ test('exact search beats or equals 200 random orders of 7 stops', () => {
   const route = Array.from({ length: 7 }, (_, i) => pl('r' + i, Math.sin(i * 1.7) * 0.4, Math.cos(i * 2.3) * 0.4));
   const r = optimizeRoute(O, route, C, { start: 7 * 60 }), best = routeCost(O, r.order, true).drive;
   for (let k = 0; k < 200; k++) { const sh = [...route].sort(() => Math.random() - 0.5); assert.ok(best <= routeCost(O, sh, true).drive + 8, 'random order shorter than the optimised one'); }
+});
+test('stars come last, whatever the driving says', () => {
+  const route = [pl('sky', 0.55, 0, 'night-sky'), pl('fort', 0.54, -0.05), pl('temple', 0.54, 0.04, 'spiritual')];
+  const r = optimizeRoute(O, route, C, { start: 6 * 60 + 30 }); assert.equal(ids(r.order).at(-1), 'sky');
 });

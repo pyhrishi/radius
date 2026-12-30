@@ -53,8 +53,8 @@ export const moodsOf = p => MOODS.filter(m => m.f(p)).map(m => m.id);
  * How busy a place tends to be at a moment: from how famous it is, the day and the hour. An estimate, and it says so in its words.
  * { level: 'quiet'|'moderate'|'busy', tip }
  */
-export function crowdLevel(p, date = new Date()) {
-  const weekend = [0, 6].includes(date.getDay()), h = date.getHours();
+export function crowdLevel(p, date = new Date(), holiday = false) {
+  const weekend = holiday || [0, 6].includes(date.getDay()), h = date.getHours();
   let s = notability(p) * 0.55 + (weekend ? 0.3 : 0) + (h >= 10 && h <= 16 ? 0.15 : h < 8 ? -0.2 : 0);
   if (['wildlife', 'hills'].includes(p.primary)) s -= 0.08;
   const level = s >= 0.7 ? 'busy' : s >= 0.4 ? 'moderate' : 'quiet';

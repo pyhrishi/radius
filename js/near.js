@@ -1,7 +1,7 @@
 // What's around one place: hour-by-hour weather (Open-Meteo) and places to eat (OpenStreetMap). Free, no key.
 import { fetchT } from './area.js';
 import { haversineKm } from './engine/geo.js';
-import { wmo } from './weather.js';
+import { wmo, groundTrouble } from './weather.js';
 
 const hourlyMem = new Map(), foodMem = new Map();
 const cell = p => `${p.lat.toFixed(2)},${p.lng.toFixed(2)}`;
@@ -46,9 +46,11 @@ export function dayLine(day) {
   const hot = hs.filter(x => x.t >= 33);
   const hr = h => `${(h % 12) || 12} ${h < 12 ? 'am' : 'pm'}`;
   let line;
-  if (!wet.length) line = hs.some(x => x.rp >= 25) ? 'Mostly dry, a small chance of a shower' : `${wmo(day.code).label}, dry all day`;
-  else if (wet.length >= hs.length * 0.7) line = 'Rain likely most of the day';
-  else if (wet[0].h >= 11) line = `Dry till about ${hr(wet[0].h)}: go early. Rain likely from ${hr(wet[0].h)}`;
+  const snow = /snow|ic/i.test(groundTrouble(day.code)?.word || ''), what = snow ? 'Snow' : 'Rain';
+  if (!wet.length && snow) line = 'Some snow possible';
+  else if (!wet.length) line = hs.some(x => x.rp >= 25) ? 'Mostly dry, a small chance of a shower' : `${wmo(day.code).label}, dry all day`;
+  else if (wet.length >= hs.length * 0.7) line = `${what} likely most of the day`;
+  else if (wet[0].h >= 11) line = `Dry till about ${hr(wet[0].h)}: go early. ${what} likely from ${hr(wet[0].h)}`;
   else if (wet[wet.length - 1].h <= 14) line = `Wet morning, drier after ${hr(wet[wet.length - 1].h + 1)}`;
   else line = `Showers on and off, wettest around ${hr(wet.reduce((a, b) => (b.rp > a.rp ? b : a)).h)}`;
   if (hot.length) line += `. Hot from ${hr(hot[0].h)} (${Math.max(...hot.map(x => x.t))}°)`;

@@ -44,12 +44,26 @@ test('hours: day lookup, off days and 24/7', () => {
   assert.equal(hoursOn('24/7', new Date('2026-12-19T12:00:00')).text, 'Open all day');
   assert.equal(hoursOn('some weird text', new Date()).state, 'unknown');
 });
-test('festival: fixed holidays, long weekends and the eve', () => {
-  assert.equal(festivalFor('2027-01-26')?.kind, 'holiday');
-  assert.equal(festivalFor('2026-12-26')?.kind, 'long');     // Saturday after Christmas
-  assert.equal(festivalFor('2026-12-24')?.kind, 'holiday');
-  assert.equal(festivalFor('2026-12-16'), null);
-  assert.equal(festivalFor('2026-10-31', { origin })?.kind, 'eve'); assert.equal(festivalFor('2026-10-31', {}), null); // Rajyotsava only in Karnataka
+test('festival: holidays, long weekends, the eve, and a word when the moon decides', () => {
+  const days = { '2027-01-26': { name: 'Republic Day' }, '2026-12-25': { name: 'Christmas' }, '2027-03-10': { name: 'Eid al-Fitr', moon: true } }, holiday = d => days[d] || null;
+  assert.equal(festivalFor('2027-01-26', { holiday })?.kind, 'holiday');
+  assert.equal(festivalFor('2026-12-26', { holiday })?.kind, 'long');     // Saturday after Christmas
+  assert.equal(festivalFor('2027-01-25', { holiday })?.kind, 'eve');
+  assert.equal(festivalFor('2026-12-16', { holiday }), null);
+  assert.match(festivalFor('2027-03-10', { holiday }).sub, /moon/); assert.ok(!/moon/.test(festivalFor('2027-01-26', { holiday }).sub));
+  assert.equal(festivalFor('2027-01-26', {}), null);                      // country not known yet: say nothing
+});
+test('a permit is said first, for any kind of place, and in the verdict', () => {
+  const t = placeIntel(mk({ primary: 'hills', access: 'permit' }), base({ wx: day() }));
+  assert.equal(t.cards[0].id, 'access'); assert.equal(t.cards[0].items[0].text, 'Permit needed'); assert.ok(t.verdict.reasons.some(r => r.text === 'Permit needed'));
+  assert.ok(!placeIntel(mk({ primary: 'hills', access: 'yes' }), base({ wx: day() })).cards.some(c => c.id === 'access'));
+});
+test('snow, ice and fog are said on the place page, at the hours you would be there', () => {
+  const at = code => ({ ...day(), code, hours: day().hours.map(h => ({ ...h, code })) }), txt = (code, primary = 'hills') => placeIntel(mk({ primary }), base({ wx: at(code) })).verdict;
+  assert.ok(txt(73).reasons.some(r => r.text === 'Snow forecast')); assert.notEqual(txt(73).level, 'good');
+  assert.equal(txt(75).level, 'poor'); assert.ok(txt(45).reasons.some(r => /Fog/.test(r.text)));
+  const dawn = { ...day(), code: 45, hours: day().hours.map(h => ({ ...h, code: h.h < 5 ? 45 : 1 })) };   // fog only before you set out
+  assert.ok(!placeIntel(mk({ primary: 'history' }), base({ wx: dawn })).verdict.reasons.some(r => /Fog/.test(r.text)));
 });
 test('categories: spiritual has no season or dry card; hills have effort, bring and no entry card', () => {
   const t = placeIntel(mk({ primary: 'spiritual', fits: Array(12).fill(0.8) }), base({ wx: day() }));

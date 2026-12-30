@@ -16,4 +16,9 @@ light and dark themes, text size and reduced-motion settings, and full keyboard 
 The ready-made place data is built by `tools/build-tiles.mjs`: `p` holds every place of the plain kinds, `f` well-known places of any kind (`js/engine/kinds.js`). An area Wikidata could not answer is listed as a gap in `tiles/index.json`, asked again first on the next run, and asked for live by the app until then.
 
 Free and keyless: Wikidata, OpenStreetMap (Overpass), Wikipedia, Open-Meteo, Nominatim, CARTO map tiles and GeoNames (the Explore city lists, built by tools/build-cities.mjs).
-Drive times are estimates. Google ratings, real drive times and AI notes come with the Radius backend.
+Drive times are road times from OSRM plus 30% for traffic where they are known, and an estimate for the rest; the list, the place page and the planner show the same one.
+
+Which country a place is in is worked out on the device from `data/borders.json` (Natural Earth outlines, `tools/build-borders.mjs`): it decides whether costs are in rupees, which holidays apply and which countries count as visited.
+Holidays, moving festivals included, are in `data/holidays/` (from the open-source `holidays` library, MIT, `tools/build-holidays.py`). They cover this year and the next five, so run that script once a year.
+
+Radius has no server of its own, but your start point does go to the services above when it asks them what is nearby. Settings says so under "Where your location goes".

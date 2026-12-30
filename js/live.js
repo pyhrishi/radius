@@ -9,6 +9,21 @@ export function etaMins(crowKm, speedKmh = null) {
   const v = speedKmh != null && speedKmh >= 15 ? (typical + Math.min(speedKmh, 90)) / 2 : typical;
   return Math.max(1, Math.round(km / v * 60));
 }
+/** Minutes since midnight of the day the trip began, so half past midnight on a night-sky trip is 1470, not 30. */
+export const tripMinute = (day, now = new Date()) => (now - new Date(`${day}T00:00:00`)) / 60000;
+/** Whether a trip that was left open can still be resumed: all of its own day, and until 8 hours after it should have ended. */
+export function tripAlive(saved, now = new Date()) {
+  if (!saved?.day || !saved.plan?.stops?.length) return false;
+  const m = tripMinute(saved.day, now);
+  return m >= 0 && m <= Math.max(1440, (saved.plan.homeBy || 0) + 480);
+}
+/** The day a trip started now belongs to: yesterday's, when yesterday's plan is still running after midnight. */
+export function tripDay(plan, now = new Date()) {
+  const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const y = new Date(now); y.setDate(y.getDate() - 1);
+  return plan.date === iso(y) && tripMinute(plan.date, now) <= (plan.homeBy || 0) ? plan.date : iso(now);
+}
+
 /**
  * plan: { stops: [{id,name,lat,lng,arrive,stay}], home: {lat,lng}, homeBy }   (minutes since midnight)
  * run:  { idx, arrivedAt (minutes) | null, skipped: [ids] }
@@ -36,7 +51,7 @@ export function liveState(plan, run, pos, now) {
     behind = etaMin != null ? Math.round(now + etaMin - next.arrive) : 0;
   }
   // when would you get home if you do every remaining stop from now?
-  let t = here ? leaveBy : now + (etaMin ?? 0) + next.stay, at = next;
+  let t = here ? Math.max(leaveBy, now) : now + (etaMin ?? 0) + next.stay, at = next;
   for (const s of left.slice(1)) { t += etaMins(haversineKm(at, s)) + s.stay; at = s; }
   const homeEta = Math.round(t + etaMins(haversineKm(at, plan.home)));
   const homeBehind = plan.homeBy != null ? homeEta - plan.homeBy : 0;
