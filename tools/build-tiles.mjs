@@ -28,6 +28,7 @@ const ENDPOINT = 'https://query.wikidata.org/sparql';
 const UA = 'RadiusTiles/1.0 (https://github.com/pyhrishi/radius; weekly build of public place tiles)';
 const STEP = 5;          // first try 5x5 degree boxes
 const MIN_STEP = 0.078125;  // split down to this (about 8 km) before writing a box down as a gap
+const PATIENCE = 10;        // failures in a row (a dense city needs up to 7 on the way down) before it is Wikidata that is down, not the box that is full
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((a, v, i, all) => (v.startsWith('--') ? [...a, [v.slice(2), all[i + 1]]] : a), []));
 const budgetMs = Number(args['budget-min'] || 330) * 60000;
@@ -66,12 +67,15 @@ export async function queryBox(sw, ne, fetchImpl = fetch, kind = 'base', opt = {
 }
 
 /** Query a box; on timeout split it in four. Returns candidates. A box that still fails goes into `gaps` as [south, west, size]. */
-export async function harvest(s, w, n, e, step, fetchImpl, log = () => {}, { kind = 'base', gaps = [], pause = pauseMs, minStep = MIN_STEP } = {}) {
+export async function harvest(s, w, n, e, step, fetchImpl, log = () => {}, { kind = 'base', gaps = [], pause = pauseMs, minStep = MIN_STEP, tries = { failed: 0 } } = {}) {
+  // nothing has answered for a while: the rest of this box is written down as gaps, not split into thousands of questions
+  if (tries.failed >= PATIENCE) { gaps.push([s, w, step]); return []; }
   try {
     const c = await queryBox({ lat: s, lng: w }, { lat: n, lng: e }, fetchImpl, kind);
-    log(`${kind} ${s},${w} ${step}°: ${c.length}`);
+    log(`${kind} ${s},${w} ${step}°: ${c.length}`); tries.failed = 0;
     return c;
   } catch (err) {
+    tries.failed++;
     if (step / 2 < minStep) {
       // the best-known places of a very dense spot, rather than none
       let some = [];
@@ -83,7 +87,7 @@ export async function harvest(s, w, n, e, step, fetchImpl, log = () => {}, { kin
     const h = step / 2, out = [];
     for (const [a, b] of [[s, w], [s, w + h], [s + h, w], [s + h, w + h]]) {
       await sleep(pause);
-      out.push(...await harvest(a, b, a + h, b + h, h, fetchImpl, log, { kind, gaps, pause, minStep }));
+      out.push(...await harvest(a, b, a + h, b + h, h, fetchImpl, log, { kind, gaps, pause, minStep, tries }));
     }
     return out;
   }
@@ -137,11 +141,13 @@ async function main() {
   state.famous ||= {}; state.gaps ||= {}; state.gaps.base ||= []; state.gaps.famous ||= [];
   const boxes = [];
   for (let s = Math.floor(S0 / STEP) * STEP; s < N0; s += STEP) for (let w = Math.floor(W0 / STEP) * STEP; w < E0; w += STEP) boxes.push([s, w]);
-  let n = 0, cells = 0;
+  let n = 0, cells = 0, silent = 0;
   for (const { kind, box, gap } of tasksFor(state, boxes, args.pass || 'all')) {
     if (Date.now() - started > budgetMs) { console.log('time budget reached; the next run continues'); break; }
-    const [s, w, d] = box, gaps = [];
-    const cands = await harvest(s, w, s + d, w + d, d, fetch, m => console.log(m), { kind, gaps });
+    if (silent >= 3) { console.log('Wikidata is not answering; the next run continues'); break; }
+    const [s, w, d] = box, gaps = [], tries = { failed: 0 };
+    const cands = await harvest(s, w, s + d, w + d, d, fetch, m => console.log(m), { kind, gaps, tries });
+    silent = tries.failed >= PATIENCE ? silent + 1 : 0;
     const inBox = cands.filter(c => c.lat >= s && c.lat < s + d && c.lng >= w && c.lng < w + d);
     cells += writeTiles(inBox, OUT, { kind, within: box, gaps });
     const overlaps = ([a, b, z]) => a < s + d && a + z > s && b < w + d && b + z > w;

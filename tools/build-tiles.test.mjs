@@ -64,6 +64,13 @@ test('a box that never answers is written down as a gap, not taken for empty', a
   assert.equal(c.length, 15);
 });
 
+test('when Wikidata is down, a box is left for the next run instead of being split into thousands of questions', async () => {
+  let asked = 0; const gaps = [], tries = { failed: 0 };
+  const c = await harvest(5, 65, 10, 70, 5, async () => { asked++; return { ok: false, status: 502, headers: new Map() }; }, () => {}, { gaps, pause: 0, tries });
+  assert.equal(c.length, 0); assert.ok(asked < 20, `asked ${asked} times`); assert.ok(tries.failed >= 10);
+  assert.equal(gaps.reduce((a, g) => a + g[2] ** 2, 0), 25, 'the gaps add up to the whole box');
+});
+
 test('writing one list leaves the other alone, and a gap keeps its old places', () => {
   const dir = mkdtempSync(join(tmpdir(), 'tiles-'));
   const c = (q, lat, lng) => ({ wikidata: q, name: q, lat, lng, sitelinks: 20, types: ['wd:Q34038'], kind: 'history', image: null, enwiki: null });
