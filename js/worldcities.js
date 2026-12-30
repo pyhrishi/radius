@@ -72,5 +72,16 @@ export function fromNominatim(x) {
   return { name: title, sub: [...new Set(parts)].join(', ') || (x.display_name || ''), cc: a.country_code || '', lat: Number(x.lat), lng: Number(x.lon), kind, importance: x.importance || 0, cls: x.category || x.class || '' };
 }
 
+/**
+ * Turn one Photon result into the same kind of row. Photon (komoot) is made for searching while someone types, which
+ * OpenStreetMap's own Nominatim forbids.
+ */
+export function fromPhoton(f) {
+  const p = f?.properties || {}, [lng, lat] = f?.geometry?.coordinates || [], v = p.osm_value, key = p.osm_key;
+  const near = p.city || p.district || p.county || '', parts = [near !== p.name ? near : '', p.state !== p.name ? p.state : '', p.country !== p.name ? p.country : ''].filter(Boolean);
+  const kind = key === 'place' || key === 'boundary' ? KINDS[v] || KINDS[p.type] || (p.type === 'district' ? 'Area' : '') : KINDS[v] || (key === 'tourism' ? 'Attraction' : key === 'natural' ? 'Nature' : '');
+  return { name: p.name || '', sub: [...new Set(parts)].join(', '), cc: String(p.countrycode || '').toLowerCase(), lat: Number(lat), lng: Number(lng), kind: p.type === 'country' ? 'Country' : kind, importance: 0, cls: key || '' };
+}
+
 const JUNK = new Set(['highway', 'railway', 'office', 'shop', 'craft', 'man_made', 'landuse', 'waterway', 'building', 'amenity-bus']);
 export const usable = r => r.name && Number.isFinite(r.lat) && Number.isFinite(r.lng) && !JUNK.has(r.cls) && r.kind !== 'Postcode';

@@ -2,6 +2,8 @@
 // ("Anand Sagar, Shegaon, Maharashtra"), never by bare coordinates, so Google opens the real listing.
 // The town comes from a reverse lookup on OpenStreetMap's Nominatim, done once per place and kept on the phone.
 
+import { nominatim } from './geocode.js';
+
 const KEY = 'radius:where';
 let cache; try { cache = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { cache = {}; }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(cache)); } catch { /* storage full or blocked */ } };
@@ -15,8 +17,7 @@ export async function lookupArea(p, fetchT) {
   const k = cell(p);
   if (k in cache) return cache[k];
   try {
-    const u = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=12&accept-language=en&lat=${p.lat}&lon=${p.lng}`;
-    const a = (await (await fetchT(u, {}, 8000)).json()).address || {};
+    const a = (await nominatim('reverse', { zoom: 12, lat: p.lat, lon: p.lng }, fetchT, { ms: 8000 })).address || {};
     const town = a.city || a.town || a.village || a.suburb || a.municipality || a.county || a.state_district || '';
     cache[k] = [town, a.state || a.country].filter(Boolean).filter((x, i, xs) => xs.indexOf(x) === i).join(', ');
     save();

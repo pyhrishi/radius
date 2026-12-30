@@ -15,11 +15,12 @@ import { buildTrips, tasteBonus, bestInsertion, optimizeRoute, LENGTHS } from '.
 import { routeStops, hourlyAt, rainBetween, dayLine, foodNear, staysNear } from './near.js';
 import { dialSvg, bandAt, BANDS, bandOf } from './dial.js';
 import { fetchT } from './area.js';
-import { WORLD, REGIONS, flag, fold, localMatches, fromNominatim, usable } from './worldcities.js';
+import { WORLD, REGIONS, flag, fold, localMatches, fromNominatim, fromPhoton, usable } from './worldcities.js';
 import { placeLink, parsePlaceLink, parseAround, icsEvent, fuelCost } from './share.js';
 import { placeIntel, NOUN } from './placeintel.js';
 import { goNow, todayPlan, weekendShape, pickTripFor, savedAlerts, seasonCalendar, nextDays } from './ideas.js';
 import * as off from './offline.js';
+import * as geo from './geocode.js';
 import { tripLink, parseTripLink } from './tripshare.js';
 import { liveState, tripMinute, tripAlive, tripDay } from './live.js';
 import { loadWhere, countryAt, stateAt, whereReady } from './where.js';
@@ -137,7 +138,7 @@ function locate({ quiet = false } = {}) {
 
 async function reverseName(o) {
   try {
-    const j = await (await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&lat=${o.lat}&lon=${o.lng}&accept-language=en`)).json();
+    const j = await geo.nominatim('reverse', { zoom: 10, lat: o.lat, lon: o.lng }, fetchT);
     const a = j.address || {};
     return a.city || a.town || a.county || a.state_district || a.state || j.name || '';
   } catch { return ''; }
@@ -528,36 +529,47 @@ function seasonHtml() {
 }
 
 /* ---- Offline packs ---- */
-const packs = () => store.getPref('packs') || [];
 const offScope = scope => {
   if (scope === 'trip') { const tr = S.trip; if (!tr) return null; const ps = tr.stops.map(x => findPlace(x.id)).filter(Boolean);
-    return { id: `t:${tr.anchorId}|${tr.date}`, kind: 'trip', name: `Trip: ${findPlace(tr.anchorId)?.name || 'day out'}`, points: [S.origin, ...ps], placeIds: ps.map(x => x.id), photos: ps.map(x => photo(x, 200)).filter(Boolean) }; }
+    return { id: `t:${tr.anchorId}|${tr.date}`, kind: 'trip', name: `Trip: ${findPlace(tr.anchorId)?.name || 'day out'}`, points: [{ ...S.origin, home: true }, ...ps], road: tr.legs?.line || null, placeIds: ps.map(x => x.id), photos: ps.map(x => photo(x, 200)).filter(Boolean) }; }
   const p = findPlace(S.placeId); if (!p) return null;
-  return { id: `p:${p.id}`, kind: 'place', name: p.name, points: [p], padKm: 6, placeIds: [p.id], photos: [photo(p, 1000)].filter(Boolean) };
+  return { id: `p:${p.id}`, kind: 'place', name: p.name, points: [p], placeIds: [p.id], photos: [photo(p, 1000)].filter(Boolean) };
 };
 function paintOff(scope) {
   const el = $(scope === 'trip' ? '#tr-off' : '#pl-off'); if (!el) return;
   const sc = offScope(scope); if (!sc) { el.innerHTML = ''; return; }
-  const have = packs().find(x => x.id === sc.id), est = off.makePack(sc);
-  const busy = S.offBusy?.id === sc.id ? S.offBusy : null;
-  el.innerHTML = offlineRow(busy ? { state: 'busy', done: busy.done, total: busy.total } : have ? { state: 'saved', id: have.id, size: off.fmtBytes(have.bytes) } : { state: 'none', size: off.fmtBytes(est.bytes) }, ixEnv(), scope);
+  const have = off.packs().find(x => x.id === sc.id), old = off.oldPacks().some(x => x.id === sc.id);
+  const busy = S.offBusy?.id === sc.id ? S.offBusy : null, size = have ? have.bytes : off.makePack(sc).bytes;
+  el.innerHTML = offlineRow(busy ? { state: 'busy', done: busy.done, total: busy.total } : { state: have ? 'saved' : old ? 'old' : 'none', id: have?.id, size: off.fmtBytes(size) }, ixEnv(), scope);
 }
-async function saveOffline(scope) {
-  const sc = offScope(scope); if (!sc || S.offBusy) return;
-  if (!off.supported()) return announce('Offline storage is not available in this browser');
-  const pack = off.makePack(sc); S.offBusy = { id: pack.id, done: 0, total: pack.tiles + pack.photos.length }; paintOff(scope);
+const paintOffAll = () => { paintOff('place'); paintOff('trip'); const el = $('#ix-offline'); if (el) el.outerHTML = offlineSettings(off.packs(), ixEnv(), off.oldPacks(), S.offBusy); };
+/** Save a pack the person asked for. The old kind of the same pack goes once the new one is in. */
+async function savePack(sc) {
+  if (!sc || S.offBusy) return;
+  if (!off.supported() || !hasWebGL()) return announce('This browser cannot keep maps for offline');
+  if (navigator.onLine === false) return announce('Connect to the internet to save a map for offline');
+  const pack = off.makePack(sc); S.offBusy = { id: pack.id, done: 0, total: pack.tiles.length }; paintOffAll();
+  navigator.storage?.persist?.().catch(() => {});                 // ask the browser not to clear it when space runs low
   try {
-    const got = await off.download(pack, { onProgress: (d, t) => { S.offBusy = { id: pack.id, done: d, total: t }; if (d % 6 === 0 || d === t) paintOff(scope); } });
-    if (!got) throw new Error('nothing saved');
-    store.setPref('packs', [pack, ...packs().filter(x => x.id !== pack.id)].slice(0, 12)); announce('Saved for offline');
-  } catch (e) { announce('Could not save for offline. Check your connection.'); }
-  S.offBusy = null; paintOff(scope);
+    const kept = await off.download(pack, { onProgress: (d, t) => { S.offBusy = { id: pack.id, done: d, total: t }; if (d % 8 === 0 || d === t) paintOffAll(); } });
+    if (off.oldPacks().some(x => x.id === pack.id)) await dropOld(pack.id);
+    S.offBusy = null; announce(`Saved for offline, ${off.fmtBytes(kept.bytes)}`);
+  } catch (e) {
+    S.offBusy = null; announce(e?.name === 'QuotaExceededError' ? 'There is not enough free space on this device for that map' : 'The map did not finish saving. Try again with a better signal; it carries on from here.');
+  }
+  paintOffAll();
+}
+const saveOffline = scope => savePack(offScope(scope));
+async function dropOld(id) { await off.removeOld(id); store.setPref('packs', (store.getPref('packs') || []).filter(x => x.id !== id)); }
+function saveAgain(id) {
+  const p = off.oldPacks().find(x => x.id === id); if (!p) return;
+  const known = (p.placeIds || []).map(findPlace).filter(Boolean);
+  return savePack({ id: p.id, kind: p.kind, name: p.name, points: known.length ? (p.kind === 'trip' && S.origin ? [{ ...S.origin, home: true }, ...known] : known) : off.oldPoints(p), placeIds: p.placeIds || [], photos: p.photos || [] });
 }
 async function removePack(id) {
-  const all = packs(), pk = all.find(x => x.id === id); if (!pk) return;
-  await off.remove(off.exclusiveUrls(pk, all.filter(x => x.id !== id)));
-  store.setPref('packs', all.filter(x => x.id !== id)); announce('Removed from offline'); paintOff('place'); paintOff('trip');
-  if (!$('#sheet').hidden && $('#set-title')) openSettings();
+  if (S.offBusy) return announce('Wait until the map has finished saving');
+  await off.remove(id); if (off.oldPacks().some(x => x.id === id)) await dropOld(id);
+  announce('Removed from offline'); paintOffAll();
 }
 
 /* ---- Trip links and shared trips ---- */
@@ -1140,28 +1152,29 @@ function mapRanked() {
 }
 
 // The map library (about 150 KB) is only fetched when the map is first opened, so the first screen never waits for it.
-let leafletLoad;
+let leafletLoad, leafletReady = false;
+const offReady = off.load(store.getPref('packs') || []).then(() => { paintOffAll(); setTimeout(() => { if (!S.offBusy) off.tidy().catch(() => {}); }, 20000); });   // which maps this device has
 const loadScript = src => new Promise((ok, no) => { const j = document.createElement('script'); j.src = src; j.onload = ok; j.onerror = () => { j.remove(); no(new Error(src)); }; document.head.append(j); });
 function ensureLeaflet() {
-  if (window.L) return Promise.resolve();
+  if (window.L && leafletReady) return Promise.resolve();
   leafletLoad ||= new Promise((ok, no) => {
-    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css'; document.head.append(css);
-    const js = document.createElement('script'); js.src = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js';
+    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = off.LIB_URLS[0]; document.head.append(css);
+    const js = document.createElement('script'); js.src = off.LIB_URLS[1];
     // OpenFreeMap's vector map (MapLibre) is loaded beside Leaflet. It is optional: if it cannot load, the plain OpenStreetMap tiles are used.
-    js.onload = () => { vectorLoad().then(ok, ok); }; js.onerror = () => { leafletLoad = null; js.remove(); no(new Error('leaflet')); }; document.head.append(js);
+    js.onload = () => { Promise.all([vectorLoad(), offReady]).finally(() => { leafletReady = true; ok(); }); }; js.onerror = () => { leafletLoad = null; js.remove(); no(new Error('leaflet')); }; document.head.append(js);
   });
   return leafletLoad;
 }
 let vecLoad;
 function vectorLoad() {
   vecLoad ||= (async () => {
-    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.css'; document.head.append(css);
-    await loadScript('https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.js');
-    await loadScript('https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js');
+    const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = off.LIB_URLS[2]; document.head.append(css);
+    await loadScript(off.LIB_URLS[3]);
+    maplibregl.addProtocol('radius', async (req, ac) => ({ data: await off.serve(req.url, req.type, ac.signal) }));   // maps saved on this device
+    await loadScript(off.LIB_URLS[4]);
   })().catch(() => {});
   return vecLoad;
 }
-const OFM_STYLE = 'https://tiles.openfreemap.org/styles/positron';
 const OFM_ATTR = '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
 const OSM_ATTR = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 function hasWebGL() { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; } }
@@ -1169,28 +1182,35 @@ function hasWebGL() { try { const c = document.createElement('canvas'); return !
 /**
  * The base map: OpenFreeMap vector tiles (free, no key, OpenStreetMap data) drawn by MapLibre inside Leaflet, so every pin, ring and
  * popup stays plain Leaflet. If the vector map cannot start (no WebGL, blocked, style down) it falls back to the OpenStreetMap
- * raster tiles. The dark look is the same grey style, inverted. Returns the layer; onLoad fires once something is on screen.
+ * raster tiles, only for the part on screen. Once a map is saved for offline, the style and every saved tile come from this device
+ * first, with or without a signal. The dark look is the same grey style, inverted. Returns the layer; onLoad fires once something is on screen.
  */
 function addBaseMap(map, { maxZoom = 18, onLoad } = {}) {
   const dark = theme() !== 'light';
   map.setMaxZoom(maxZoom);
   if (!map._loaded) { map.once('load', () => addBaseMap(map, { maxZoom, onLoad })); return null; } // MapLibre needs a centre first
   const raster = () => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, className: 'osm-tiles', attribution: OSM_ATTR }).addTo(map);
-  if (!navigator.onLine || !(window.maplibregl && L.maplibreGL && hasWebGL())) {
+  const saved = off.style(), here = map.getCenter(), away = !navigator.onLine;
+  if (!(window.maplibregl && L.maplibreGL && hasWebGL()) || (away && (!saved || (off.oldAt(here) && !off.savedAt(here))))) {
     const r = raster(); r.on('load', () => onLoad?.()); return r;
   }
-  let layer = L.maplibreGL({ style: OFM_STYLE, attribution: OFM_ATTR }).addTo(map), shown = false, fell = false;
+  let layer = L.maplibreGL({ style: saved ? structuredClone(saved) : off.STYLE_URL, attribution: OFM_ATTR }).addTo(map), shown = false, fell = false;
   layer.getContainer()?.classList.toggle('vec-dark', dark);
   const gl = layer.getMaplibreMap();
   const done = () => { if (!shown) { shown = true; onLoad?.(); } };
   const fallBack = () => {
-    if (fell || shown) return; fell = true;
+    if (fell || shown || saved || !map._mapPane) return; fell = true;             // with a saved map, a missing tile is only a gap, not a failure
     try { layer.remove(); } catch {}
     layer = raster(); layer.on('load', () => onLoad?.()); out.layer = layer;
   };
   gl?.once('load', done);
-  gl?.on('error', e => { if (!gl.isStyleLoaded?.() && !shown) fallBack(); });
+  // A tile that is neither saved nor reachable: MapLibre stretches the next wider tile over the gap, but only looks for it when the map moves.
+  let nudge = 0; const lookWider = () => { nudge ||= setTimeout(() => { nudge = 0; if (layer._map) gl.jumpTo({ center: gl.getCenter() }); }, 40); };
+  gl?.on('error', e => { if (saved) { if (e.tile) lookWider(); } else if (!gl.isStyleLoaded?.() && !shown) fallBack(); });
   setTimeout(() => { if (!shown && !gl?.isStyleLoaded?.()) fallBack(); }, 8000);
+  if (saved) setTimeout(done, 2500);
+  // tiles that were missing without a signal are asked for again when it returns
+  if (saved) { const again = () => { const g = map._container?.isConnected && out.layer._map ? out.layer.getMaplibreMap?.() : null; if (!g) return removeEventListener('online', again); for (const id of Object.keys(saved.sources)) g.refreshTiles?.(id); }; addEventListener('online', again); }
   const out = { layer, remove() { try { out.layer.remove(); } catch {} } };
   return new Proxy(out, { get: (t, k) => k in t ? t[k] : t.layer[k] });
 }
@@ -2485,10 +2505,9 @@ async function findWorld() {
   const paint = w => { if (S.find?.text !== text) return; S.find.world = w; const o = $('#find-out'); if (o) o.innerHTML = findResults(text, S.find.hits || [], w, findEnv()); };
   paint('loading');
   try {
-    const res = await fetchT(`https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&namedetails=1&dedupe=1&limit=10&accept-language=en&q=${encodeURIComponent(text)}`, {}, 12000);
-    if (!res.ok) throw new Error(res.status);
+    const res = await geo.nominatim('search', { addressdetails: 1, extratags: 1, namedetails: 1, dedupe: 1, limit: 10, q: text }, fetchT);
     const known = new Set((S.find.hits || []).map(p => p.id)), out = [], facts = [];
-    for (const x of (await res.json()).map(fromWorld).filter(Boolean)) {
+    for (const x of res.map(fromWorld).filter(Boolean)) {
       if (x.town) { out.push({ town: true, name: x.cand.name, sub: x.sub, cc: x.cc, lat: x.cand.lat, lng: x.cand.lng }); continue; }
       const p = foundPlace(x.cand); if (known.has(p.id)) continue; known.add(p.id);
       out.push({ p }); if (x.cand.wikidata) facts.push(x.cand);
@@ -2663,7 +2682,8 @@ function paintHits(hits, status, text) {
     + (status === 'loading' ? '<div class="searching" role="status"><span class="spinner" aria-hidden="true"></span>Searching the world</div>'
       : status === 'hint' ? '<p class="sec-note">Keep typing to search everywhere.</p>'
       : status === 'none' ? `<p class="lede nores">No place called “${esc(text)}”. Check the spelling, or try the nearest big town.</p>`
-      : status === 'offline' ? '<p class="lede nores">The place search is not reachable right now. Your matches above still work.</p>' : '')
+      : status === 'offline' ? `<p class="lede nores">The place search is not reachable right now.${hits.length ? ' Your matches above still work.' : ''}</p>` : '')
+    + (status === 'more' || status === 'few' ? `<button class="quiet-link" data-searchall="${esc(text)}">${status === 'few' ? `Nothing yet for “${esc(text)}”. Search all of OpenStreetMap` : 'Not here? Search all of OpenStreetMap'}</button>` : '')
     + (text && text.length > 2 && !parsePasted(text) ? `<button class="quiet-link" data-findinstead="${esc(text)}">Looking for the place itself? Find “${esc(text)}”</button>` : '');
 }
 
@@ -2683,18 +2703,29 @@ function search(q) {
   const seq = ++searchSeq;
   searchTimer = setTimeout(async () => {
     try {
-      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&dedupe=1&limit=10&accept-language=en&q=${encodeURIComponent(text)}`;
-      const res = await (await fetchT(url, {}, 12000)).json();
+      const more = freshHits((await geo.suggest(text, fetchT)).map(fromPhoton), local);
       if (seq !== searchSeq) return;
-      const mine = new Set(local.map(h => fold(h.name))), seen = new Set();
-      const more = res.map(fromNominatim).filter(usable).filter(h => {
-        const key = fold(h.name) + '|' + fold(h.sub); if (seen.has(key)) return false; seen.add(key);
-        return !local.some(l => fold(l.name) === fold(h.name) && haversineKm(l, h) < 40);   // already shown above
-      });
-      paintHits([...local, ...more], more.length || local.length ? '' : 'none', text);
-      announce(`${local.length + more.length} places`, false);
-    } catch { if (seq === searchSeq) paintHits(local, local.length ? 'offline' : 'offline', text); }
-  }, 350);
+      const all = [...local, ...more]; paintHits(all, all.length ? 'more' : 'few', text); announce(`${all.length} places`, false);
+    } catch { if (seq === searchSeq) paintHits(local, local.length ? 'more' : 'few', text); }
+  }, geo.PAUSE);
+}
+/** The answers worth adding under the ones already on screen: real places, once each. */
+function freshHits(rows, local) {
+  const seen = new Set();
+  return rows.filter(usable).filter(h => {
+    const key = fold(h.name) + '|' + fold(h.sub); if (seen.has(key)) return false; seen.add(key);
+    return !local.some(l => fold(l.name) === fold(h.name) && haversineKm(l, h) < 40);
+  });
+}
+/** Ask OpenStreetMap's own search, once, because the person tapped or pressed Go: it may not be used while someone types. */
+async function searchAll(text) {
+  clearTimeout(searchTimer);
+  const seq = ++searchSeq, had = S.hits || []; paintHits(had, 'loading', text);
+  try {
+    const more = freshHits((await geo.nominatim('search', { addressdetails: 1, dedupe: 1, limit: 10, q: text }, fetchT)).map(fromNominatim), had);
+    if (seq !== searchSeq) return;
+    paintHits([...had, ...more], more.length || had.length ? '' : 'none', text); announce(`${had.length + more.length} places`, false);
+  } catch { if (seq === searchSeq) paintHits(had, 'offline', text); }
 }
 
 function goTo(lat, lng, name, meta = {}) {
@@ -2733,7 +2764,7 @@ function openSettings() {
     </details>
     <details class="set-group"><summary><span>For you</span><small>your taste, offline areas</small></summary>
     ${tasteCardHtml()}
-    ${offlineSettings(packs(), ixEnv())}
+    ${offlineSettings(off.packs(), ixEnv(), off.oldPacks(), S.offBusy)}
     </details>
     <details class="set-group"><summary><span>Home screen</span><small>install and today on your phone</small></summary>
     <div class="block ix-today"><h3>Today on your home screen</h3><p class="muted small">Radius cannot make a live widget, because web apps are not allowed to. What it can do: once it is added to your home screen, press and hold its icon and choose Today. That opens Go now straight away, with what is worth doing in the next few hours.</p></div>
@@ -2753,8 +2784,8 @@ function openSettings() {
       <button class="btn quiet" data-act="clear">Clear saved areas</button></div>
     <div class="block"><h3>App data</h3><p class="muted small">A complete reset deletes the Saved and Been places, trips, journal, your own places, preferences and scanned areas on this device. If you sync, your account and your other devices keep everything.</p><button class="btn danger" data-act="resetapp">Reset the entire app</button></div>
     </details>
-    <div class="block"><h3>Where the data comes from</h3><p class="muted small">Places: OpenStreetMap contributors and Wikidata. Photos: Wikimedia Commons. Summaries: Wikipedia. Weather and climate: Open-Meteo. Place search: Nominatim. Map: OpenFreeMap, OpenMapTiles and OpenStreetMap. Country outlines: Natural Earth. Holidays: the open-source holidays library.</p></div>
-    <div class="block"><h3>Where your location goes</h3><p class="muted small">Radius has no server of its own. To find and describe places, this device sends the spot you start from to OpenStreetMap services (places, names and road routes), Wikidata and Open-Meteo (weather), and the map loads pictures of the area you look at. Your last start point is remembered on this device${signedIn() ? ' and, because you are signed in, in your own account, so your other devices open at the same place' : '. If you sign in to sync, it is also kept in your own account'}.</p></div>
+    <div class="block"><h3>Where the data comes from</h3><p class="muted small">Places: OpenStreetMap contributors and Wikidata. Photos: Wikimedia Commons. Summaries: Wikipedia. Weather and climate: Open-Meteo. Place search: Photon by komoot, and Nominatim. Map: OpenFreeMap, OpenMapTiles and OpenStreetMap. Country outlines: Natural Earth. Holidays: the open-source holidays library.</p></div>
+    <div class="block"><h3>Where your location goes</h3><p class="muted small">Radius has no server of its own. To find and describe places, this device sends the spot you start from to OpenStreetMap services (places, names and road routes), Wikidata and Open-Meteo (weather), and the map loads pictures of the area you look at. What you type to choose a start point goes to Photon, a search service by komoot. Your last start point is remembered on this device${signedIn() ? ' and, because you are signed in, in your own account, so your other devices open at the same place' : '. If you sign in to sync, it is also kept in your own account'}.</p></div>
   </div>`, 'set-title');
 }
 function showOnboarding() {
@@ -2800,7 +2831,7 @@ function applyDisplay() {
 /** Hard refresh: drop the app's cached files and this area's scan, then reload the newest version. */
 async function hardRefresh() {
   announce('Refreshing Radius…');
-  try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* no cache storage */ }
+  try { for (const k of await caches.keys()) if (!off.KEEP.includes(k)) await caches.delete(k); } catch { /* no cache storage */ }   // maps saved for offline stay
   try { const r = await navigator.serviceWorker?.getRegistration(); await r?.update(); } catch { /* offline */ }
   if (S.key) await store.deleteArea(S.key);
   location.replace(location.pathname + '?r=' + Date.now());
@@ -2954,7 +2985,7 @@ document.addEventListener('click', async e => {
     if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every distance' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
     return;
   }
-  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-tlen],[data-tkind],[data-topen],[data-tway],[data-mapmode],[data-gotrips],[data-tsel],[data-multi],[data-from],[data-fromlen],[data-fromway],[data-fromopen],[data-ppl],[data-dayhere],[data-jump],[data-gonow],[data-todaygo],[data-todayskip],[data-todayrate],[data-gohours],[data-weekend],[data-wkopen],[data-smonth],[data-offsave],[data-offdel],[data-live],[data-livego],[data-sharedmake],[data-jrate],[data-jmood],[data-jphotodel],[data-tasteforget],[data-tasterestore],[data-yearopen],[data-yrimg],[data-sheetclose],[data-addplace],[data-addspot],[data-editplace],[data-addhere],[data-addkind],[data-addsave],[data-adddelete],[data-findworld],[data-findtown],[data-findinstead],[data-maxmins],[data-lw],[data-fromday]');
+  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-tlen],[data-tkind],[data-topen],[data-tway],[data-mapmode],[data-gotrips],[data-tsel],[data-multi],[data-from],[data-fromlen],[data-fromway],[data-fromopen],[data-ppl],[data-dayhere],[data-jump],[data-gonow],[data-todaygo],[data-todayskip],[data-todayrate],[data-gohours],[data-weekend],[data-wkopen],[data-smonth],[data-offsave],[data-offagain],[data-searchall],[data-offdel],[data-live],[data-livego],[data-sharedmake],[data-jrate],[data-jmood],[data-jphotodel],[data-tasteforget],[data-tasterestore],[data-yearopen],[data-yrimg],[data-sheetclose],[data-addplace],[data-addspot],[data-editplace],[data-addhere],[data-addkind],[data-addsave],[data-adddelete],[data-findworld],[data-findtown],[data-findinstead],[data-maxmins],[data-lw],[data-fromday]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
   if (d.tab) return goTab(d.tab);
@@ -3059,6 +3090,8 @@ document.addEventListener('click', async e => {
   if (d.deltrip) { store.deleteTrip(d.deltrip); renderAll(); return announce('Trip deleted'); }
   if (d.layer) { S.mapLayer = S.mapLayer === d.layer ? null : d.layer; S.mapSel = null; S.mapSpot = null; return renderMap(); }
   if (d.offsave) return saveOffline(d.offsave);
+  if (d.offagain) return saveAgain(d.offagain);
+  if (d.searchall) return searchAll(d.searchall);
   if (d.offdel) return removePack(d.offdel);
   if (d.live) return d.live === 'resume' ? resumeLive() : liveAct(d.live);
   if (d.livego) return startLive();
@@ -3204,7 +3237,7 @@ document.addEventListener('input', e => {
 // a photo that does not load is simply left out of its row
 document.addEventListener('error', e => { if (e.target?.matches?.('img.xp-thumb')) e.target.remove(); }, true);
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'fq') { e.preventDefault(); clearTimeout(findTimer); findNow(e.target.value); const h = document.querySelector('#find-out [data-open]'); if (h) h.click(); else if (e.target.value.trim()) findWorld(); } });
-document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'q') { e.preventDefault(); document.querySelector('#results .hit')?.click(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'q') { e.preventDefault(); const hit = document.querySelector('#results .hit'), text = e.target.value.trim(); if (hit) hit.click(); else if (text.length > 1) searchAll(text); } });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeSheet();
   if (e.key === 'Tab' && !$('#sheet').hidden) { // keep focus inside the open sheet

@@ -1717,3 +1717,4 @@ body.picking .welcome, body.picking .tabs { visibility: hidden; }
 .lwchip { height: auto; padding: 8px 14px; } .lwchip span { display: grid; text-align: left; line-height: 1.25; } .lwchip small { font-size: .74rem; color: var(--muted); }
 .lwchip[aria-pressed="true"] small, .daychip[aria-pressed="true"] small { color: inherit; opacity: .75; }
 .fnote { margin: 8px 0 0; } .ahead { margin: 10px 0 4px; }
+.ix-pack-b { display: flex; gap: 6px; flex: none; }

@@ -94,13 +94,15 @@ export function seasonSection(cal, sel, e) {
 /** The row in a place or trip sheet. st: { state: 'none'|'busy'|'saved', est, done, total, at } */
 export function offlineRow(st, e, scope = 'place') {
   const icon = '<path d="M12 3v12M7 10l5 5 5-5M5 20h14"/>';
-  if (st.state === 'busy') return `<div class="ix-off busy" role="status"><span class="ix-off-i">${ico(icon, 20)}</span><span class="ix-off-t"><b>Saving for offline</b><small>${st.done} of ${st.total} map tiles</small></span><i class="ix-off-bar"><u style="width:${Math.round(st.done / Math.max(1, st.total) * 100)}%"></u></i></div>`;
-  if (st.state === 'saved') return `<div class="ix-off saved"><span class="ix-off-i">${ico('<path d="M5 12l5 5 9-10"/>', 20)}</span><span class="ix-off-t"><b>Available offline</b><small>Map and photo kept on this phone, about ${e.esc(st.size)}</small></span><button class="chip small" data-offdel="${e.esc(st.id)}">Remove</button></div>`;
+  if (st.state === 'busy') return `<div class="ix-off busy" role="status"><span class="ix-off-i">${ico(icon, 20)}</span><span class="ix-off-t"><b>Saving for offline</b><small>${st.done} of ${st.total} pieces of map</small></span><i class="ix-off-bar"><u style="width:${Math.round(st.done / Math.max(1, st.total) * 100)}%"></u></i></div>`;
+  if (st.state === 'saved') return `<div class="ix-off saved"><span class="ix-off-i">${ico('<path d="M5 12l5 5 9-10"/>', 20)}</span><span class="ix-off-t"><b>Available offline</b><small>Map and photo kept on this device, ${e.esc(st.size)}</small></span><button class="chip small" data-offdel="${e.esc(st.id)}">Remove</button></div>`;
+  if (st.state === 'old') return `<button class="ix-off" data-offsave="${scope}"><span class="ix-off-i">${ico(icon, 20)}</span><span class="ix-off-t"><b>Save again for offline</b><small>The offline map has changed. The one you have works until then. About ${e.esc(st.size)}</small></span></button>`;
   return `<button class="ix-off" data-offsave="${scope}"><span class="ix-off-i">${ico(icon, 20)}</span><span class="ix-off-t"><b>Save for offline</b><small>Map and photo for patchy signal, about ${e.esc(st.size)}</small></span></button>`;
 }
-export function offlineSettings(packs, e) {
-  if (!packs.length) return `<div class="block"><h3>Offline packs</h3><p class="muted small">Save a place or a trip for offline from its page. Its map and photo stay on this phone for signal-free drives.</p></div>`;
-  return `<div class="block"><h3>Offline packs</h3><ul class="ix-packs">${packs.map(p => `<li><span><b>${e.esc(p.name)}</b><small>${p.kind === 'trip' ? 'Trip' : 'Place'}, about ${e.esc(e.fmtBytes(p.bytes))}</small></span><button class="chip small" data-offdel="${e.esc(p.id)}">Remove</button></li>`).join('')}</ul></div>`;
+export function offlineSettings(packs, e, old = [], busy = null) {
+  const row = (p, small, extra = '') => `<li><span><b>${e.esc(p.name)}</b><small>${small}</small></span><span class="ix-pack-b">${extra}<button class="chip small" data-offdel="${e.esc(p.id)}" aria-label="Remove ${e.esc(p.name)} from offline">Remove</button></span></li>`;
+  if (!packs.length && !old.length) return `<div class="block"><h3>Offline maps</h3><p class="muted small">Save a place or a trip for offline from its page. Its map and photo stay on this device for drives without a signal.</p></div>`;
+  return `<div class="block" id="ix-offline"><h3>Offline maps</h3><p class="muted small">Kept on this device only.</p><ul class="ix-packs">${packs.map(p => row(p, `${p.kind === 'trip' ? 'Trip' : 'Place'}, ${e.esc(e.fmtBytes(p.bytes))}`)).join('')}${old.map(p => row(p, busy?.id === p.id ? `Saving, ${busy.done} of ${busy.total}` : 'Older map. Save it again to get the new one', `<button class="chip small" data-offagain="${e.esc(p.id)}"${busy ? ' disabled' : ''}>Save again</button>`)).join('')}</ul></div>`;
 }
 
 /* ---------- live trip ---------- */
