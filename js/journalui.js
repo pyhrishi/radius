@@ -45,7 +45,7 @@ export function tasteCard(t, loved, forgotAt, e) {
   return `<div class="block"><h3>Your taste</h3><ul class="taste">${pos.map(([id, v]) => `<li><span>${e.esc(name(id))}</span><i style="--w:${Math.round(v * 100)}%"></i></li>`).join('')}</ul>
     ${loved.length ? `<p class="small"><b>You loved</b> ${loved.slice(0, 3).map(e.esc).join(', ')}</p>` : ''}
     ${neg.length ? `<p class="small"><b>Showing fewer</b> ${neg.map(([id]) => e.esc(name(id).toLowerCase())).join(', ')}</p>` : ''}
-    <p class="muted small">${t.gemShare > 0.5 ? 'You lean towards lesser-known places.' : 'You lean towards well-known places.'} Based on ${t.n} places you saved, visited, rated or skipped. All of it stays on this phone.</p>${reset}</div>`;
+    <p class="muted small">${t.gemShare > 0.5 ? 'You lean towards lesser-known places.' : 'You lean towards well-known places.'} Based on ${t.n} places you saved, visited, rated or skipped. Worked out on this device, from your own lists.</p>${reset}</div>`;
 }
 
 /** The year in review sheet. */

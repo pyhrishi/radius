@@ -31,7 +31,7 @@ export function icsEvent(p, start, hours = 4, url = '') {
     .filter(Boolean).join('\r\n');
 }
 
-/** Petrol/diesel cost for a return trip, from road km and a typical 14 km per litre. A guide, not a quote. */
+/** Petrol for a return trip, from road km and a typical 14 km per litre, with a cost in rupees (shown in India only). A guide, not a quote. */
 export function fuelCost(oneWayKm, perLitre = 100, kmPerLitre = 14) {
   const km = oneWayKm * 2, litres = km / kmPerLitre;
   return { km: Math.round(km), litres: Math.round(litres * 10) / 10, cost: Math.round(litres * perLitre / 10) * 10 };

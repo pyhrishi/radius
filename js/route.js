@@ -1,11 +1,12 @@
 // Road routes from the free public OSRM servers (OpenStreetMap roads, no key).
 // Their times assume empty roads, so they are scaled up for real traffic. If both servers fail,
 // the trip falls back to the straight-line estimate and says so.
+import { withTraffic } from './engine/drive.js';
+
 const SERVERS = [
   'https://router.project-osrm.org/route/v1/driving/',
   'https://routing.openstreetmap.de/routed-car/route/v1/driving/',
 ];
-const TRAFFIC = 1.3;
 const mem = new Map();
 
 /** Legs for a loop start → stops → start. Resolves to [{mins, km}] or null. */
@@ -18,7 +19,7 @@ export async function roadLegs(points, fetchT) {
       if (!r.ok) continue;
       const j = await r.json();
       if (j.code !== 'Ok' || !j.routes?.[0]) continue;
-      const legs = j.routes[0].legs.map(l => ({ mins: Math.max(5, Math.round((l.duration / 60) * TRAFFIC / 5) * 5), km: Math.round(l.distance / 1000) }));
+      const legs = j.routes[0].legs.map(l => ({ mins: withTraffic(l.duration / 60), km: Math.round(l.distance / 1000) }));
       legs.line = (j.routes[0].geometry?.coordinates || []).map(([x, y]) => [y, x]); // the drawn road, for the trip map
       mem.set(key, legs);
       return legs;

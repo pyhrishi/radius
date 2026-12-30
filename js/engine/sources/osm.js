@@ -21,6 +21,9 @@ export function overpassQuery(cell) {
 out center tags;`;
 }
 
+/** Closed to visitors. Kept only for places that also have a Wikidata record, so a famous one can carry the warning. */
+export const SHUT = /^(private|no)$/;
+
 export function toCandidate(el) {
   const t = el.tags || {};
   const lat = el.lat ?? el.center?.lat, lng = el.lon ?? el.center?.lon;
@@ -28,7 +31,8 @@ export function toCandidate(el) {
   return {
     src: 'osm', srcId: `${el.type}/${el.id}`, name: t['name:en'] || t.name || '', lat, lng, types: kinds,
     desc: t.description || '', wikidata: t.wikidata || null, wikipedia: t.wikipedia || null,
-    ele: t.ele ? Number(t.ele) || null : null, access: t.access || null, fee: t.fee || null,
+    ele: t.ele ? Number(t.ele) || null : null, access: t.foot || t.access || null,   // what counts is whether you may walk in
+    fee: t.fee || null,
     openingHours: t.opening_hours || null, url: `https://www.openstreetmap.org/${el.type}/${el.id}`,
   };
 }
@@ -41,7 +45,7 @@ export async function searchOsm(cells, opt = {}) {
     const j = await res.json();
     for (const el of j.elements || []) {
       const c = toCandidate(el);
-      if (c.name && c.lat != null && c.access !== 'private' && c.access !== 'no') out.push(c);
+      if (c.name && c.lat != null && (!SHUT.test(c.access || '') || c.wikidata)) out.push(c);
     }
     if (opt.pauseMs) await new Promise(r => setTimeout(r, opt.pauseMs));
   }

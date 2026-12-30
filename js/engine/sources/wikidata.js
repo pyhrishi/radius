@@ -42,33 +42,34 @@ export const CLASSES = [
 ];
 
 /**
- * minLinks / limit keep a query answerable in dense regions: around Paris or London the full class list holds tens of
- * thousands of churches, parks and monuments, and Wikidata gives up after 60 s. Asking for the best-known first
- * (most Wikipedia languages) always returns something; the long tail is asked for separately and may fail quietly.
+ * Both searches below are written in the order Wikidata should work: the area first, then fame, then kind, and only then photos and names
+ * for what is left. Left to plan it itself, Wikidata starts from every church and park on Earth and gives up after 60 s,
+ * even around Bengaluru; in this order the same questions take 5 to 15 s.
  */
-export function sparql(center, radiusKm, { minLinks = 0, limit = 0 } = {}) {
-  return `SELECT ?item ?itemLabel ?itemDescription ?lat ?lng ?links ?cls ?image ?title WHERE {
-  SERVICE wikibase:around { ?item wdt:P625 ?loc . bd:serviceParam wikibase:center "Point(${center.lng} ${center.lat})"^^geo:wktLiteral . bd:serviceParam wikibase:radius "${radiusKm}" . }
-  ?item wdt:P31 ?cls . VALUES ?cls { ${CLASSES.map(c => 'wd:' + c).join(' ')} }
-  ?item wikibase:sitelinks ?links .${minLinks > 0 ? ` FILTER(?links >= ${minLinks})` : ''}
-  OPTIONAL { ?item wdt:P18 ?image . }
+const ORDER = 'hint:Query hint:optimizer "None" .';
+const DETAILS = `OPTIONAL { ?item wdt:P18 ?image . }
   OPTIONAL { ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . }
   BIND(geof:latitude(?loc) AS ?lat) BIND(geof:longitude(?loc) AS ?lng)
-  SERVICE wikibase:label { bd:serviceParam wikibase:language "en,mul" . }
-}${limit > 0 ? ` ORDER BY DESC(?links) LIMIT ${limit}` : ''}`;
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "en,mul" . }`;
+const inOrder = (fields, where, { minLinks = 0, limit = 0 } = {}) => `SELECT ${fields} WITH {
+  SELECT ?item ?loc ?links ?cls WHERE { ${ORDER}
+    ${where}
+    ?item wikibase:sitelinks ?links .${minLinks > 0 ? ` FILTER(?links >= ${minLinks})` : ''}
+    ?item wdt:P31 ?cls . FILTER(?cls IN (${CLASSES.map(c => 'wd:' + c).join(', ')}))
+  }${limit > 0 ? ` ORDER BY DESC(?links) LIMIT ${limit}` : ''}
+} AS %found WHERE { ${ORDER}
+  INCLUDE %found .
+  ${DETAILS}
+}`;
+
+/** Places around a point, best known first when there is a limit. */
+export function sparql(center, radiusKm, opt = {}) {
+  return inOrder('?item ?itemLabel ?itemDescription ?lat ?lng ?links ?cls ?image ?title', `SERVICE wikibase:around { ?item wdt:P625 ?loc . bd:serviceParam wikibase:center "Point(${center.lng} ${center.lat})"^^geo:wktLiteral . bd:serviceParam wikibase:radius "${radiusKm}" . }`, opt);
 }
 
 /** Same places, but inside a lat/lng box (for building the ready-made world tiles). No descriptions, to keep it light. */
-export function sparqlBox(sw, ne, { minLinks = 0 } = {}) {
-  return `SELECT ?item ?itemLabel ?lat ?lng ?links ?cls ?image ?title WHERE {
-  SERVICE wikibase:box { ?item wdt:P625 ?loc . bd:serviceParam wikibase:cornerSouthWest "Point(${sw.lng} ${sw.lat})"^^geo:wktLiteral . bd:serviceParam wikibase:cornerNorthEast "Point(${ne.lng} ${ne.lat})"^^geo:wktLiteral . }
-  ?item wdt:P31 ?cls . VALUES ?cls { ${CLASSES.map(c => 'wd:' + c).join(' ')} }
-  ?item wikibase:sitelinks ?links .${minLinks > 0 ? ` FILTER(?links >= ${minLinks})` : ''}
-  OPTIONAL { ?item wdt:P18 ?image . }
-  OPTIONAL { ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . }
-  BIND(geof:latitude(?loc) AS ?lat) BIND(geof:longitude(?loc) AS ?lng)
-  SERVICE wikibase:label { bd:serviceParam wikibase:language "en,mul" . }
-}`;
+export function sparqlBox(sw, ne, opt = {}) {
+  return inOrder('?item ?itemLabel ?lat ?lng ?links ?cls ?image ?title', `SERVICE wikibase:box { ?item wdt:P625 ?loc . bd:serviceParam wikibase:cornerSouthWest "Point(${sw.lng} ${sw.lat})"^^geo:wktLiteral . bd:serviceParam wikibase:cornerNorthEast "Point(${ne.lng} ${ne.lat})"^^geo:wktLiteral . }`, { minLinks: opt.minLinks });
 }
 
 export function toCandidates(json) {

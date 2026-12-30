@@ -2,12 +2,14 @@
 // Sixteen pieces in all. Two lead the sheet (the verdict for the chosen day and when to leave); the rest are cards, ordered by what
 // matters for that KIND of place and hidden when there is nothing true to say. A cafe-sized fact is never invented for a hill.
 import { windowFor } from './autotrip.js';
-import { bestHour, stayFor, localLeg } from './plan.js';
-import { parseHours, openNow } from './hours.js';
+import { bestHour, stayFor, localLeg, accessNote } from './plan.js';
+import { hoursOn, openNow } from './hours.js';
+export { hoursOn };
 import { approxKm } from './engine/geo.js';
 import { fuelCost } from './share.js';
 import { notability } from './smart.js';
 import { rainBetween } from './near.js';
+import { groundTrouble } from './weather.js';
 
 const OUTDOOR = new Set(['hills', 'water', 'wildlife', 'adventure', 'farms', 'drives']);
 const INDOOR = new Set(['history', 'crafts', 'spiritual']);
@@ -45,17 +47,6 @@ const t12 = m => { const x = ((Math.round(m) % 1440) + 1440) % 1440, h = Math.fl
 const hr = h => `${h % 12 || 12} ${h < 12 ? 'am' : 'pm'}`;
 export const profileOf = p => PROFILE[p.primary] || FALLBACK;
 
-/** When a place opens on a day, from the OpenStreetMap text: { state: 'open'|'closed'|'unknown', ranges, text }. */
-export function hoursOn(text, date) {
-  const rules = text ? parseHours(text) : null;
-  if (!rules) return { state: 'unknown', ranges: [], text: '' };
-  const d = date.getDay();
-  let r = null; for (const x of rules) if (x.days.has(d)) r = x.off ? [] : x.ranges;
-  if (r == null || !r.length) return { state: 'closed', ranges: [], text: 'Closed' };
-  const all = r.length === 1 && r[0][0] === 0 && r[0][1] >= 1440;
-  return { state: 'open', ranges: r, text: all ? 'Open all day' : r.map(([a, b]) => `${t12(a)} to ${t12(b)}`).join(', ') };
-}
-
 // ---------- the day: verdict and when to leave ----------
 function rainDuring(wx, from, to) { return wx ? rainBetween(wx, from, to) : null; }
 
@@ -69,7 +60,7 @@ export function planFor(p, c) {
   const note = [];
   // not before opening
   if (p.openingHours && c.date) {
-    const h = hoursOn(p.openingHours, new Date(`${c.date}T12:00:00`));
+    const h = hoursOn(p.openingHours, new Date(`${c.date}T12:00:00`), p);
     if (h.state === 'open') { const o = Math.min(...h.ranges.map(x => x[0])); if (o > arrive) { arrive = o; note.push(`Opens ${t12(o)}`); } }
   }
   // nobody is told to leave before 4:30: when the best time is out of reach, arrive later and say so
@@ -96,18 +87,26 @@ function judge(p, c, plan, wx) {
   }
   if (p.openingHours && c.date) {
     const d = new Date(`${c.date}T00:00:00`); d.setMinutes(Math.round(arrive));
-    const o = openNow(p.openingHours, d);
+    const o = openNow(p.openingHours, d, p);
     if (o.open === false) reasons.push({ tone: 'poor', text: `Closed at ${t12(arrive)}` });
+    else if (o.open === null && o.label) reasons.push({ tone: 'warn', text: o.label });
     else if (o.open === true) reasons.push({ tone: 'good', text: `Open at ${t12(arrive)}` });
   }
+  const lim = accessNote(p); if (lim) reasons.push({ tone: 'warn', text: lim });
   if (plan && !plan.inWindow && OUTDOOR.has(p.primary) && plan.arrive - plan.windowEnd > 90) reasons.push({ tone: 'warn', text: 'Arrives after the best time of day' });
   if (wx) {
     const rain = rainDuring(wx, arrive, arrive + stay);
     const heavy = [95, 96, 99].includes(wx.code);
-    if (heavy || rain >= 70) reasons.push({ tone: 'poor', text: heavy ? 'Thunderstorms forecast' : `${rain}% chance of rain` });
-    else if (rain >= 40) reasons.push({ tone: 'warn', text: `${rain}% chance of rain` });
-    else if (rain != null) reasons.push({ tone: 'good', text: rain < 20 ? 'Dry while you are there' : 'Mostly dry' });
+    // snow, ice or fog: judged on the hours you would be there when they are known, else on the whole day
+    const during = (wx.hours || []).filter(x => x.code != null && x.h * 60 + 59 >= arrive && x.h * 60 <= arrive + stay).map(x => groundTrouble(x.code, p.primary)).filter(Boolean);
+    const g = during.find(x => x.bad) || during.find(x => !x.ok) || during[0] || (wx.hours?.some(x => x.code != null) ? null : groundTrouble(wx.code, p.primary));
+    if (g) reasons.push({ tone: g.bad ? 'poor' : 'warn', text: { 'Icy rain': 'Icy rain, roads can freeze', 'Heavy snow': 'Heavy snow forecast', Snow: 'Snow forecast', Foggy: g.ok ? 'Foggy while you are there' : 'Fog could hide the view' }[g.word] });
+    const snowy = g && g.word !== 'Foggy';
+    if (heavy || rain >= 70 && !snowy) reasons.push({ tone: 'poor', text: heavy ? 'Thunderstorms forecast' : `${rain}% chance of rain` });
+    else if (rain >= 40 && !snowy) reasons.push({ tone: 'warn', text: `${rain}% chance of rain` });
+    else if (rain != null && !snowy) reasons.push({ tone: 'good', text: rain < 20 ? 'Dry while you are there' : 'Mostly dry' });
     if (wx.tmax >= 37 && OUTDOOR.has(p.primary)) reasons.push({ tone: 'warn', text: `Hot, up to ${wx.tmax}°` });
+    if (wx.tmax <= 0 && OUTDOOR.has(p.primary)) reasons.push({ tone: 'warn', text: `Freezing all day, ${wx.tmax}° at most` });
   }
   const worst = reasons.reduce((m, r) => Math.max(m, levelRank[r.tone] ?? 0), 0);
   const level = worst >= 2 ? 'poor' : worst === 1 ? 'warn' : 'good';
@@ -124,7 +123,7 @@ export function verdictFor(p, c, plan) {
   else headline = v.level === 'good' ? `Good for ${c.dayLabel || 'the day'}` : v.level === 'warn' ? `Okay for ${c.dayLabel || 'the day'}` : `Not ideal for ${c.dayLabel || 'the day'}`;
   // is another day in the forecast clearly better?
   let better = null;
-  if (v.level !== 'good' && c.days?.length) {
+  if (v.level !== 'good' && c.days?.length && !c.ahead) {
     for (const d of c.days) {
       if (d.date === c.date) continue;
       const w = d, ap = planFor(p, { ...c, date: d.date, sunrise: toMin(d.sunrise) ?? c.sunrise, sunset: toMin(d.sunset) ?? c.sunset });
@@ -161,12 +160,11 @@ function crowd(p, c) {
   const hol = c.festival && (c.festival.kind === 'holiday' || c.festival.kind === 'long') ? 1.35 : 1;
   const k = (weekend ? 1.45 : 1) * hol;
   let vals = base.map(v => Math.min(1, v * k * 0.78));
-  // closed hours are not busy
-  if (p.openingHours && c.date) {
-    const h = hoursOn(p.openingHours, when);
-    if (h.state === 'open') vals = vals.map((v, i) => { const m = (6 + i) * 60 + 30; return h.ranges.some(([a, b]) => (b >= a ? m >= a && m < b : m >= a)) ? v : 0; });
-  }
-  const open = vals.map((v, i) => ({ h: 6 + i, v })).filter(x => x.v > 0 || !p.openingHours);
+  // closed hours are not busy, and nobody goes to an unlit fort or a hill after dark: with no hours known, only daylight counts
+  const h = hoursOn(p.openingHours, when, p), known = h.state === 'open';
+  if (known) vals = vals.map((v, i) => { const m = (6 + i) * 60 + 30; return h.ranges.some(([a, b]) => (b >= a ? m >= a && m < b : m >= a)) ? v : 0; });
+  else if (OUTDOOR.has(p.primary) || p.primary === 'history') { const up = c.sunrise ?? 375, down = c.sunset ?? 1110; vals = vals.map((v, i) => { const m = (6 + i) * 60 + 30; return m >= up - 15 && m <= down ? v : 0; }); }
+  const open = vals.map((v, i) => ({ h: 6 + i, v })).filter(x => x.v > 0);
   if (open.length < 3) return null;
   let q = null, busy = null;
   for (let i = 0; i + 1 < open.length; i++) {
@@ -187,17 +185,20 @@ function season(p, c) {
 }
 
 function access(p, c) {
-  if (profileOf(p).drop.includes('access') && !p.openingHours) return null;
+  const limit = accessNote(p);
+  if (profileOf(p).drop.includes('access') && !p.openingHours && !limit) return null;
   const items = [];
   let state = 'unknown';
   if (p.openingHours && c.date) {
-    const h = hoursOn(p.openingHours, new Date(`${c.date}T12:00:00`));
+    const h = hoursOn(p.openingHours, new Date(`${c.date}T12:00:00`), p);
     if (h.state !== 'unknown') { state = h.state; items.push({ icon: 'clock', text: h.text, tone: h.state === 'open' ? 'good' : 'warn' }); }
+    else if (h.text) items.push({ icon: 'clock', text: h.text, tone: 'warn' });
+    if (h.note && h.note.length <= 80 && h.text !== h.note) items.push({ icon: 'clock', text: h.note, tone: 'info' });
   }
   if (p.fee) { const f = String(p.fee).toLowerCase(); items.push({ icon: 'ticket', text: f === 'no' ? 'Free entry' : f === 'yes' ? 'Paid entry' : `Entry ${String(p.fee).slice(0, 24)}`, tone: 'info' }); }
-  if (p.access && /private|no|permit|customers/.test(p.access)) items.push({ icon: 'lock', text: p.access === 'permit' ? 'Permit needed' : 'Access restricted', tone: 'warn' });
+  if (limit) items.unshift({ icon: 'lock', text: limit, tone: 'warn' });
   if (!items.length) return null;
-  return { state, items, title: state === 'open' ? 'Open that day' : state === 'closed' ? 'Closed that day' : 'Entry' };
+  return { state, items, limit, title: limit && state !== 'closed' ? 'Before you go' : state === 'open' ? 'Open that day' : state === 'closed' ? 'Closed that day' : 'Entry' };
 }
 
 function rank(p, c) {
@@ -337,23 +338,19 @@ export function weekFor(p, c) {
   return { rows, best: best.date, same: false };
 }
 
-// Fixed-date holidays only: they are the same every year, so they are always right. Moving festivals are not guessed.
-const HOLIDAYS = [['01-01', "New Year's Day", 'busy'], ['01-14', 'Makar Sankranti', 'busy'], ['01-26', 'Republic Day', 'busy'], ['04-14', 'Ambedkar Jayanti', 'busy'], ['05-01', 'May Day', 'busy'], ['08-15', 'Independence Day', 'busy'], ['10-02', 'Gandhi Jayanti', 'busy'], ['11-01', 'Kannada Rajyotsava', 'busy', 'ka'], ['12-24', 'Christmas Eve', 'busy'], ['12-25', 'Christmas', 'busy'], ['12-31', "New Year's Eve", 'busy']];
+/** What a holiday means for a trip on `date`. c.holiday(date) gives that day's holiday at the place, { name, moon }, or null (see holidays.js). */
 export function festivalFor(date, c = {}) {
-  if (!date) return null;
-  const d = new Date(`${date}T12:00:00`), md = x => `${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
-  const ka = c.origin && c.origin.lat > 11.5 && c.origin.lat < 18.5 && c.origin.lng > 74 && c.origin.lng < 78.7;
-  const at = x => HOLIDAYS.find(h => h[0] === md(x) && (!h[3] || ka));
-  const on = at(d);
-  const day = (n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
-  if (on) return { kind: 'holiday', name: on[1], title: on[1], sub: 'Expect crowds at popular places and heavy traffic on the way back.' };
-  const dow = d.getDay();
+  if (!date || !c.holiday) return null;
+  const d = new Date(`${date}T12:00:00`), iso = x => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+  const at = n => { const x = new Date(d); x.setDate(x.getDate() + n); return c.holiday(iso(x)); };
+  const moon = h => (h.moon ? ' The date follows the moon and can shift by a day.' : '');
+  const on = at(0), dow = d.getDay();
+  if (on) return { kind: 'holiday', name: on.name, title: on.name, sub: `Expect crowds at popular places and heavy traffic on the way back.${moon(on)}` };
   // a holiday on the Friday or Monday next to this weekend day makes it a long weekend
-  const near = dow === 6 ? [at(day(-1)), at(day(2))] : dow === 0 ? [at(day(1)), at(day(-2))] : [];
-  const h = near.find(Boolean);
-  if (h) return { kind: 'long', name: h[1], title: 'Long weekend', sub: `${h[1]} makes it a long weekend. Go early and expect traffic.` };
-  const eve = at(day(1));
-  if (eve && dow !== 5 && dow !== 0) return { kind: 'eve', name: eve[1], title: `${eve[1]} tomorrow`, sub: 'Roads get busier the day before.' };
+  const h = (dow === 6 ? [at(-1), at(2)] : dow === 0 ? [at(1), at(-2)] : []).find(Boolean);
+  if (h) return { kind: 'long', name: h.name, title: 'Long weekend', sub: `${h.name} makes it a long weekend. Go early and expect traffic.${moon(h)}` };
+  const eve = at(1);
+  if (eve && dow !== 5 && dow !== 0) return { kind: 'eve', name: eve.name, title: `${eve.name} tomorrow`, sub: `Roads get busier the day before.${moon(eve)}` };
   return null;
 }
 
@@ -375,7 +372,7 @@ function novelty(p, c) {
 /**
  * Everything for one place. ctx:
  *   origin, places, date (YYYY-MM-DD), dayLabel, wx (hourly day at the place or null), days (all hourly days), weatherPending,
- *   month, people, done, india (show rupee costs)
+ *   month, people, done, india (show rupee costs), holiday (date -> { name, moon } or null)
  * Returns { cat, plan, verdict, festival, cards: [{id, ...}] } with cards in the order this kind of place cares about.
  */
 export function placeIntel(p, ctx) {
@@ -393,6 +390,8 @@ export function placeIntel(p, ctx) {
   };
   const week = weekFor(p, c);
   const cards = prof.order.filter(id => !prof.drop.includes(id) && all[id]).map(id => ({ id, ...all[id] }));
+  // a permit is worth knowing for any kind of place, and first
+  if (all.access?.limit) { const i = cards.findIndex(x => x.id === 'access'); cards.unshift(...(i >= 0 ? cards.splice(i, 1) : [{ id: 'access', ...all.access }])); }
   // a backup matters more on a bad day
   if (verdict.level !== 'good') { const i = cards.findIndex(x => x.id === 'backup'); if (i > 0) cards.unshift(...cards.splice(i, 1)); }
   // a festival or holiday is always worth seeing

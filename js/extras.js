@@ -68,11 +68,12 @@ export function clusterPoints(items, zoom, cellPx = 46) {
   return [...cells.values()].map(g => ({ lat: g[0].lat, lng: g[0].lng, count: g.length, items: g }));
 }
 
-/** A list in order, cut into the trip bands it falls in, each with its places. */
-export function groupByBand(list, bands, bandOf) {
-  const out = bands.map(b => ({ band: b, items: [] }));
-  for (const p of list) { const g = out.find(x => x.band.id === bandOf(p.crowKm)); if (g) g.items.push(p); }
-  return out.filter(g => g.items.length);
+/** How long the drive is, in hours each way. */
+export const DRIVE_BANDS = [{ label: 'Under 1 hour', max: 60 }, { label: '1 to 2 hours', max: 120 }, { label: '2 to 3 hours', max: 180 }, { label: '3 to 4 hours', max: 240 }, { label: '4 to 6 hours', max: 360 }, { label: 'Over 6 hours', max: Infinity }];
+/** A list cut into those drive times. `all` is the full list the shown one was taken from: the counts are for all of it. */
+export function groupByDrive(list, all = list) {
+  const of = p => DRIVE_BANDS.find(b => (p.driveMins ?? 0) < b.max);
+  return DRIVE_BANDS.map(b => ({ band: b, items: list.filter(p => of(p) === b), total: all.filter(p => of(p) === b).length })).filter(g => g.items.length);
 }
 
 /** Distance in the unit the person chose. */
@@ -85,9 +86,9 @@ export const fmtDistance = (km, unit = 'km') => {
 /** A short buzz on supported phones, off when the person asked for reduced motion. */
 export function haptic(ms = 12) { try { if (!document.documentElement.dataset.motion && !document.documentElement.dataset.nohaptic && navigator.vibrate) navigator.vibrate(ms); } catch { /* not supported */ } }
 
-/** The countries a person has been to or saved places in, as a share of all of them. */
-export function countryProgress(places, total) {
-  const set = new Set(places.map(p => p.cc).filter(Boolean));
+/** The countries a person has been to, as a share of all of them. `ccOf` tells which country a place is in. */
+export function countryProgress(places, total, ccOf = p => p.cc) {
+  const set = new Set(places.map(ccOf).filter(Boolean));
   return { n: set.size, total, pct: total ? Math.round(set.size / total * 100) : 0 };
 }
 

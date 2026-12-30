@@ -1,6 +1,9 @@
-// Real road times for the places you are most likely to open, from the free OSRM demo server (no key).
+// Real road times for the places you are most likely to open, from the free OSRM demo server (no key), with the same allowance for
+// traffic as the trip planner, so the list and the plan agree.
 // The straight-line estimate stays for everything else and for when the server does not answer; a place that got a real
 // time is marked road: true so the app can say so.
+
+import { withTraffic } from './engine/drive.js';
 
 const BASE = 'https://router.project-osrm.org';
 
@@ -23,7 +26,7 @@ export async function refineDriveTimes(origin, places, { limit = 40, fetchImpl =
     todo.forEach((p, i) => {
       const s = row[i + 1];
       if (typeof s !== 'number' || !Number.isFinite(s)) return;
-      const mins = Math.max(1, Math.round(s / 60 / 5) * 5);   // to the nearest 5 minutes: false precision helps nobody
+      const mins = withTraffic(s / 60);   // to the nearest 5 minutes: false precision helps nobody
       p.driveMins = mins; p.road = true; n++;
     });
     return n;

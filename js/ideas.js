@@ -33,7 +33,7 @@ export function goNow({ places, now = new Date(), hours = 3, wxOf = () => null, 
     // nothing is worth leaving for in the small hours or after dark, whatever the category (night-sky trips aside)
     if (p.primary !== 'night-sky' && (arrive < 7 * 60 || arrive > 19 * 60)) continue;
     let open = null;
-    if (p.openingHours) { const at = new Date(now); at.setHours(0, 0, 0, 0); at.setMinutes(arrive + Math.min(stay, 30)); const o = openNow(p.openingHours, at); if (o.open === false) continue; if (o.open === true) open = true; }
+    if (p.openingHours) { const at = new Date(now); at.setHours(0, 0, 0, 0); at.setMinutes(arrive + Math.min(stay, 30)); const o = openNow(p.openingHours, at, p); if (o.open === false) continue; if (o.open === true) open = true; }
     const v = w ? dayVerdict(w, p.primary) : null;
     if (v && v.ok === false) continue;
     let s = smartScore({ ...p, verdict: v || p.verdict }, taste, month) + notability(p) * fameW + (gemOf(p) ? 0.08 : 0)

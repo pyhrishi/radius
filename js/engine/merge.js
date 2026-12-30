@@ -78,6 +78,7 @@ export function mergeCandidates(cands) {
   return places.filter(p => !p.dead).map(summarise);
 }
 
+const OPEN = /^(yes|permissive|public|designated|destination)$/i;   // nothing to warn about
 const SRC_RANK = { wikidata: 0, google: 1, osm: 2, user: 3 };
 
 function summarise({ members }) {
@@ -103,6 +104,7 @@ function summarise({ members }) {
     status: bestG?.status ?? null,
     wikidata: members.find(m => m.wikidata)?.wikidata || null,
     sitelinks: Math.max(0, ...members.map(m => m.sitelinks || 0)),
+    access: members.map(m => m.access).find(a => a && !OPEN.test(a)) || null,
     ele: o?.ele ?? null, fee: o?.fee ?? null, openingHours: o?.openingHours ?? null,
     address: bestG?.address || '',
     image: w?.image || null, enwiki: w?.enwiki || null, osmUrl: o?.url || null,

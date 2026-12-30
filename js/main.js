@@ -6,8 +6,8 @@ import { areaKey, haversineKm, bearingDeg, offset } from './engine/geo.js';
 import { estimateMins } from './engine/drive.js';
 import { CATEGORIES } from './engine/config.js';
 import * as store from './store.js';
-import { fetchForecast, fetchClimate, placeClock, placeClockKnown, dayFor, dayVerdict, wmo, weekendDates, seasonFit } from './weather.js';
-import { localLeg, draftTrip, timeline, suggestStops, nextStops, rainPlan, carryList, stayFor, STAY_STEPS, bestHour, mapsRoute, planText, clock, fmt } from './plan.js';
+import { fetchForecast, fetchClimate, placeClock, placeClockKnown, dayFor, dayVerdict, wmo, weekendDates, seasonFit, zoneOffset } from './weather.js';
+import { homeLeg, localLeg, draftTrip, timeline, suggestStops, nextStops, rainPlan, carryList, stayFor, STAY_STEPS, bestHour, mapsRoute, planText, clock, fmt } from './plan.js';
 import { roadLegs } from './route.js';
 import { buildIndex, potentialLine } from './pockets.js';
 import { stopIntel, detourOf, addVerdict } from './stopintel.js';
@@ -21,11 +21,14 @@ import { placeIntel, NOUN } from './placeintel.js';
 import { goNow, todayPlan, weekendShape, pickTripFor, savedAlerts, seasonCalendar, nextDays } from './ideas.js';
 import * as off from './offline.js';
 import { tripLink, parseTripLink } from './tripshare.js';
-import { liveState } from './live.js';
+import { liveState, tripMinute, tripAlive, tripDay } from './live.js';
+import { loadWhere, countryAt, stateAt, whereReady } from './where.js';
+import { loadHolidays, holidayOn } from './holidays.js';
 import { offlineRow, offlineSettings, liveScreen, sharedTripSheet, goNowBar, goNowSheet, todayCard, todayAsk, weekendCard, weekendSheet, alertsCard, seasonSection } from './ideasui.js';
 import { piHero, piCards, piDayHere, piDayHereLoading, piWeek } from './placeui.js';
-import { openNow } from './hours.js';
-import { daylightLeft, goldenHour, clock as sunClock } from './sun.js';
+import { openNow, setHoursWorld } from './hours.js';
+import { longWeekends, usually, daysBetween } from './ahead.js';
+import { sunMinutes, roughOffset, daylightLeft, goldenHour, clock as sunClock } from './sun.js';
 import { refineDriveTimes } from './roads.js';
 import { qualityScore, seasonNotes, crowdLevel, moodsOf, MOODS, todayPicks } from './quality.js';
 import { yearSummary } from './extras.js';
@@ -36,7 +39,7 @@ import { cleanPlace, withMine, gpsFromJpeg, guessKind, isMine } from './mine.js'
 import { findSheet, findIdle, findResults, addSheet } from './findui.js';
 import { lookupIds } from './engine/sources/wikidata.js';
 import { journalBlock, goalsSection, memoriesSection, tasteCard, yearSheet, recapBlob } from './journalui.js';
-import { parsePasted, fuzzyMatches, clusterPoints, groupByBand, fmtDistance, haptic } from './extras.js';
+import { parsePasted, fuzzyMatches, clusterPoints, groupByDrive, countryProgress, fmtDistance, haptic } from './extras.js';
 import { cuteIcon, cuteWeather } from './icons.js';
 import { wikipediaImages, commonsPhoto, cachedPhoto } from './photos.js';
 import { googleMapsUrl, googleEarthUrl, lookupArea, isIPad, instagramAppUrl, gpx, mapsThrough } from './links.js';
@@ -48,7 +51,7 @@ const fmtMins = m => (m < 5 ? 'Under 5 min' : m < 60 ? `${m} min` : `${Math.floo
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DIRWORD = { N: 'north', NE: 'north-east', E: 'east', SE: 'south-east', S: 'south', SW: 'south-west', W: 'west', NW: 'north-west' };
 const FAME = { hidden: 'Hidden', 'lesser-known': 'Lesser known', known: 'Known', classic: 'Classic' };
-const nowMonth = new Date().getMonth();
+let nowMonth = new Date().getMonth();   // moves on by itself when the month does, see freshDay
 
 const catIcon = (c, size = 20) => cuteIcon(c, size);
 const wxIcon = code => cuteWeather(wmo(code).icon);
@@ -76,7 +79,7 @@ function contourArt0(p, size = 400) {
 
 const S = {
   origin: null, label: '', mode: 'gps', places: [], city: null, building: false, key: null, firstPaint: true,
-  view: 'discover', cat: 'all', band: 'all', lesser: false, inSeason: false, dry: false, sort: 'near', shown: 30,
+  view: 'discover', cats: new Set(), moods: new Set(), maxMins: 0, openOnly: false, col: null, band: 'all', lesser: false, inSeason: false, dry: false, sort: 'near', shown: 30,
   fc: null, climate: null, days: weekendDates(), day: null, map: null, results: null, lastFocus: null,
   locating: false, steps: null, skyState: 'idle', scanError: null, extra: new Map(), trip: null,
   unit: store.getPref('unit') || 'km',
@@ -119,6 +122,7 @@ function locate({ quiet = false } = {}) {
   if (!('geolocation' in navigator)) { S.locating = false; renderAll(); return askPlace('This browser cannot share your location. Pick a place instead.'); }
   navigator.geolocation.getCurrentPosition(pos => {
     S.locating = false;
+    if (S.mode !== 'gps') return;                               // you picked a place while the phone was still looking: that wins
     const o = { lat: pos.coords.latitude, lng: pos.coords.longitude };
     if (quiet && S.origin) {
       const moved = haversineKm(S.origin, o);
@@ -128,7 +132,7 @@ function locate({ quiet = false } = {}) {
     }
     setOrigin(o, 'Near you');
     reverseName(o).then(n => { if (n && S.mode === 'gps') { S.placeName = n; S.label = `Near ${n}`; renderWhere(); store.setPref('last', { origin: o, label: S.label, mode: 'gps' }); } });
-  }, () => { if (quiet) return; S.locating = false; setWhere('Location is off', 'Pick a place to start from'); renderAll(); askPlace('Location is off for Radius. Turn it on in your phone settings, or pick a place instead.'); }, { timeout: 15000, maximumAge: quiet ? 20000 : 600000 });
+  }, () => { if (quiet) return; S.locating = false; if (S.mode !== 'gps') return; setWhere('Location is off', 'Pick a place to start from'); renderAll(); askPlace('Location is off for Radius. Turn it on in your phone settings, or pick a place instead.'); }, { timeout: 15000, maximumAge: quiet ? 20000 : 600000 });
 }
 
 async function reverseName(o) {
@@ -169,7 +173,7 @@ setInterval(relocateQuiet, 180000);
 async function setOrigin(o, label) {
   S.origin = o; S.sub = ''; S.label = label; renderWhere();
   S.abort?.abort();
-  S.all = null; S.key = areaKey(o); S.fc = null; S.climate = null; S.firstPaint = true; S.mapFitted = false;
+  S.all = null; S.col = null; S.key = areaKey(o); S.fc = null; S.climate = null; S.firstPaint = true; S.mapFitted = false;
   store.setPref('last', { origin: o, label, mode: S.mode });
   const cached = await store.getArea(S.key);
   if (cached && cached.v === AREA_V && Date.now() - cached.savedAt < 30 * 864e5) {
@@ -208,8 +212,16 @@ function netBanner() {
 }
 addEventListener('online', netBanner); addEventListener('offline', netBanner); netBanner();
 const idle = f => (window.requestIdleCallback || (g => setTimeout(g, 1500)))(f);
-const roadKey = () => `radius:roads:${S.key}:${S.mode === 'gps' && S.origin ? `${S.origin.lat.toFixed(2)},${S.origin.lng.toFixed(2)}` : 'fixed'}`;
+const roadKey = () => `radius:roads2:${S.key}:${S.mode === 'gps' && S.origin ? `${S.origin.lat.toFixed(2)},${S.origin.lng.toFixed(2)}` : 'fixed'}`;
 const roadCache = () => { try { return JSON.parse(localStorage.getItem(roadKey())) || {}; } catch { return {}; } };
+try { for (const k of Object.keys(localStorage)) if (k.startsWith('radius:roads:')) localStorage.removeItem(k); } catch { /* old times without traffic */ }
+/** The planner has asked for the exact route: the list and the place page show that time from now on too. */
+function keepRoadTime(id, mins) {
+  const p = S.places.find(x => x.id === id); if (!p || !mins || p.road && p.driveMins === mins) return;
+  p.driveMins = mins; p.road = true;
+  try { localStorage.setItem(roadKey(), JSON.stringify({ ...roadCache(), [id]: mins })); } catch { /* storage full */ }
+  renderAll();
+}
 /** Real road times for the 40 places most likely to be opened, once per area; the rest keep the straight-line estimate. */
 async function refineRoads() {
   if (!S.origin || !S.places.length || S.building) return;
@@ -277,7 +289,7 @@ async function build(o) {
 const slim = ps => ps.map(p => ({
   id: p.id, name: p.name, aliases: p.aliases, lat: p.lat, lng: p.lng, dir: p.dir, bearing: p.bearing, crowKm: p.crowKm, driveMins: p.driveMins,
   primary: p.primary, cats: p.cats, types: (p.types || []).slice(0, 6), mine: p.mine, fame: p.fame, gemLabel: p.gemLabel, trust: p.trust, trustWhy: p.trustWhy, sitelinks: p.sitelinks,
-  wikidata: p.wikidata, enwiki: p.enwiki, far: p.far, cc: p.cc, landmark: p.landmark, image: p.image, desc: p.desc, ele: p.ele, fee: p.fee, openingHours: p.openingHours, osmUrl: p.osmUrl, sources: p.sources,
+  wikidata: p.wikidata, enwiki: p.enwiki, far: p.far, cc: p.cc, landmark: p.landmark, image: p.image, desc: p.desc, ele: p.ele, fee: p.fee, access: p.access, openingHours: p.openingHours, osmUrl: p.osmUrl, sources: p.sources,
 }));
 
 // ---------- weather & season ----------
@@ -291,13 +303,33 @@ async function loadSky(refresh = false) {
       S.climate = cached || await fetchClimate(S.origin, offset);
       if (!cached) store.setPref('climate:' + key, S.climate);
     }
-    if (!S.fc || refresh) S.fc = await fetchForecast([S.origin, ...S.places]);
+    if (!S.fc || refresh) { S.fc = await fetchForecast([S.origin, ...S.places]); S.fcAt = Date.now(); }
     S.skyState = 'done';
-  } catch (e) { console.warn('weather', e); S.skyState = 'error'; }
+  } catch (e) { console.warn('weather', e); S.skyState = S.fc ? 'done' : 'error'; S.fcAt = Date.now() - 2.75 * 3600e3; }   // keep the forecast there is; ask again in a quarter of an hour
   if (S.steps) S.steps.sky = S.skyState === 'error' ? 'error' : 'done';
   if (key !== S.key) return;
   decorate(); renderAuto();
 }
+
+/** The app can stay open for days. When the date changes the weekend, the month and the forecast move with it; an old forecast is asked for again. */
+let dayStamp = new Date().toLocaleDateString('en-CA');
+function freshDay() {
+  const today = todayIso(), turned = today !== dayStamp;
+  if (turned) {
+    dayStamp = today; nowMonth = new Date().getMonth(); S.seasonMonth = undefined;
+    S.days = weekendDates(); if (!S.days.some(d => d.date === S.day)) S.day = S.days[0].date;
+    if (S.placeDay && S.placeDay < today) S.placeDay = null;
+    if (S.tday && S.tday < today) S.tday = null;
+    goodMemo = { k: '', v: {} }; alertMemo = { k: '', v: [] };
+    if (S.places.length) decorate();
+    renderAll();
+  }
+  if (S.places.length && S.openStamp !== Math.floor(Date.now() / 6e5) && refreshOpen()) renderAuto();
+  if (S.origin && S.places.length && !S.building && S.skyState !== 'loading' && navigator.onLine && (turned || Date.now() - (S.fcAt || 0) > 3 * 3600e3)) loadSky(true);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) freshDay(); });
+addEventListener('pageshow', () => freshDay());
+setInterval(() => { if (!document.hidden) freshDay(); }, 60000);
 
 function decorate() {
   for (const p of S.places) {
@@ -306,14 +338,32 @@ function decorate() {
     p.inSeason = !!s && s.fit[nowMonth] >= 0.8;
     p.wx = dayFor(S.fc, p, S.day);
     p.verdict = dayVerdict(p.wx, p.primary);
-    p.openNow = p.openingHours ? openNow(p.openingHours) : null;
+    p.openNow = p.openingHours ? openNow(p.openingHours, clockAt(p), p) : null;
   }
+  S.openStamp = Math.floor(Date.now() / 6e5);
+}
+/** The wall clock at a place: your own where you stand, the place's when you are looking at somewhere else. */
+const clockAt = p => (S.mode === 'gps' && !p.far ? new Date() : placeClock(S.fc, p));
+/** Minutes east of UTC at a place on a day: from the time zone the forecast named, else yours, else from the map. */
+function offsetOn(p, iso) {
+  const z = S.fc?.zone?.get(S.fc.cellOf(p)), v = z ? zoneOffset(z, iso) : null; if (v != null) return v;
+  if (S.mode === 'gps' && S.origin && haversineKm(S.origin, p) < 400) return -new Date(`${iso}T12:00:00`).getTimezoneOffset();
+  return roughOffset(p.lat, p.lng);
+}
+/** Sunrise and sunset at a place on any day, in minutes, worked out on the device: it does not need a forecast. */
+const sunOn = (p, iso) => (p?.lat != null && sunMinutes(p.lat, p.lng, iso, offsetOn(p, iso))) || { sunrise: 375, sunset: 1110 };
+setHoursWorld({ offset: offsetOn, holiday: (p, iso) => holidayAt(p)(iso) });
+/** "Open now" is only true for a while: worked out again every ten minutes, and when you ask for it. */
+function refreshOpen() {
+  let changed = false;
+  for (const p of S.places) if (p.openingHours) { const o = openNow(p.openingHours, clockAt(p), p); if (o.open !== p.openNow?.open) changed = true; p.openNow = o; }
+  S.openStamp = Math.floor(Date.now() / 6e5); return changed;
 }
 
 // ---------- views ----------
 /** Redraw only when something Discover shows has changed. For background callers (forecast, photos, a scan tick); anything the person does still calls renderAll. */
 let lastDK = '';
-const discoverKey = () => [S.places.length, S.places[0]?.id, S.places.at(-1)?.id, S.day, S.band, S.cat, S.mood, S.sort, S.shown, S.lesser, S.inSeason, S.dry, S.unit, S.skyState, !!S.climate, S.fc?.byCell?.size || 0, S.building, S.heroSkip?.size || 0, S.imgv || 0,
+const discoverKey = () => [S.places.length, S.places[0]?.id, S.places.at(-1)?.id, S.day, S.days[0]?.label, S.col, S.band, [...S.cats].join(), [...S.moods].join(), S.maxMins, S.openOnly, S.openStamp, S.sort, S.shown, S.lesser, S.inSeason, S.dry, S.unit, S.skyState, !!S.climate, S.fc?.byCell?.size || 0, S.building, S.heroSkip?.size || 0, S.imgv || 0,
   Object.keys(store.done()).length, Object.keys(store.saved()).length, Object.keys(store.skipped()).length, S.label, S.city?.name, S.scannedAt].join('|');
 function renderAuto() {
   if (S.view === 'discover' && S.places.length >= SHOW_AT && $('#view-discover').childElementCount && discoverKey() === lastDK) return;
@@ -331,12 +381,24 @@ function renderAll() {
   if (S.view === 'been') renderBeen();
 }
 
-const passes = p => (S.cat === 'all' || p.cats.includes(S.cat)) && (S.band === 'all' || bandOf(p.crowKm) === S.band)
-  && (!S.mood || moodsOf(p).includes(S.mood)) && (!S.lesser || (strictGems() ? p.gemLabel === 'hidden' && p.trust !== 'unconfirmed' : p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known')) && (!S.inSeason || p.inSeason) && (!S.dry || p.verdict?.ok);
+/** The shelf opened with See all, or null. Its list is exactly what the shelf holds. */
+const openCol = () => (S.col && COLLECTIONS.find(c => c.id === S.col)) || null;
+const colTitle = c => (c.id === 'famous' && S.city?.name ? `Famous in ${S.city.name}` : c.title);
+/** Kinds add up (forts or waterfalls); moods narrow down (quiet and with kids). */
+const catOk = p => !S.cats.size || !!p.cats?.some(c => S.cats.has(c));
+const timeOk = p => !S.maxMins || p.driveMins != null && p.driveMins <= S.maxMins;
+const openOk = p => !S.openOnly || p.openNow?.open === true;
+const DRIVE_LIMITS = [[60, '1 hour'], [90, '1½ hours'], [120, '2 hours'], [180, '3 hours'], [240, '4 hours']];
+/** How many filters are on, and all of them off again. */
+const filterCount = () => (S.col ? 1 : 0) + (S.cats.size && !S.col ? 1 : 0) + (S.moods.size ? 1 : 0) + (S.maxMins ? 1 : 0) + (S.openOnly ? 1 : 0) + (S.band !== 'all' ? 1 : 0) + (S.lesser ? 1 : 0) + (S.inSeason ? 1 : 0) + (S.dry ? 1 : 0);
+const clearFilters = () => Object.assign(S, { col: null, cats: new Set(), moods: new Set(), maxMins: 0, openOnly: false, band: 'all', lesser: false, inSeason: false, dry: false, shown: 30, mapSel: null });
+const passes = p => (!S.col || openCol()?.f(p)) && catOk(p) && timeOk(p) && openOk(p) && (S.band === 'all' || bandOf(p.crowKm) === S.band)
+  && (!S.moods.size || (ms => [...S.moods].every(m => ms.includes(m)))(moodsOf(p))) && (!S.lesser || (strictGems() ? p.gemLabel === 'hidden' && p.trust !== 'unconfirmed' : p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known')) && (!S.inSeason || p.inSeason) && (!S.dry || p.verdict?.ok);
 const trustRank = p => ({ verified: 2, likely: 1 }[p.trust] || 0);
 function filtered() {
   let ps = S.places.filter(passes);
-  if (S.sort === 'near' || S.sort === 'rings') ps = [...ps].sort((a, b) => a.crowKm - b.crowKm);
+  if (S.sort === 'rings') ps = [...ps].sort((a, b) => a.driveMins - b.driveMins || a.crowKm - b.crowKm);
+  if (S.sort === 'near') ps = [...ps].sort((a, b) => a.crowKm - b.crowKm);
   if (S.sort === 'gems') ps = [...ps].sort((a, b) => a.fame - b.fame || trustRank(b) - trustRank(a) || a.driveMins - b.driveMins);
   if (S.sort === 'famous') ps = [...ps].sort((a, b) => b.fame - a.fame || (b.sitelinks || 0) - (a.sitelinks || 0));
   if (S.sort === 'season') ps = [...ps].sort((a, b) => (b.fits?.[nowMonth] ?? 0) - (a.fits?.[nowMonth] ?? 0) || a.driveMins - b.driveMins);
@@ -344,7 +406,7 @@ function filtered() {
 }
 
 // Bump when the area builder finds new kinds of places, so cached areas are scanned again.
-const AREA_V = 4;
+const AREA_V = 6;
 const myTaste = () => taste(store.saved(), store.done(), store.skipped(), store.ratings(), store.tasteSince());
 const strictGems = () => !!store.getPref('strictGems');
 const hiddenKinds = () => new Set(store.getPref('hiddenCats') || []);
@@ -373,33 +435,33 @@ function picks() {
 }
 
 const COLLECTIONS = [
-  { id: 'famous', title: 'Famous around here', note: 'The places the local town is known for', f: p => p.landmark, see: { sort: 'near' } },
-  { id: 'season', title: 'In season this month', note: 'Best around now, judged from local rain and heat', f: p => p.inSeason, see: { inSeason: true } },
+  { id: 'famous', title: 'Famous around here', note: 'The places the local town is known for', f: p => p.landmark },
+  { id: 'season', title: 'In season this month', note: 'Best around now, judged from local rain and heat', f: p => p.inSeason },
   { id: 'falls', title: 'Waterfalls', note: 'Strongest in and just after the rains', f: p => p.primary === 'water' && /fall|cascade|chilume|teertha/i.test(p.name), see: { cat: 'water' } },
   { id: 'hills', title: 'Hills and sunrise treks', note: 'Go early: rock gets hot by 10', f: p => p.primary === 'hills', see: { cat: 'hills' } },
-  { id: 'hidden', title: 'Hidden gems', note: 'Barely on Wikipedia, but more than one source agrees', f: p => (p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known') && p.trust !== 'unconfirmed', see: { lesser: true } },
+  { id: 'hidden', title: 'Hidden gems', note: 'Barely on Wikipedia, but more than one source agrees', f: p => (p.gemLabel === 'hidden' || p.gemLabel === 'lesser-known') && p.trust !== 'unconfirmed' },
   { id: 'history', title: 'Forts and ruins', f: p => p.primary === 'history', see: { cat: 'history' } },
   { id: 'water', title: 'Lakes, dams and rivers', f: p => p.primary === 'water' && !/fall|cascade/i.test(p.name), see: { cat: 'water' } },
   { id: 'spiritual', title: 'Temples and shrines', f: p => p.primary === 'spiritual', see: { cat: 'spiritual' } },
   { id: 'wildlife', title: 'Wildlife and birds', f: p => p.primary === 'wildlife', see: { cat: 'wildlife' } },
-  { id: 'close', title: 'Close by', note: 'Under 25 km, for an evening or a free morning', f: p => p.crowKm < 25, see: { band: '1' } },
-  { id: 'near', title: 'Within 90 minutes', note: 'For a half day', f: p => p.driveMins <= 90, see: { sort: 'near' } },
-  { id: 'weekend', title: 'Worth a night away', note: 'Over 200 km: go for the weekend', f: p => p.crowKm >= 200 && p.trust !== 'unconfirmed', see: { band: '4' } },
+  { id: 'close', title: 'Close by', note: 'Under 25 km, for an evening or a free morning', f: p => p.crowKm < 25 },
+  { id: 'near', title: 'Within 90 minutes', note: 'For a half day', f: p => p.driveMins <= 90 },
+  { id: 'weekend', title: 'Worth a night away', note: 'Over 200 km: go for the weekend', f: p => p.crowKm >= 200 && p.trust !== 'unconfirmed' },
 ];
 const hasPhoto = p => !!photo(p, 200);
 const colRank = p => (hasPhoto(p) ? 2 : 0) + trustRank(p) * 0.5 + (p.fits ? p.fits[nowMonth] : 0.5) + (p.verdict?.ok ? 0.3 : 0);
 
 const SHOW_AT = 40;
-/** The list rows; grouped under a heading per trip length when that sort is chosen. */
-function listHtml(list, saved, done) {
+/** The list rows; under a heading for each hour of driving when that sort is chosen. */
+function listHtml(list, saved, done, all = list) {
   if (S.sort !== 'rings') return list.map(p => rowHtml(p, saved, done)).join('');
-  return groupByBand(list, BANDS, bandOf).map(g => `<li class="ring-h" role="presentation"><b>${esc(g.band.label)}</b><span>${g.items.length}</span></li>${g.items.map(p => rowHtml(p, saved, done)).join('')}`).join('');
+  return groupByDrive(list, all).map(g => `<li class="ring-h" role="presentation"><b>${esc(g.band.label)}</b><span>${g.total.toLocaleString('en-IN')}</span></li>${g.items.map(p => rowHtml(p, saved, done)).join('')}`).join('');
 }
 
 /** How many places look good on a day. Worked out once per forecast and place count, not on every redraw while scanning. */
 let goodMemo = { k: '', v: {} };
 function goodCount(date) {
-  const k = `${S.places.length}|${S.key}|${S.fc?.byCell?.size ?? 0}|${S.skyState}`;
+  const k = `${S.places.length}|${S.key}|${S.fc?.byCell?.size ?? 0}|${S.fcAt}|${S.skyState}`;
   if (goodMemo.k !== k) goodMemo = { k, v: {} };
   return goodMemo.v[date] ??= S.places.filter(p => dayVerdict(dayFor(S.fc, p, date), p.primary)?.ok).length;
 }
@@ -454,9 +516,9 @@ function openWeekend() {
 let alertMemo = { k: '', v: [] };
 function alertsNow() {
   if (!S.fc || !S.origin) return [];
-  const sv = store.saved(), k = `${Object.keys(sv).length}|${S.day}|${S.fc.byCell.size}|${store.done() && Object.keys(store.done()).length}`;
+  const sv = store.saved(), k = `${Object.keys(sv).length}|${S.day}|${dayStamp}|${S.fcAt}|${S.fc.byCell.size}|${store.done() && Object.keys(store.done()).length}`;
   if (alertMemo.k === k) return alertMemo.v;
-  const v = savedAlerts({ saved: sv, dates: nextDays(new Date(), 7), wxOf: (p, d) => dayFor(S.fc, p, d), crowd: (p, d) => ({ quiet: 0.3, moderate: 0.55, busy: 0.85 }[crowdLevel(p, new Date(`${d}T11:00:00`)).level]), done: store.done() }).filter(a => (a.p.crowKm ?? 0) < 300);
+  const v = savedAlerts({ saved: sv, dates: nextDays(new Date(), 7), wxOf: (p, d) => dayFor(S.fc, p, d), crowd: (p, d) => ({ quiet: 0.3, moderate: 0.55, busy: 0.85 }[crowdLevel(p, new Date(`${d}T11:00:00`), !!holidayAt(p)(d)).level]), done: store.done() }).filter(a => (a.p.crowKm ?? 0) < 300);
   alertMemo = { k, v }; return v;
 }
 function seasonHtml() {
@@ -524,18 +586,19 @@ function makeSharedMine() {
 }
 
 /* ---- Live trip mode ---- */
-const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60; };
+/** Minutes since midnight of the day the live trip began: a night-sky trip keeps counting past 12. */
+const nowMin = () => tripMinute(S.live?.day || todayIso());
 function startLive() {
   const { tl } = tripModel(), tr = S.trip; if (!tl || !S.origin) return;
   const plan = { date: tr.date, home: { lat: S.origin.lat, lng: S.origin.lng }, homeBy: tl.back,
     stops: tl.steps.filter(x => x.kind === 'stop').map(x => ({ id: x.place.id, name: x.place.name, lat: x.place.lat, lng: x.place.lng, arrive: x.t, stay: x.stay })) };
-  S.live = { plan, run: { idx: 0, arrivedAt: null, skipped: [] }, pos: null };
-  store.setPref('live', { plan, run: S.live.run, day: todayIso() });
+  S.live = { plan, day: tripDay(plan), run: { idx: 0, arrivedAt: null, skipped: [] }, pos: null };
+  store.setPref('live', { plan, run: S.live.run, day: S.live.day });
   closeSheet(); mountLive();
 }
 function resumeLive() {
-  const saved = store.getPref('live'); if (!saved || saved.day !== todayIso()) { store.setPref('live', null); return; }
-  S.live = { plan: saved.plan, run: saved.run, pos: null }; mountLive();
+  const saved = store.getPref('live'); if (!tripAlive(saved)) { store.setPref('live', null); return renderAll(); }
+  S.live = { plan: saved.plan, day: saved.day, run: saved.run, pos: null }; mountLive();
 }
 function mountLive() {
   let el = $('#livetrip');
@@ -551,8 +614,8 @@ function paintLive() {
   const now = nowMin(); let ls = liveState(L.plan, L.run, L.pos, now);
   if (ls.phase === 'there' && L.run.arrivedAt == null) { L.run.arrivedAt = now; ls = liveState(L.plan, L.run, L.pos, now); haptic?.(20); }
   if (ls.phase === 'there' && ls.toLeave <= 0 && L.nudged !== ls.next.id) { L.nudged = ls.next.id; haptic?.([30, 60, 30]); }
-  store.setPref('live', { plan: L.plan, run: L.run, day: todayIso() });
-  el.innerHTML = liveScreen(ls, L.plan, L.run, { esc, fmt, clock, today: todayIso(), dayName });
+  store.setPref('live', { plan: L.plan, run: L.run, day: L.day });
+  el.innerHTML = liveScreen(ls, L.plan, L.run, { esc, fmt, clock, today: L.day, dayName });
   L.last = ls;
 }
 function liveAct(a) {
@@ -568,14 +631,14 @@ function endLive() {
   const L = S.live; if (!L) return;
   const sk = new Set(L.run.skipped), went = L.plan.stops.filter((x, i) => i < L.run.idx && !sk.has(x.id)), fresh = went.filter(x => !store.done()[x.id]);
   if (went.length && (L.last?.phase === 'headhome' || L.last?.phase === 'home')) {
-    for (const x of fresh) { const p = findPlace(x.id); if (p) { store.toggleDone(x.id, slim([p])[0]); store.setDoneDate(x.id, todayIso()); } }
+    for (const x of fresh) { const p = findPlace(x.id); if (p) { store.toggleDone(x.id, slim([p])[0]); store.setDoneDate(x.id, L.day || todayIso()); } }
     if (fresh.length) announce(`Marked ${fresh.length} ${fresh.length === 1 ? 'place' : 'places'} as been`);
   }
   if (L.watch != null) navigator.geolocation?.clearWatch(L.watch);
   clearInterval(L.tick); try { L.wake?.release(); } catch {}
   S.live = null; store.setPref('live', null); $('#livetrip')?.remove(); $('#app').inert = false; renderAll();
 }
-const liveBanner = () => { const l = store.getPref('live'); return l && l.day === todayIso() && !S.live ? `<button class="ix-live" data-live="resume"><span class="pulse"></span><span><b>Trip in progress</b><small>${esc(l.plan.stops[Math.min(l.run.idx, l.plan.stops.length - 1)]?.name || '')} is next. Tap to resume.</small></span></button>` : ''; };
+const liveBanner = () => { const l = store.getPref('live'); return tripAlive(l) && !S.live ? `<button class="ix-live" data-live="resume"><span class="pulse"></span><span><b>Trip in progress</b><small>${esc(l.plan.stops[Math.min(l.run.idx, l.plan.stops.length - 1)]?.name || '')} is next. Tap to resume.</small></span></button>` : ''; };
 
 function renderDiscover() {
   const v = $('#view-discover');
@@ -603,7 +666,7 @@ function renderDiscover() {
   const top = pk[hi], rest = pk.filter((_, j) => j !== hi);
   S.heroId = top?.id;
   const colsAll = COLLECTIONS.map(c => ({ ...c, items: S.places.filter(c.f).sort((a, b) => colRank(b) - colRank(a)) })).filter(c => c.items.length >= (c.id === 'famous' ? 1 : 3))
-    .map(c => c.id === 'famous' && S.city?.name ? { ...c, title: `Famous in ${S.city.name}` } : c);
+    .map(c => ({ ...c, title: colTitle(c) }));
   // Rows you are likely to care about come first: famous and in-season stay on top, then by your taste.
   { const t = myTaste(), w = c => (c.id === 'famous' ? 9 : c.id === 'season' ? 8 : t.ready ? (t.cat[c.see?.cat] || 0) * 2 + (c.id === 'hidden' ? t.gemShare : 0) : 0);
     colsAll.sort((x, y) => w(y) - w(x)); }
@@ -657,33 +720,38 @@ function renderDiscover() {
     <h2 class="sec" id="dial-h"><span id="countNum">${S.places.length.toLocaleString('en-IN')}</span> places within 300 km</h2>
     <p class="sec-note">Around ${esc(where)}. Darker shading is where places gather; dots are the best of them, by direction and distance. Tap a ring to filter the list.</p>
     <div class="dial">${dialSvg({ places: S.places, band: S.band === 'all' ? null : S.band, cityName: esc(S.city?.name || ''), doneIds: done, animate })}</div>
-    <div class="bands" role="group" aria-label="Filter by drive time">${BANDS.map(b =>
+    <div class="bands" role="group" aria-label="Filter by distance">${BANDS.map(b =>
       `<button class="band" data-band="${b.id}" aria-pressed="${S.band === b.id}"><b>${bandCount[b.id].toLocaleString('en-IN')}</b><span>${b.label}</span></button>`).join('')}</div>
   </section>
 
   ${todayHtml()}
-  <section aria-labelledby="all-h"><div class="rowhead"><h2 class="sec" id="all-h">Everything</h2>
+  <section aria-labelledby="all-h"><div class="rowhead"><h2 class="sec" id="all-h">${openCol() ? esc(colTitle(openCol())) : 'Everything'}</h2>
     <button class="surprise" data-act="surprise" aria-label="Surprise me: open a random good place"><svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18"><rect x="4" y="4" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="9" r="1.3" fill="currentColor"/><circle cx="15" cy="15" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/></svg><span>Surprise me</span></button></div>
     <div class="filters">
-      <div class="scroller moods" role="group" aria-label="Mood">${MOODS.map(m => `<button class="chip small" data-mood="${m.id}" aria-pressed="${S.mood === m.id}">${m.label}</button>`).join('')}</div>
-      <div class="scroller" role="group" aria-label="Category">${[['all', 'All', S.places.length], ...CATEGORIES.filter(c => counts[c.id]).map(c => [c.id, c.name, counts[c.id]])].map(([id, n, k]) =>
-        `<button class="chip" data-cat="${id}" aria-pressed="${S.cat === id}">${id !== 'all' ? catIcon(id) : ''}${esc(n)} <span class="n">${k}</span></button>`).join('')}</div>
+      <div class="scroller moods" role="group" aria-label="Mood">${MOODS.map(m => `<button class="chip small" data-mood="${m.id}" aria-pressed="${S.moods.has(m.id)}">${m.label}</button>`).join('')}</div>
+      <div class="scroller" role="group" aria-label="Kinds of place, pick as many as you like">${[['all', 'All', S.places.length], ...CATEGORIES.filter(c => counts[c.id]).map(c => [c.id, c.name, counts[c.id]])].map(([id, n, k]) =>
+        `<button class="chip" data-cat="${id}" aria-pressed="${id === 'all' ? !S.cats.size : S.cats.has(id)}">${id !== 'all' ? catIcon(id) : ''}${esc(n)} <span class="n">${k}</span></button>`).join('')}</div>
       <div class="scroller" role="group" aria-label="Show only">
+        ${openCol() ? `<button class="chip" data-act="clearcol" aria-pressed="true" aria-label="Showing ${esc(colTitle(openCol()))}. Show everything instead">${esc(colTitle(openCol()))} ✕</button>` : ''}
+        <label class="chip pickchip${S.maxMins ? ' on' : ''}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11l1.6-4.4A2 2 0 018.5 5.3h7a2 2 0 011.9 1.3L19 11M4 11h16v6H4zM6.5 17v2M17.5 17v2"/></svg><span class="sr">Drive time</span><select data-maxdrive aria-label="Longest drive"><option value="0">Any drive</option>${DRIVE_LIMITS.map(([m, n]) => `<option value="${m}" ${S.maxMins === m ? 'selected' : ''}>Within ${n}</option>`).join('')}</select></label>
+        <button class="chip" data-toggle="openOnly" aria-pressed="${S.openOnly}">Open now</button>
         <button class="chip" data-toggle="lesser" aria-pressed="${S.lesser}">Lesser known</button>
         ${S.climate ? `<button class="chip" data-toggle="inSeason" aria-pressed="${S.inSeason}">In season now</button>` : ''}
         ${S.fc ? `<button class="chip" data-toggle="dry" aria-pressed="${S.dry}">Good weather ${esc(day.label === 'Today' || day.label === 'Tomorrow' ? day.label.toLowerCase() : 'on ' + day.label)}</button>` : ''}
         ${S.band !== 'all' ? `<button class="chip" data-band="${S.band}" aria-pressed="true">${esc(BANDS.find(b => b.id === S.band).label)} ✕</button>` : ''}
+        ${filterCount() > 1 ? '<button class="chip" data-act="clearfilters">Clear all</button>' : ''}
       </div>
+      ${S.openOnly ? `<p class="small muted fnote">Only places whose hours are on OpenStreetMap and that are open at this moment${S.mode === 'gps' ? '' : ' there'}. ${S.places.filter(p => p.openNow?.open == null).length.toLocaleString('en-IN')} others have no hours listed.</p>` : ''}
     </div>
     <div class="sortrow"><span>${list.length.toLocaleString('en-IN')} ${list.length === 1 ? 'place' : 'places'}</span>
       <label><span class="sr">Sort by</span><select class="select" data-sort="1">
         ${[['near', 'Nearest first'], ['rings', 'Grouped by drive time'], ['season', 'Best this month'], ['gems', 'Least known first'], ['famous', 'Best known first']].map(([k, n]) => `<option value="${k}" ${S.sort === k ? 'selected' : ''}>${n}</option>`).join('')}
       </select></label></div>
-    <ul class="list">${listHtml(list.slice(0, S.shown), saved, done) || '<li class="empty">Nothing matches these filters. Clear one to see more.</li>'}</ul>
+    <ul class="list">${listHtml(list.slice(0, S.shown), saved, done, list) || '<li class="empty">Nothing matches these filters. <button class="see" data-act="clearfilters">Clear them</button></li>'}</ul>
     ${list.length > S.shown ? `<button class="more" data-more="1">Show ${Math.min(30, list.length - S.shown)} more</button>` : ''}
     ${S.building ? `<div class="still" role="status"><span class="spinner" aria-hidden="true"></span>Still scanning: more places will appear here</div>${skelRows(2)}` : ''}
   </section>
-  <p class="note">Places from OpenStreetMap and Wikidata, photos from Wikipedia and Wikimedia Commons, weather from Open-Meteo. Drive times are estimates. A green dot means two sources agree, yellow means likely, an empty ring means one source only, so check before you go.</p>`;
+  <p class="note">Places from OpenStreetMap and Wikidata, photos from Wikipedia and Wikimedia Commons, weather from Open-Meteo. Drive times are estimates that allow for traffic. A green dot means two sources agree, yellow means likely, an empty ring means one source only, so check before you go.</p>`;
   v.scrollTop = keepScroll;
   observePhotos(v);
   lastDK = discoverKey();
@@ -765,7 +833,7 @@ function locatingHtml() {
   return `<div class="locating" role="status" aria-live="polite">
     ${drawnContours('big')}<div class="pulse" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
     <h1 class="scan-title">Finding where you are</h1>
-    <p class="lede">Allow location when your phone asks. Radius uses it only to measure distances, and it stays on this phone.</p>
+    <p class="lede">Allow location when your phone asks. Radius uses it to measure distances and to ask free map, place and weather services what is around you.</p>
     <button class="btn quiet" data-act="search">Pick a place instead</button>${skelRows(2)}</div>`;
 }
 
@@ -839,7 +907,7 @@ function forYouHtml(pk, saved, done) {
   const items = forYou(S.places.filter(p => !skip.has(p.id)), t, done, saved, nowMonth, 8);
   if (items.length < 2) return '';
   return `<section aria-labelledby="fy-h"><div class="rowhead"><div><h2 class="sec" id="fy-h">For you</h2>
-    <p class="sec-note">Learned from what you save and where you go. It stays on this phone.</p></div></div>
+    <p class="sec-note">Learned from what you save and where you go, worked out on this device.</p></div></div>
     <div class="picks">${items.map(p => pickHtml(p, reasonFor(p, t))).join('')}</div></section>`;
 }
 
@@ -904,7 +972,7 @@ function nextWhy(p, day) {
   if (p.verdict?.ok) bits.push(`${p.verdict.word} on ${day.label}`);
   else if (p.verdict) bits.push(`${p.verdict.word} on ${day.label}, so pick another day`);
   if (p.inSeason) bits.push('in season');
-  else if (p.best?.length) bits.push(`best ${p.best.slice(0, 2).join(' to ')}`);
+  else if (p.best?.length) bits.push(`best ${monthRange(p.best)}`);
   return bits.join(', ') || `${fmtMins(p.driveMins)} away`;
 }
 
@@ -1061,10 +1129,10 @@ function mapRanked() {
   const sv = store.saved(), dn = store.done();
   let pool = S.mapLayer === 'saved' ? Object.keys(sv).map(findPlace).filter(Boolean)
     : S.mapLayer === 'been' ? Object.keys(dn).map(findPlace).filter(Boolean)
-    : S.mapSpot ? S.places.filter(p => (S.cat === 'all' || p.cats.includes(S.cat)) && haversineKm(S.mapSpot, p) <= 20)
+    : S.mapSpot ? S.places.filter(p => catOk(p) && timeOk(p) && openOk(p) && haversineKm(S.mapSpot, p) <= 20)
     : S.mapView ? S.places.filter(p => passes(p) && S.mapView.contains([p.lat, p.lng]))
     : S.places.filter(passes);
-  pool = pool.filter(p => p.lat != null && (!S.mapLayer || S.cat === 'all' || p.cats?.includes(S.cat)));
+  pool = pool.filter(p => p.lat != null && (!S.mapLayer || catOk(p) && timeOk(p) && openOk(p)));
   const scored = pool.map(p => ({ p, s: smartScore(p, t, nowMonth) })).sort((a, b) => b.s - a.s);
   // the cards under the map are the top of the list, mixed so they do not all sit on one hill; the rest follows in score order
   const top = diversify(scored, 20, { perKind: 5 }), seen = new Set(top);
@@ -1142,7 +1210,7 @@ function renderMap() {
   if (S.mapMode === 'trips') tripsPanel(); else {
   $('#mapCards').dataset.mode = 'places';
   const t = myTaste(), done = store.done();
-  const ringCount = Object.fromEntries(BANDS.map(b => [b.id, S.places.filter(p => (S.cat === 'all' || p.cats.includes(S.cat)) && bandOf(p.crowKm) === b.id).length]));
+  const ringCount = Object.fromEntries(BANDS.map(b => [b.id, S.places.filter(p => catOk(p) && timeOk(p) && openOk(p) && bandOf(p.crowKm) === b.id).length]));
   const catCount = {}; for (const p of S.places) for (const c of p.cats) catCount[c] = (catCount[c] || 0) + 1;
   fp = `<h3 class="fh">How far</h3><div class="fwrap" role="group" aria-label="Distance">
       <button class="chip" data-band="all" aria-pressed="${S.band === 'all'}">Anything <span class="n">${S.places.length}</span></button>
@@ -1150,9 +1218,12 @@ function renderMap() {
     ${Object.keys(store.saved()).length || Object.keys(store.done()).length ? `<h3 class="fh">Only show</h3><div class="fwrap" role="group" aria-label="Only show">
       ${Object.keys(store.saved()).length ? `<button class="chip" data-layer="saved" aria-pressed="${S.mapLayer === 'saved'}">${cuteIcon('hills', 18)}Saved <span class="n">${Object.keys(store.saved()).length}</span></button>` : ''}
       ${Object.keys(store.done()).length ? `<button class="chip" data-layer="been" aria-pressed="${S.mapLayer === 'been'}">${cuteIcon('drives', 18)}Been <span class="n">${Object.keys(store.done()).length}</span></button>` : ''}</div>` : ''}
-    <h3 class="fh">Kinds of place</h3><div class="fwrap" role="group" aria-label="Kind of place">
-      <button class="chip small" data-cat="all" aria-pressed="${S.cat === 'all'}">All kinds</button>
-      ${CATEGORIES.filter(c => catCount[c.id]).map(c => `<button class="chip small" data-cat="${c.id}" aria-pressed="${S.cat === c.id}">${catIcon(c.id, 18)}${esc(c.name)}</button>`).join('')}</div>`;
+    <h3 class="fh">Longest drive</h3><div class="fwrap" role="group" aria-label="Longest drive">
+      <button class="chip small" data-maxmins="0" aria-pressed="${!S.maxMins}">Any</button>${DRIVE_LIMITS.map(([m, n]) => `<button class="chip small" data-maxmins="${m}" aria-pressed="${S.maxMins === m}">${n}</button>`).join('')}</div>
+    <h3 class="fh">Kinds of place <small>${S.cats.size ? `${S.cats.size} chosen` : 'pick as many as you like'}</small></h3><div class="fwrap" role="group" aria-label="Kinds of place">
+      <button class="chip small" data-cat="all" aria-pressed="${!S.cats.size}">All kinds</button>
+      ${CATEGORIES.filter(c => catCount[c.id]).map(c => `<button class="chip small" data-cat="${c.id}" aria-pressed="${S.cats.has(c.id)}">${catIcon(c.id, 18)}${esc(c.name)}</button>`).join('')}</div>
+    <h3 class="fh">Right now</h3><div class="fwrap" role="group" aria-label="Right now"><button class="chip small" data-toggle="openOnly" aria-pressed="${S.openOnly}">Open now</button>${filterCount() ? '<button class="chip small" data-act="clearfilters">Clear all filters</button>' : ''}</div>`;
 
   ranked = mapRanked();
   if (S.mapSel && !ranked.some(p => p.id === S.mapSel)) S.mapSel = null;
@@ -1162,7 +1233,8 @@ function renderMap() {
   const tr = S.band === 'all' ? null : BANDS.find(x => x.id === S.band);
   const recenter = `<span class="map-ctrls"><span class="map-zoom"><button class="map-recenter" data-act="zoomin" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button><button class="map-recenter" data-act="zoomout" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button></span><button class="map-recenter" data-act="recenter" aria-label="Fit the whole ring on screen"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button></span>`;
   const what = S.mapView ? 'in the part of the map you chose' : S.mapLayer === 'saved' ? 'you saved' : S.mapLayer === 'been' ? 'you have been to' : S.mapSpot ? 'within 20 km of the spot you tapped' : tr ? esc(tr.label.replace('Under', 'under')) : 'within 300 km';
-  const clear = S.mapSpot || S.mapView ? `<span class="map-acts">${S.mapSpot ? '<button class="chip small" data-addspot>Add a place here</button>' : ''}<button class="chip small" data-act="clearspot">Clear</button></span>` : '';
+  const inCol = !S.mapLayer && !S.mapSpot ? openCol() : null;
+  const clear = S.mapSpot || S.mapView || inCol ? `<span class="map-acts">${inCol ? `<button class="chip small" data-act="clearcol">${esc(colTitle(inCol))} ✕</button>` : ''}${S.mapSpot ? '<button class="chip small" data-addspot>Add a place here</button>' : ''}${S.mapSpot || S.mapView ? '<button class="chip small" data-act="clearspot">Clear</button>' : ''}</span>` : '';
   cards.innerHTML = shown.length ? `<div class="map-head"><p aria-live="polite"><b>${ranked.length.toLocaleString('en-IN')} ${ranked.length === 1 ? 'place' : 'places'}</b> ${what}${S.building ? ' · scanning' : ''}${S.gaps && !S.building ? ' · <button class="see" data-act="rescan">Scan again</button>' : ''}</p>${clear}${recenter}</div>
     <div class="mcards" id="mcards">${shown.map(p => `<div class="mcard${p.id === S.mapSel ? ' sel' : ''}" data-id="${esc(p.id)}">
       <button class="mcard-open" data-open="${esc(p.id)}"><span class="mthumb">${media(p, photo(p, 200), 120)}</span>
@@ -1399,9 +1471,12 @@ function todayHtml() {
 }
 
 function goodToKnowHtml(p) {
-  const rows = [], crowd = crowdLevel(p), notes = seasonNotes(p, climateAt(p), nowMonth), moods = moodsOf(p), q = qualityScore(p);
+  const rows = [], crowd = crowdLevel(p, new Date(), !!holidayAt(p)(todayIso())), notes = seasonNotes(p, climateAt(p), nowMonth), moods = moodsOf(p), q = qualityScore(p);
   if (p.openNow?.open != null) rows.push(`<li class="gk ${p.openNow.open ? 'good' : 'bad'}"><b>${esc(p.openNow.label)}</b><span>From the opening hours on OpenStreetMap${p.openingHours ? `: ${esc(p.openingHours)}` : ''}. Check before a long drive.</span></li>`);
-  if (p.crowKm > 5) { const f = fuelCost(p.crowKm * 1.3); rows.push(`<li class="gk"><b>About ₹${f.cost.toLocaleString('en-IN')} in fuel</b><span>${f.km} km there and back, at petrol prices and 14 km per litre. A guide only.</span></li>`); }
+  if (p.crowKm > 5 && !p.far) {
+    const f = fuelCost(p.crowKm * 1.3), rs = rupees(p);
+    rows.push(`<li class="gk"><b>About ${rs ? `₹${f.cost.toLocaleString('en-IN')} in fuel` : `${Math.max(1, Math.round(f.litres))} litres of fuel`}</b><span>${f.km} km there and back at 14 km per litre${rs ? ' and ₹100 a litre' : ''}. A guide only.</span></li>`);
+  }
   rows.push(`<li class="gk"><b>${CROWD_WORD[crowd.level]}</b><span>${esc(crowd.tip)} <i>An estimate from how famous it is and the day.</i></span></li>`);
   for (const n of notes) rows.push(`<li class="gk warn"><b>Watch out</b><span>${esc(n)}</span></li>`);
   if (moods.length) rows.push(`<li class="gk"><b>Good for</b><span>${moods.map(m => MOODS.find(x => x.id === m).label.toLowerCase()).join(', ')}</span></li>`);
@@ -1551,7 +1626,7 @@ async function openPlace(id) {
       <div class="cta2">
         <ul class="rowacts">
           <li><button data-done="${esc(p.id)}" aria-pressed="${done}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg><span class="lbl">${done ? 'Been there' : 'Mark as been'}</span></button></li>
-          <li id="pl-datewrap" ${done ? '' : 'hidden'}><label class="datewrap"><span>When did you go?</span><input type="date" id="pl-date" data-doneid="${esc(p.id)}" value="${esc(store.done()[p.id]?.on || '')}" max="${new Date().toISOString().slice(0, 10)}"></label></li>
+          <li id="pl-datewrap" ${done ? '' : 'hidden'}><label class="datewrap"><span>When did you go?</span><input type="date" id="pl-date" data-doneid="${esc(p.id)}" value="${esc(store.done()[p.id]?.on || '')}" max="${todayIso()}"></label></li>
           ${S.origin && !p.far ? `<li><button data-from="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V5M5 7h12l-3 4 3 4H5"/></svg><span class="lbl">Trips from here</span></button></li>` : ''}
           <li><button data-cal="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span class="lbl">Add to calendar</span></button></li>
           ${p.mine ? `<li><button data-editplace="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19z"/></svg><span class="lbl">Edit this place</span></button></li>` : `<li><button data-skip="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></svg><span class="lbl">Not for me</span></button></li>
@@ -1561,12 +1636,13 @@ async function openPlace(id) {
       </section>
       <div class="stickybar"><a class="btn quiet dirs" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}" aria-label="Directions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8z"/></svg><span>Directions</span></a><button class="btn plan" data-plan="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M5 6h11l-2 3.5 2 3.5H5"/></svg>Plan a day<span class="ai">&nbsp;around it</span></button></div>
     </div>`, 'place-title');
-  S.placeDay = S.placeDay && S.placeDay >= new Date().toISOString().slice(0, 10) ? S.placeDay : S.day;
+  S.placeDay = S.placeDay && S.placeDay >= todayIso() ? S.placeDay : S.day;
   S.dayHere = null;
   navSpy(); S.placeId = p.id; paintOff('place'); paintJournal(p.id);
   { const sh = $('#sheet'); sh.classList.add('enter'); clearTimeout(sh._en); sh._en = setTimeout(() => sh.classList.remove('enter'), 1600); }
   requestAnimationFrame(() => paintIntel(p, true));
   hourlyAt(p).then(h => { fillPlaceWeather(p, h); paintIntel(p, false); loadRoute(p); });
+  countryReady(p).then(more => { if (more) paintIntel(p, S.placeHourly?.p !== p); });
   if (!p.mine) loadGallery(p);
   const foodFallback = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('restaurants near ' + p.name + ' ' + p.lat + ',' + p.lng)}`;
   foodNear(p).then(f => {
@@ -1597,16 +1673,28 @@ async function openPlace(id) {
 const longDay = date => {
   const d = new Date(date + 'T12:00:00'), t = new Date(); t.setHours(12, 0, 0, 0);
   const diff = Math.round((d - t) / 864e5);
-  return diff === 0 ? 'today' : diff === 1 ? 'tomorrow' : d.toLocaleDateString('en-IN', { weekday: 'long' });
+  return diff === 0 ? 'today' : diff === 1 ? 'tomorrow' : diff > 6 ? farDay(date) : d.toLocaleDateString('en-IN', { weekday: 'long' });
 };
+// Which country a place is in, worked out on the device. Until the outlines have loaded, a rough box stands in for India so rupees do not blink.
+const ccOf = p => (!p || p.lat == null ? null : whereReady() ? countryAt(p.lat, p.lng) : inIndia(p) ? 'in' : null);
+/** Rupees only when you both set out and spend in India. */
+const rupees = p => ccOf(S.origin) === 'in' && ccOf(p) === 'in';
+/** Holidays as they are at a place: date -> { name, moon } or null. In India a state's own days count for the place and for where you set out. */
+function holidayAt(p) {
+  const cc = ccOf(p), st = cc === 'in' ? [...new Set([p, S.origin].filter(Boolean).map(x => stateAt(x.lat, x.lng)).filter(Boolean))] : [];
+  return d => (cc ? holidayOn(d, cc, st) : null);
+}
+/** Load what the two above need for a place. Resolves to true when something new arrived. */
+async function countryReady(p) { const had = whereReady(), ok = await loadWhere(fetchT); const more = ok && p ? await loadHolidays(countryAt(p.lat, p.lng), fetchT) : false; return more || ok && !had; }
+
 const inIndia = o => !!o && o.lat > 6 && o.lat < 37.5 && o.lng > 68 && o.lng < 98;
 const intelEnv = () => ({ esc, clock, fmt, dayName, media, photo, CAT_NAME, monthRange });
 function dayHereFor(p) {
   if (!S.origin || p.far || !tripIndex()) return null;
-  const k = `${p.id}|${S.placeDay || S.day}|${tripIdx.k}`;
+  const date = S.placeDay || S.day, k = `${p.id}|${date}|${tripIdx.k}`;
   if (S.dayHere?.k === k) return S.dayHere.t;
   let t = null;
-  try { t = buildTrips(tripOrigin(), S.places, LENGTHS.half, planOpts({ anchor: p }))[0] || buildTrips(tripOrigin(), S.places, LENGTHS.day, planOpts({ anchor: p }))[0] || null; } catch (e) { console.warn('day here', e); }
+  try { t = buildTrips(tripOrigin(), S.places, LENGTHS.half, planOpts({ anchor: p }, date))[0] || buildTrips(tripOrigin(), S.places, LENGTHS.day, planOpts({ anchor: p }, date))[0] || null; } catch (e) { console.warn('day here', e); }
   if (t && (t.stops.length < 2 || !t.stops.some(x => x.id === p.id))) t = null;
   S.dayHere = { k, t, id: p.id };
   return t;
@@ -1627,13 +1715,14 @@ function paintIntel(p, pending = false) {
   const root = document.querySelector('#sheet #pl-intel'); if (!root || root.dataset.id !== p.id) return;
   const date = S.placeDay || S.day, h = S.placeHourly?.p === p ? S.placeHourly.h : null;
   const wx = h?.days.find(d => d.date === date) || null;
-  const it = placeIntel(p, { origin: S.origin, places: S.places, date, dayLabel: longDay(date), wx, days: h?.days || null, weatherPending: pending, month: new Date(date + 'T12:00:00').getMonth(), people: Number(store.getPref('people')) || 2, done: store.done(), india: inIndia(S.origin), route: S.routeStops?.[`${p.id}|${S.key}`]?.v || null, routeState: S.routeStops?.[`${p.id}|${S.key}`]?.state });
+  const ahead = !!h && date > h.days.at(-1).date, sun = sunOn(p, date);
+  const it = placeIntel(p, { ahead, sunrise: wx ? undefined : sun.sunrise, sunset: wx ? undefined : sun.sunset, origin: S.origin, places: S.places, date, dayLabel: longDay(date), wx, days: h?.days || null, weatherPending: pending, month: new Date(date + 'T12:00:00').getMonth(), people: Number(store.getPref('people')) || 2, done: store.done(), india: rupees(p), holiday: holidayAt(p), route: S.routeStops?.[`${p.id}|${S.key}`]?.v || null, routeState: S.routeStops?.[`${p.id}|${S.key}`]?.state });
   S.lastIntel = { id: p.id, it };
   const env = { ...intelEnv(), id: p.id };
   const k = S.dayHere?.id === p.id && S.dayHere.t ? piDayHere(S.dayHere.t, env) : piDayHereLoading();
   const put = (id, html) => { const el = document.querySelector('#sheet #' + id); if (el) el.innerHTML = html; };
   const een = { ...env, more: 'More about this place' };
-  put('pi-week', piWeek(it, env)); put('pi-verdict', piHero(it, env, 'verdict'));
+  put('pi-week', `${piWeek(it, env)}<div class="ahead">${dateChip('place', it.week?.rows.some(x => x.date === date) ? '' : date)}</div>`); put('pi-verdict', piHero(it, env, 'verdict'));
   put('pi-when', piCards(it, env, 9, ['festival', 'dry']));
   put('pi-plan', piHero(it, env, 'plan')); put('pi-how', piCards(it, env, 9, ['cost', 'drive', 'bring']));
   put('pi-like', piCards(it, een, 4, ['effort', 'crowd', 'season', 'access', 'suits', 'rank', 'novelty']));
@@ -1657,6 +1746,8 @@ function navSpy() {
 function fillPlaceWeather(p, h) {
   const el = document.querySelector('#sheet #pl-wx'); if (!el) return;
   if (!h) { el.innerHTML = '<h3>Hour by hour</h3><p class="small muted">The forecast did not load. Check your connection.</p>'; el.setAttribute('aria-busy', 'false'); return; }
+  S.placeHourly = { p, h };
+  if (S.placeDay > h.days.at(-1).date) { const s = sunOn(p, S.placeDay); el.innerHTML = `<h3>Weather on ${esc(farDay(S.placeDay))}</h3><p>${esc(usually(climateAt(p), S.placeDay))}</p><p class="small muted">Sunrise ${clock(s.sunrise)}, sunset ${clock(s.sunset)}.</p>`; el.setAttribute('aria-busy', 'false'); return; }
   const day = h.days.find(d => d.date === S.placeDay) || h.days.find(d => d.date >= S.placeDay) || h.days[0];
   el.innerHTML = `<h3>Hour by hour</h3>
     <div class="hourly"><p class="hour-line">${esc(dayLine(day))}</p>
@@ -1678,15 +1769,44 @@ function tripIndex() {
   return tripIdx.v;
 }
 const hhmmOf = x => { if (!x) return null; const [h, m] = x.split(':').map(Number); return h * 60 + (m || 0); };
-/** What the planner should know about the chosen day: sunrise and sunset at the start point, and whether a forecast exists. */
-function dayContext() {
-  const w = S.fc && S.origin ? dayFor(S.fc, S.origin, S.day) : null;
-  return { sunrise: hhmmOf(w?.sunrise) ?? undefined, sunset: hhmmOf(w?.sunset) ?? undefined, hasWeather: !!w, month: new Date(`${S.day || new Date().toLocaleDateString('en-CA')}T12:00:00`).getMonth() };
+/** The day trips are planned for: one you picked further ahead, else the day chosen everywhere else. */
+const planDay = () => S.tday || S.day;
+/** What the planner should know about a day: sunrise and sunset at the start point, and whether a forecast exists. */
+function dayContext(date) {
+  const w = S.fc && S.origin ? dayFor(S.fc, S.origin, date) : null, sun = sunOn(S.origin, date);
+  return { sunrise: hhmmOf(w?.sunrise) ?? sun.sunrise, sunset: hhmmOf(w?.sunset) ?? sun.sunset, hasWeather: !!w, month: new Date(`${date}T12:00:00`).getMonth() };
 }
-function planOpts(extra = {}) {
+function planOpts(extra = {}, date = planDay()) {
   const tt = myTaste();
-  return { idx: tripIndex(), done: store.done(), taste: tt, skipped: store.skipped(), saved: store.saved(), when: S.day ? new Date(`${S.day}T11:00:00`) : null, ...dayContext(), ...extra };
+  return { idx: tripIndex(), done: store.done(), taste: tt, skipped: store.skipped(), saved: store.saved(), when: new Date(`${date}T11:00:00`), ...dayContext(date), ...extra };
 }
+/** "Tue 26 Jan": a day too far off for its weekday alone. */
+const farDay = iso => new Date(`${iso}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
+/** A chip that opens the phone's own calendar. `kind` says what the date is for; `on` is the date it holds when it is the one in use. */
+const dateChip = (kind, on = '', label = 'Another date') => `<label class="chip datechip${on ? ' on' : ''}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span>${on ? esc(farDay(on)) : label}</span><input type="date" data-date="${kind}" value="${on}" min="${todayIso()}" max="${addDays(todayIso(), 365)}" aria-label="${on ? `${farDay(on)}. Pick another date` : 'Pick another date'}"></label>`;
+/** The long weekends coming up where you start from. Worked out once a day and place. */
+let lwMemo = { k: '', v: [] };
+function comingWeekends() {
+  if (!S.origin) return [];
+  const cc = ccOf(S.origin), k = `${dayStamp}|${S.key}|${cc}|${!!holidayAt(S.origin)('2027-01-01') || !!holidayAt(S.origin)('2027-05-01')}`;
+  if (lwMemo.k !== k) lwMemo = { k, v: longWeekends(todayIso(), holidayAt(S.origin)) };
+  return lwMemo.v;
+}
+const span = w => { const a = new Date(`${w.from}T12:00:00`), b = new Date(`${w.to}T12:00:00`), M = d => MON[d.getMonth()]; return a.getMonth() === b.getMonth() ? `${a.getDate()} to ${b.getDate()} ${M(b)}` : `${a.getDate()} ${M(a)} to ${b.getDate()} ${M(b)}`; };
+const longWeekendsHtml = () => { const xs = comingWeekends(); return xs.length ? `<h3 class="fh">Long weekends</h3><div class="fwrap" role="group" aria-label="Long weekends">${xs.map((w, i) => `<button class="chip lwchip" data-lw="${i}" aria-pressed="${S.tday === w.from}"><span>${esc(w.name)}<small>${esc(span(w))}${w.leave ? `, take ${esc(farDay(w.leave).replace(/ \w+$/, ''))} off` : ''}</small></span></button>`).join('')}</div>` : ''; };
+/** A date picked from a calendar chip. */
+function pickDate(kind, v) {
+  if (!/^\d{4}-\d\d-\d\d$/.test(v) || v < todayIso() || v > addDays(todayIso(), 365)) { if (v) announce('Pick a day in the next 12 months'); return; }
+  if (kind === 'place') { S.placeDay = v; return repaintPlaceDay(); }
+  if (kind === 'plan') return tripAct({ trip: 'day', v });
+  if (kind === 'multi') { const t = S.multi; if (!t) return; t.date = v; t.saved = false; return renderMulti(); }
+  if (S.days.some(d => d.date === v)) { S.day = v; S.tday = null; decorate(); } else S.tday = v;
+  if (kind === 'from') return renderFrom();
+  renderAll();
+}
+function repaintPlaceDay() { const L = S.placeHourly; if (!L) return; fillPlaceWeather(L.p, L.h); paintIntel(L.p, false); }
+document.addEventListener('change', e => { const k = e.target.dataset?.date; if (k) pickDate(k, e.target.value); });
+document.addEventListener('click', e => { if (e.target.dataset?.date) { try { e.target.showPicker?.(); } catch { /* the phone opens it by itself */ } } });
 /** The kinds of place the person leans towards, in plain words ("waterfalls and forts"). */
 function likes() {
   const t = myTaste(), top = Object.entries(t.cat).filter(([, v]) => v > 0.3).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k]) => CAT_NAME[k]?.toLowerCase()).filter(Boolean);
@@ -1697,7 +1817,8 @@ function likes() {
 function fillWeather(trips, ns, still) {
   trips.forEach((t, i) => hourlyAt(t.anchor).then(h => {
     const el = document.querySelector(`[data-wx="${ns}${i}"]`); if (!el || !h || !still()) return;
-    const day = h.days.find(d => d.date === S.day) || h.days[0], best = h.days.filter(d => d.rp != null).sort((a, b) => a.rp - b.rp)[0];
+    if (!h.days.some(d => d.date === planDay()) && planDay() > h.days.at(-1).date) { el.textContent = `${dayName(planDay())}. ${usually(climateAt(t.anchor), planDay())}`; return; }
+    const day = h.days.find(d => d.date === planDay()) || h.days[0], best = h.days.filter(d => d.rp != null).sort((a, b) => a.rp - b.rp)[0];
     let line = `${dayName(day.date)}: ${dayLine(day)}`;
     if (day.rp >= 50 && best && best.date !== day.date && best.rp + 20 <= day.rp) line += `. Drier on ${dayName(best.date)} (${best.rp}% rain).`;
     el.textContent = line;
@@ -1759,14 +1880,14 @@ function tripCard(t, i, ns, hero = false, mini = false) {
     <button class="btn" ${open}="${i}">Open this trip</button>
   </article>`;
 }
-function openAutoTrip(t) { if (!t) return; return t.days.length > 1 || t.oneWay ? openMulti(t) : openPlan(t.anchor.id, S.day, null, t.stops.map(x => ({ id: x.id, stay: x.stay }))); }
+function openAutoTrip(t) { if (!t) return; return t.days.length > 1 || t.oneWay ? openMulti(t) : openPlan(t.anchor.id, planDay(), null, t.stops.map(x => ({ id: x.id, stay: x.stay }))); }
 
 // ----- the Trips tab -----
 S.mapMode = 'places';
 S.tv = { len: 'day', way: 'loop', kinds: new Set(), key: '', results: [], areas: [], timer: 0 };
 function tripsKey() {
   const tt = myTaste();
-  return [S.tv.len, S.tv.way, [...S.tv.kinds].sort().join(','), S.day, S.key, placesBucket(), tt.ready ? tt.n : '-', Object.keys(store.skipped()).length, Object.keys(store.saved()).length, Object.keys(store.done()).length, S.fc ? 'fc' : 'nofc'].join('|');
+  return [S.tv.len, S.tv.way, [...S.tv.kinds].sort().join(','), planDay(), S.key, placesBucket(), tt.ready ? tt.n : '-', Object.keys(store.skipped()).length, Object.keys(store.saved()).length, Object.keys(store.done()).length, S.fc ? 'fc' : 'nofc'].join('|');
 }
 function lenIcon(id) { return { eve: '<path d="M4 16h16M7 16a5 5 0 0110 0M12 6v2M5.5 9.5L7 11M18.5 9.5L17 11"/>', half: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/>', day: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', wkd: '<path d="M4 18l5-9 4 6 3-4 4 7z"/><circle cx="17" cy="6" r="1.8"/>', d3: '<path d="M3 18l5-10 4 7 3-5 6 8z"/><path d="M12 3l1 2 2 .3-1.5 1.4.4 2L12 7.7 10.1 8.7l.4-2L9 5.3l2-.3z"/>' }[id]; }
 const lenSub = { eve: '4 hours', half: '7 hours', day: '11 hours', wkd: '2 days', d3: '3 days' };
@@ -1774,7 +1895,8 @@ const lenSub = { eve: '4 hours', half: '7 hours', day: '11 hours', wkd: '2 days'
 const lenRow = () => `<div class="lenpick" role="group" aria-label="How long">${Object.values(LENGTHS).map(l => `<button data-tlen="${l.id}" aria-pressed="${S.tv.len === l.id}" title="${lenSub[l.id]}"><svg viewBox="0 0 24 24" aria-hidden="true">${lenIcon(l.id)}</svg><b>${esc(l.label)}</b></button>`).join('')}</div>`;
 const tripFilters = () => {
   const tv = S.tv, present = CATEGORIES.filter(c => S.places.some(p => p.primary === c.id));
-  return `<h3 class="fh">Which day</h3><div class="fwrap daypick" id="tr-days" role="group" aria-label="Which day">${daysHtml()}</div>
+  return `<h3 class="fh">Which day</h3><div class="fwrap daypick" id="tr-days" role="group" aria-label="Which day">${daysHtml()}${dateChip('trip', S.tday && !comingWeekends().some(w => w.from === S.tday) ? S.tday : '')}</div>
+    ${longWeekendsHtml()}
     <h3 class="fh">The trip</h3><div class="fwrap" role="group" aria-label="Where it ends"><button class="chip" data-tway="loop" aria-pressed="${tv.way !== 'oneway'}">Back home</button><button class="chip" data-tway="oneway" aria-pressed="${tv.way === 'oneway'}">One way</button></div>
     <h3 class="fh">Kinds of place <small>${tv.kinds.size ? `${tv.kinds.size} chosen` : 'all'}</small></h3><div class="fwrap" role="group" aria-label="Kinds of place">${present.map(c => `<button class="chip small" data-tkind="${esc(c.id)}" aria-pressed="${tv.kinds.has(c.id)}">${catIcon(c.id, 18)}${esc(c.name)}</button>`).join('')}</div>`;
 };
@@ -1782,7 +1904,7 @@ const tripFilters = () => {
 function daysHtml() {
   const rows = S.days.map(d => { const w = S.fc && S.origin ? dayFor(S.fc, S.origin, d.date) : null; return { d, w }; });
   const best = rows.filter(r => r.w && r.w.rainProb != null).sort((a, b) => a.w.rainProb - b.w.rainProb || a.w.rainMm - b.w.rainMm)[0];
-  return rows.map(({ d, w }) => `<button class="chip daychip" data-day="${d.date}" aria-pressed="${d.date === S.day}">${w ? wxIcon(w.code) : ''}<span>${esc(d.label)}<small>${w ? `${w.tmax}° · ${w.rainProb ?? 0}% rain` : ''}</small></span>${best && best.d.date === d.date && rows.length > 2 ? '<i class="bestday">Driest</i>' : ''}</button>`).join('');
+  return rows.map(({ d, w }) => `<button class="chip daychip" data-day="${d.date}" aria-pressed="${!S.tday && d.date === S.day}">${w ? wxIcon(w.code) : ''}<span>${esc(d.label)}<small>${w ? `${w.tmax}° · ${w.rainProb ?? 0}% rain` : ''}</small></span>${best && best.d.date === d.date && rows.length > 2 ? '<i class="bestday">Driest</i>' : ''}</button>`).join('');
 }
 
 /** Trips live in the Map tab: the controls sit on top of the map, the trips are a swipeable rail at the bottom, and the chosen trip is drawn on the map. */
@@ -1800,8 +1922,8 @@ function tripsPanel() {
 /** The bar over the map: what it shows, and one button for everything else. */
 function mapBarInner() {
   const trips = S.mapMode === 'trips';
-  const n = trips ? S.tv.kinds.size + (S.tv.way === 'oneway' ? 1 : 0) : (S.band !== 'all') + (S.cat !== 'all') + (S.mapLayer ? 1 : 0);
-  const day = trips ? S.days.find(d => d.date === S.day)?.label : '';
+  const n = trips ? S.tv.kinds.size + (S.tv.way === 'oneway' ? 1 : 0) : filterCount() + (S.mapLayer ? 1 : 0);
+  const day = trips ? (S.tday ? farDay(S.tday) : S.days.find(d => d.date === S.day)?.label) : '';
   return `${modeSwitch()}<button class="fbtn" data-act="mapfilters" aria-expanded="${!!S.mapFiltersOpen}" aria-controls="mapFilters"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>${trips ? esc(day || 'Options') : 'Filters'}${n ? `<i>${n}</i>` : ''}</button>`;
 }
 /** Bar, length row and the filter panel. The panel is only rewritten when its content changes, so it never flickers under a finger. */
@@ -1891,7 +2013,7 @@ function tripsTeaserHtml() {
 let fromMemo = { k: '', v: [] };
 function fromTrips() {
   const f = S.from, a = f && findPlace(f.id); if (!a || !tripIndex()) return [];
-  const k = `${f.id}|${f.len}|${f.way}|${S.day}|${tripIdx.k}`;
+  const k = `${f.id}|${f.len}|${f.way}|${planDay()}|${tripIdx.k}`;
   if (fromMemo.k !== k) fromMemo = { k, v: buildTrips(tripOrigin(), S.places, LENGTHS[f.len], planOpts({ anchor: a, oneWay: f.way === 'oneway' })) };
   return fromMemo.v;
 }
@@ -1905,6 +2027,7 @@ function renderFrom() {
   const box = $('#from'), f = S.from; if (!box || !f) return;
   const a = findPlace(f.id), trips = fromTrips();
   box.innerHTML = `<div class="lenpick" role="group" aria-label="How long">${Object.values(LENGTHS).map(l => `<button data-fromlen="${l.id}" aria-pressed="${f.len === l.id}"><svg viewBox="0 0 24 24" aria-hidden="true">${lenIcon(l.id)}</svg><b>${esc(l.label)}</b><small>${lenSub[l.id]}</small></button>`).join('')}</div>
+    <div class="scroller" role="group" aria-label="Which day">${S.days.map(d => `<button class="chip small" data-fromday="${d.date}" aria-pressed="${!S.tday && d.date === S.day}">${esc(d.label)}</button>`).join('')}${dateChip('from', S.tday || '')}</div>
     <div class="scroller" role="group" aria-label="Where the trip ends"><button class="chip small" data-fromway="loop" aria-pressed="${f.way !== 'oneway'}">Back home</button><button class="chip small" data-fromway="oneway" aria-pressed="${f.way === 'oneway'}">One way</button></div>
     ${trips.length ? `<div class="tlist">${trips.map((t, i) => tripCard(t, i, 'f')).join('')}</div>`
       : `<p class="small muted auto-none">${esc(a?.name || 'This place')} does not fit ${esc(LENGTHS[f.len].note)} from here. Try a longer trip.</p>`}`;
@@ -1913,11 +2036,11 @@ function renderFrom() {
 }
 
 /** Multi-day and one-way trips: a day-by-day plan with times, the nights, a map and exports. */
-function legMins(a, b, home) { const km = haversineKm(a, b); return a === home || b === home ? estimateMins(km) : localLeg(km); }
+function legMins(a, b, home) { const km = haversineKm(a, b); return a === home || b === home ? homeLeg(km, a === home ? b : a) : localLeg(km); }
 const addDays = (date, n) => { const d = new Date(date + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); };
 const hhmm = x => { if (!x) return null; const [h, m] = x.split(':').map(Number); return h * 60 + m; };
 function openMulti(t) {
-  S.multi = t; t.road ||= {}; t.stays ||= {}; t.asked ||= {}; t.date ||= S.day;
+  S.multi = t; t.road ||= {}; t.stays ||= {}; t.asked ||= {}; t.date ||= planDay();
   openSheet(`<div class="pad trip"><h2 class="sheet-title" id="multi-title">${esc(t.name)}${t.days.length > 1 ? ` · ${t.days.length} days` : t.oneWay ? ' · one way' : ''}</h2><p class="small muted">Built around ${esc(t.anchor.name)}</p><div id="multi"></div></div>`, 'multi-title');
   renderMulti();
   hourlyAt(t.anchor).then(h => { if (S.multi === t && h) { t.wx = h; renderMulti(); } });
@@ -1935,7 +2058,7 @@ function dayPlan(t, di) {
   const home = S.origin, pts = dayPoints(t, di), d = t.days[di], last = di === t.days.length - 1;
   const road = t.road[di]?.sig === sigOf(pts) ? t.road[di].legs : null;
   const wx = t.wx?.days.find(x => x.date === addDays(t.date, di)) || null;
-  const sunset = hhmm(wx?.sunset) ?? 1110;
+  const date = addDays(t.date, di), sun = sunOn(t.days[di].stops[0]?.place || S.origin, date), sunset = hhmm(wx?.sunset) ?? sun.sunset;
   const legAt = i => road?.[i] ? { mins: road[i].mins, km: road[i].km, est: false } : { mins: legMins(pts[i], pts[i + 1], home), km: Math.round(haversineKm(pts[i], pts[i + 1]) * 1.3), est: true };
   const start = di === 0 ? 450 : 510; // 7:30 from home, 8:30 from the night's base
   let clock = start, lunched = false, drive = 0, km = 0, est = false;
@@ -1951,7 +2074,7 @@ function dayPlan(t, di) {
   if (last && !t.oneWay) { const lg = legAt(d.stops.length); drive += lg.mins; km += lg.km; est ||= lg.est; clock += lg.mins; home_ = { leg: lg, arrive: clock }; if (clock > sunset + 90) warn.push(`Back at ${clock12(clock)}, well after dark. Start earlier or drop a stop.`); }
   else if (clock > sunset + 30) warn.push(`You finish at ${clock12(clock)}, after dark. Book your stay ahead.`);
   const swaps = wx ? rainPlan({ steps: steps.filter(s => s.kind === 'stop').map(s => ({ kind: 'stop', place: s.x.place, t: s.arrive, stay: s.x.stay, index: s.i })) }, S.places, (p, from, to) => rainBetween(wx, from, to)) : [];
-  return { di, pts, steps, start, end: clock, drive, km, est, home: home_, warn, swaps, wx, last };
+  return { di, pts, steps, start, end: clock, drive, km, est, home: home_, warn, swaps, wx, last, date, sun };
 }
 const clock12 = m => clock(m);
 
@@ -1974,7 +2097,7 @@ function renderMulti() {
       return `<li class="mrow"><span class="mleg">${cuteIcon('drives', 14)} ${fmt(s.leg.mins)} drive${s.leg.km ? `, ${s.leg.km} km` : ''}${s.leg.est ? ' (est.)' : ''}</span>
         <div class="mstop"><span class="mnum" style="--dc:${DAY_COLORS[pl.di % 3]}">${n}</span><span class="tthumb sm">${media(p, photo(p, 120), 80)}</span>
         <button class="tc-txt linkish" data-open="${esc(p.id)}"><b>${esc(p.name)}</b><span>${clock12(s.arrive)} · ${esc(CAT_NAME[p.primary])} · about ${fmt(s.x.stay)} there</span></button></div>
-        ${chipsHtml(stopIntel(p, { arrive: s.arrive, stay: s.x.stay, date: addDays(t.date, pl.di), wx: pl.wx, sunrise: hhmm(pl.wx?.sunrise) ?? undefined, sunset: hhmm(pl.wx?.sunset) ?? undefined, month: new Date(`${addDays(t.date, pl.di)}T12:00:00`).getMonth(), detour: t.days[pl.di].stops.length > 1 ? detourOf(t.days[pl.di].stops.map(x => x.place), s.i, pl.pts[0], legFn(pl.pts[0])) : null }))}${t.days[pl.di].stops.length > 1 ? `<div class="mrow-acts"><button class="chip small" data-multi="remove" data-d="${pl.di}" data-i="${s.i}">Remove from this day</button></div>` : ''}</li>`;
+        ${chipsHtml(stopIntel(p, { arrive: s.arrive, stay: s.x.stay, date: addDays(t.date, pl.di), wx: pl.wx, sunrise: hhmm(pl.wx?.sunrise) ?? pl.sun.sunrise, sunset: hhmm(pl.wx?.sunset) ?? pl.sun.sunset, month: new Date(`${addDays(t.date, pl.di)}T12:00:00`).getMonth(), detour: t.days[pl.di].stops.length > 1 ? detourOf(t.days[pl.di].stops.map(x => x.place), s.i, pl.pts[0], legFn(pl.pts[0])) : null }))}${t.days[pl.di].stops.length > 1 ? `<div class="mrow-acts"><button class="chip small" data-multi="remove" data-d="${pl.di}" data-i="${s.i}">Remove from this day</button></div>` : ''}</li>`;
     }).join('');
     let tail;
     if (pl.home) tail = `<li class="mnight"><b>${clock12(pl.end)}</b> Home: ${fmt(pl.home.leg.mins)} drive back to ${esc(label)}</li>`;
@@ -1990,7 +2113,7 @@ function renderMulti() {
     const rain = pl.swaps.map(s => `<p><b>${esc(s.place.name)}</b>: ${s.rain}% chance of rain while you are there.${s.alt ? ` Swap for <b>${esc(s.alt.name)}</b>, ${esc(CAT_NAME[s.alt.primary].toLowerCase())}, ${s.d} km away?` : ' Nothing sheltered nearby; consider another day.'}</p>
       ${s.alt ? `<button class="btn quiet" data-multi="swap" data-d="${pl.di}" data-i="${s.index}" data-id="${esc(s.alt.id)}">Swap in ${esc(s.alt.name)}</button>` : ''}`).join('');
     return `<section class="mday"><h3 class="trip-h">Day ${pl.di + 1} <small>${esc(dayName(addDays(t.date, pl.di)))} · ${fmt(pl.drive)} driving</small></h3>
-      ${pl.wx ? `<p class="small muted">${esc(dayLine(pl.wx))}</p>` : ''}
+      ${pl.wx ? `<p class="small muted">${esc(dayLine(pl.wx))}</p>` : t.wx && pl.di === 0 && pl.date > t.wx.days.at(-1).date ? `<p class="small muted">${esc(usually(climateAt(t.anchor), pl.date))}</p>` : ''}
       ${pl.warn.length ? `<ul class="trip-warn">${pl.warn.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
       ${rain ? `<div class="rainplan"><h3>${cuteWeather('rain')} Rain plan</h3>${rain}</div>` : ''}
       <ol class="mlist"><li class="mnight"><b>${clock12(pl.start)}</b> Leave ${pl.di === 0 ? esc(label) : esc(pl.pts[0].name)}</li>${rows}${tail}</ol>
@@ -2005,6 +2128,7 @@ function renderMulti() {
       <div><b>${nn}</b><span>${nn === 1 ? 'night' : 'nights'}</span></div></div>
     <p class="small muted trip-basis">${est ? '<span class="spinner tiny" aria-hidden="true"></span>Drive times estimated; checking the road routes…' : 'Drive times from the road route, plus 30% for traffic.'} ${t.oneWay ? 'One way: the trip ends at the last stop.' : 'The trip loops back home.'}</p>
     <div class="tripmap" id="multimap" role="img" aria-label="Map of the route"></div>
+    <div class="scroller trip-days" role="group" aria-label="When it starts">${dateChip('multi', t.date)}</div>
     ${dayHtml}
     <div class="cta">
       <a class="btn wide" target="_blank" rel="noopener" href="${esc(mapsThrough(multiPoints(t)))}">Whole route in Google Maps</a>
@@ -2034,7 +2158,7 @@ function optimizeDay(t, di) {
   const d = t.days[di]; if (d.stops.length < 2) return null;
   const from = dayPoints(t, di)[0], last = di === t.days.length - 1, wx = t.wx?.days.find(x => x.date === addDays(t.date, di));
   const route = d.stops.map(x => ({ p: x.place, stay: x.stay, x }));
-  const r = optimizeRoute({ lat: from.lat, lng: from.lng, label: from.name || '' }, route, { date: addDays(t.date, di), sunrise: hhmm(wx?.sunrise) ?? 375, sunset: hhmm(wx?.sunset) ?? 1110 }, { loop: last && !t.oneWay, start: di === 0 ? 450 : 510 });
+  const r = optimizeRoute({ lat: from.lat, lng: from.lng, label: from.name || '' }, route, { date: addDays(t.date, di), sunrise: hhmm(wx?.sunrise) ?? sunOn(from, addDays(t.date, di)).sunrise, sunset: hhmm(wx?.sunset) ?? sunOn(from, addDays(t.date, di)).sunset }, { loop: last && !t.oneWay, start: di === 0 ? 450 : 510 });
   if (r.changed) d.stops = r.order.map(x => x.x);
   return r;
 }
@@ -2065,7 +2189,7 @@ function multiAct(d) {
   }
   if (d.multi === 'save') {
     const flat = t.days.flatMap((dy, i) => dy.stops.map(x => ({ id: x.id, stay: x.stay, day: i, place: slim([x.place])[0] })));
-    store.saveTrip({ key: `multi|${t.anchor.id}|${flat.map(x => x.id).join('>')}`, title, multi: true, name: t.name, oneWay: !!t.oneWay, nights: t.days.length - 1, date: t.date || S.day, at: Date.now(), origin: tripOrigin(), anchorId: t.anchor.id, stops: flat });
+    store.saveTrip({ key: `multi|${t.anchor.id}|${flat.map(x => x.id).join('>')}`, title, multi: true, name: t.name, oneWay: !!t.oneWay, nights: t.days.length - 1, date: t.date || planDay(), at: Date.now(), origin: tripOrigin(), anchorId: t.anchor.id, stops: flat });
     t.saved = true; renderMulti(); return announce('Trip saved. Find it in Saved.');
   }
 }
@@ -2099,7 +2223,7 @@ const legsKey = stops => stops.map(s => s.id).join('>') + '@' + (S.origin ? `${S
 const dayName = date => {
   const d = new Date(date + 'T12:00:00'), today = new Date(); today.setHours(12, 0, 0, 0);
   const diff = Math.round((d - today) / 864e5);
-  return diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' });
+  return diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : diff < 0 || diff > 9 ? farDay(date) : d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' });
 };
 
 function openPlan(id, date = S.day, prefer = null, stops = null) {
@@ -2115,13 +2239,13 @@ function openPlan(id, date = S.day, prefer = null, stops = null) {
   hourlyAt(a).then(h => {
     if (!S.trip || S.trip.anchorId !== id) return;
     S.trip.hourly = h;
-    if (h && !h.days.some(d => d.date === S.trip.date)) S.trip.date = h.days.find(d => d.date >= S.trip.date)?.date || h.days[0].date;
+    if (h && S.trip.date < h.days[0].date) S.trip.date = h.days[0].date;   // a day that has passed; one further ahead than the forecast is fine
     renderTrip();
   });
 }
 
 /** Minutes between two points for a trip's own legs: long to or from the start, short hops between stops. */
-const legFn = o => (a, b) => { const km = haversineKm(a, b); return a === o || b === o ? estimateMins(km) : localLeg(km); };
+const legFn = o => (a, b) => { const km = haversineKm(a, b); return a === o || b === o ? homeLeg(km, a === o ? b : a) : localLeg(km); };
 const chipsHtml = chips => chips.length ? `<ul class="intel" aria-label="About this stop">${chips.map(c => `<li class="${c.tone}">${esc(c.text)}</li>`).join('')}</ul>` : '';
 
 function tripModel() {
@@ -2130,12 +2254,13 @@ function tripModel() {
   const day = tr.hourly?.days.find(d => d.date === tr.date) || null;
   const sky = day || (S.fc ? dayFor(S.fc, a, tr.date) : null);
   const key = legsKey(stops);
-  const tl = timeline(tripOrigin(), stops, { sunrise: sky?.sunrise, sunset: sky?.sunset, start: tr.start, legs: tr.legsFor === key ? tr.legs : null });
+  const sun = sunOn(a, tr.date), hm = m => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+  const tl = timeline(tripOrigin(), stops, { sunrise: sky?.sunrise || hm(sun.sunrise), sunset: sky?.sunset || hm(sun.sunset), start: tr.start, legs: tr.legsFor === key ? tr.legs : null });
   if (tr.legsFor !== key && tr.legsAsked !== key) {
     tr.legsAsked = key;
     roadLegs([S.origin, ...stops.map(s => s.place), S.origin], fetchT).then(legs => {
       if (!S.trip || S.trip.legsAsked !== key || !legs) return;
-      S.trip.legs = legs; S.trip.legsFor = key; renderTrip();
+      S.trip.legs = legs; S.trip.legsFor = key; if (stops[0]) keepRoadTime(stops[0].id, legs[0]?.mins); renderTrip();
     });
   }
   const swaps = day ? rainPlan(tl, S.places, (p, from, to) => rainBetween(day, from, to)) : [];
@@ -2195,8 +2320,9 @@ function renderTrip() {
     <div class="tripmap" id="tripmap" role="img" aria-label="Map of the route: ${esc(stops.map(s => s.place.name).join(', then '))}"></div>
 
     <h3 class="trip-h">Which day</h3>
-    <div class="scroller trip-days" role="group" aria-label="Which day">${days.map(d => `<button class="chip" data-trip="day" data-v="${d.date}" aria-pressed="${d.date === tr.date}">
-      ${d.code != null ? cuteWeather(wmo(d.code).icon) : ''}<span>${esc(dayName(d.date))}${d.rp != null ? `<small>${d.rp}% rain</small>` : ''}</span></button>`).join('')}</div>
+    <div class="scroller trip-days" role="group" aria-label="Which day">${days.some(d => d.date === tr.date) ? '' : dateChip('plan', tr.date)}${days.map(d => `<button class="chip" data-trip="day" data-v="${d.date}" aria-pressed="${d.date === tr.date}">
+      ${d.code != null ? cuteWeather(wmo(d.code).icon) : ''}<span>${esc(dayName(d.date))}${d.rp != null ? `<small>${d.rp}% rain</small>` : ''}</span></button>`).join('')}${days.some(d => d.date === tr.date) ? dateChip('plan') : ''}</div>
+    ${!day && tr.hourly && tr.date > tr.hourly.days.at(-1).date ? `<p class="small muted">${esc(usually(climateAt(a), tr.date))}</p>` : ''}
     ${day ? `<div class="hourly" aria-label="Hour by hour at ${esc(a.name)}">
       <p class="hour-line">${esc(dayLine(day))}</p>
       <div class="hours" aria-hidden="true">${day.hours.filter(h => h.h >= 5 && h.h <= 21).map(h => `<i class="${h.h * 60 >= tl.leave - 30 && h.h * 60 <= tl.back ? 'in' : ''}"><b style="height:${Math.max(4, h.rp)}%"></b><span>${h.h % 3 === 0 ? `${(h.h % 12) || 12}${h.h < 12 ? 'a' : 'p'}` : ''}</span></i>`).join('')}</div>
@@ -2266,7 +2392,7 @@ function resequence(tr, why) {
   const route = tr.stops.map(s => ({ p: findPlace(s.id), stay: s.stay, s })).filter(x => x.p);
   if (route.length < 2) return null;
   const sky = tr.hourly?.days.find(x => x.date === tr.date) || (S.fc ? dayFor(S.fc, a, tr.date) : null);
-  const r = optimizeRoute(org, route, { date: tr.date, sunrise: hhmmOf(sky?.sunrise) ?? 375, sunset: hhmmOf(sky?.sunset) ?? 1110 }, { loop: true, start: tr.leaveAt ?? 450 });
+  const r = optimizeRoute(org, route, { date: tr.date, sunrise: hhmmOf(sky?.sunrise) ?? sunOn(a, tr.date).sunrise, sunset: hhmmOf(sky?.sunset) ?? sunOn(a, tr.date).sunset }, { loop: true, start: tr.leaveAt ?? 450 });
   if (r.changed) tr.stops.splice(0, tr.stops.length, ...r.order.map(x => x.s));
   tr.note = r.changed ? `${why ? why + '. ' : ''}Re-ordered, ${r.saved > 0 ? `${fmt(r.saved)} less on the road` : 'better timing for each stop'}.` : `${why ? why + '. ' : ''}The order is already the quickest.`;
   return r;
@@ -2572,14 +2698,14 @@ function search(q) {
 }
 
 function goTo(lat, lng, name, meta = {}) {
-  closeSheet(); S.mode = 'place'; S.placeName = name;
+  closeSheet(); S.mode = 'place'; S.placeName = name; S.locating = false;
   const recent = (store.getPref('recent') || []).filter(r => r.label !== `Around ${name}`);
   recent.unshift({ label: `Around ${name}`, lat, lng, name, sub: meta.sub || '', cc: meta.cc || '' }); store.setPref('recent', recent.slice(0, 6));
   setOrigin({ lat, lng }, `Around ${name}`);
 }
 
 // ---------- settings ----------
-/** What the app has learned you like, drawn from what you save and visit. Nothing leaves the device unless you sync. */
+/** What the app has learned you like, drawn from what you save and visit. */
 function tasteCardHtml() {
   const rt = store.ratings(), dn = store.done();
   const loved = Object.keys(rt).filter(id => rt[id] >= 4 && dn[id] && dn[id].at >= store.tasteSince()).map(id => dn[id].place?.name).filter(Boolean);
@@ -2627,7 +2753,8 @@ function openSettings() {
       <button class="btn quiet" data-act="clear">Clear saved areas</button></div>
     <div class="block"><h3>App data</h3><p class="muted small">A complete reset deletes the Saved and Been places, trips, journal, your own places, preferences and scanned areas on this device. If you sync, your account and your other devices keep everything.</p><button class="btn danger" data-act="resetapp">Reset the entire app</button></div>
     </details>
-    <div class="block"><h3>Where the data comes from</h3><p class="muted small">Places: OpenStreetMap contributors and Wikidata. Photos: Wikimedia Commons. Summaries: Wikipedia. Weather and climate: Open-Meteo. Place search: Nominatim. Map: OpenFreeMap, OpenMapTiles and OpenStreetMap. Your location stays on this phone.</p></div>
+    <div class="block"><h3>Where the data comes from</h3><p class="muted small">Places: OpenStreetMap contributors and Wikidata. Photos: Wikimedia Commons. Summaries: Wikipedia. Weather and climate: Open-Meteo. Place search: Nominatim. Map: OpenFreeMap, OpenMapTiles and OpenStreetMap. Country outlines: Natural Earth. Holidays: the open-source holidays library.</p></div>
+    <div class="block"><h3>Where your location goes</h3><p class="muted small">Radius has no server of its own. To find and describe places, this device sends the spot you start from to OpenStreetMap services (places, names and road routes), Wikidata and Open-Meteo (weather), and the map loads pictures of the area you look at. Your last start point is remembered on this device${signedIn() ? ' and, because you are signed in, in your own account, so your other devices open at the same place' : '. If you sign in to sync, it is also kept in your own account'}.</p></div>
   </div>`, 'set-title');
 }
 function showOnboarding() {
@@ -2639,7 +2766,7 @@ function showOnboarding() {
     <div class="welcome-steps">
       <article><span>01</span><div><b>Start anywhere</b><p>Use your current location or search for a town you plan to visit.</p></div></article>
       <article><span>02</span><div><b>Explore with context</b><p>Discover temples, trails, waterfalls, forts, food nearby, weather and the best time to go.</p></div></article>
-      <article><span>03</span><div><b>Make it yours</b><p>Save places, mark where you have been and build simple trips. Your personal lists stay on this device.</p></div></article>
+      <article><span>03</span><div><b>Make it yours</b><p>Save places, mark where you have been and build simple trips. Your lists stay on this device, and on your others if you sign in to sync.</p></div></article>
     </div>
     <p class="welcome-note">Free to use. No account required. Your Saved and Been data is stored on this device.</p>
     <div class="welcome-actions"><button class="btn primary" data-act="onboardlocate">Use my location</button><button class="btn textlink" data-act="onboardsearch">Choose a place instead</button></div>
@@ -2699,10 +2826,12 @@ async function renderExplore() {
   v.innerHTML = exploreHtml(ex.idx, ex, exploreProgress());
   if (ex.view === 'map') drawExploreMap();
 }
+/** Countries with a place you have marked as been. Null until there is one, or until the outlines have loaded (then the page is drawn again). */
 function exploreProgress() {
-  const ps = [...Object.values(store.saved()), ...Object.values(store.done())].map(x => x.place).filter(Boolean);
-  const set = new Set(ps.map(p => p.cc).filter(Boolean));
-  return ps.length ? { n: set.size, total: S.ex.idx.countries.length, pct: Math.round(set.size / S.ex.idx.countries.length * 100) } : null;
+  const ps = Object.values(store.done()).map(x => x.place).filter(p => p?.lat != null); if (!ps.length) return null;
+  if (!whereReady()) { loadWhere(fetchT).then(ok => { if (ok && S.view === 'explore' && !S.ex.iso) renderExplore(); }); return null; }
+  const listed = new Set(S.ex.idx.countries.map(c => c.c.toLowerCase()));
+  return countryProgress(ps, S.ex.idx.countries.length, p => { const c = ccOf(p); return listed.has(c) ? c : null; });
 }
 const accent = () => getComputedStyle(document.documentElement).getPropertyValue('--amber').trim() || '#e0a63a';
 const youDot = (m) => { if (S.origin) L.circleMarker([S.origin.lat, S.origin.lng], { radius: 6, color: '#fff', weight: 2, fillColor: '#4a9eff', fillOpacity: 1, interactive: false }).addTo(m); };
@@ -2822,10 +2951,10 @@ document.addEventListener('click', async e => {
   const svg = e.target.closest('.dial-svg');
   if (svg) {
     const b = bandAt(svg, e.clientX, e.clientY);
-    if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every drive time' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
+    if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every distance' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
     return;
   }
-  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-tlen],[data-tkind],[data-topen],[data-tway],[data-mapmode],[data-gotrips],[data-tsel],[data-multi],[data-from],[data-fromlen],[data-fromway],[data-fromopen],[data-ppl],[data-dayhere],[data-jump],[data-gonow],[data-todaygo],[data-todayskip],[data-todayrate],[data-gohours],[data-weekend],[data-wkopen],[data-smonth],[data-offsave],[data-offdel],[data-live],[data-livego],[data-sharedmake],[data-jrate],[data-jmood],[data-jphotodel],[data-tasteforget],[data-tasterestore],[data-yearopen],[data-yrimg],[data-sheetclose],[data-addplace],[data-addspot],[data-editplace],[data-addhere],[data-addkind],[data-addsave],[data-adddelete],[data-findworld],[data-findtown],[data-findinstead]');
+  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-tlen],[data-tkind],[data-topen],[data-tway],[data-mapmode],[data-gotrips],[data-tsel],[data-multi],[data-from],[data-fromlen],[data-fromway],[data-fromopen],[data-ppl],[data-dayhere],[data-jump],[data-gonow],[data-todaygo],[data-todayskip],[data-todayrate],[data-gohours],[data-weekend],[data-wkopen],[data-smonth],[data-offsave],[data-offdel],[data-live],[data-livego],[data-sharedmake],[data-jrate],[data-jmood],[data-jphotodel],[data-tasteforget],[data-tasterestore],[data-yearopen],[data-yrimg],[data-sheetclose],[data-addplace],[data-addspot],[data-editplace],[data-addhere],[data-addkind],[data-addsave],[data-adddelete],[data-findworld],[data-findtown],[data-findinstead],[data-maxmins],[data-lw],[data-fromday]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
   if (d.tab) return goTab(d.tab);
@@ -2860,17 +2989,26 @@ document.addEventListener('click', async e => {
   if (d.act === 'exretry') return renderExplore();
   if (d.see) {
     const c = COLLECTIONS.find(x => x.id === d.see); if (!c) return;
-    Object.assign(S, { cat: 'all', band: 'all', lesser: false, inSeason: false, dry: false, sort: 'near', shown: 30 }, c.see);
+    clearFilters(); Object.assign(S, { col: c.id, cats: new Set(c.see?.cat ? [c.see.cat] : []), sort: 'near' });
     renderAll();
     const h = $('#all-h'); h?.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' }); h?.setAttribute('tabindex', '-1'); h?.focus({ preventScroll: true });
     return;
   }
-  if (d.mood) { S.mood = S.mood === d.mood ? null : d.mood; S.shown = 30; return renderAll(); }
-  if (d.cat) { S.cat = d.cat; S.shown = 30; S.mapSel = null; return renderAll(); }
+  if (d.mood) { S.moods.has(d.mood) ? S.moods.delete(d.mood) : S.moods.add(d.mood); S.shown = 30; return renderAll(); }
+  if (d.cat) {   // kinds add up; a shelf opened with See all gives way to the kind you tap
+    if (d.cat === 'all') S.cats.clear(); else if (S.col) S.cats = new Set([d.cat]); else S.cats.has(d.cat) ? S.cats.delete(d.cat) : S.cats.add(d.cat);
+    S.col = null; S.shown = 30; S.mapSel = null; return renderAll();
+  }
+  if (d.maxmins != null) { S.maxMins = Number(d.maxmins); S.shown = 30; S.mapSel = null; return renderAll(); }
   if (d.band) { S.band = d.band === 'all' ? 'all' : S.band === d.band ? 'all' : d.band; S.shown = 30; S.mapSel = null; return renderAll(); }
-  if (d.toggle) { S[d.toggle] = !S[d.toggle]; S.shown = 30; return renderAll(); }
+  if (d.toggle) { S[d.toggle] = !S[d.toggle]; if (d.toggle === 'openOnly') refreshOpen(); S.mapSel = null; S.shown = 30; return renderAll(); }
   if (d.more) { S.shown += 30; return renderAll(); }
-  if (d.day) { S.day = d.day; decorate(); return renderAll(); }
+  if (d.day) { S.day = d.day; S.tday = null; decorate(); return renderAll(); }
+  if (d.fromday) { S.day = d.fromday; S.tday = null; decorate(); return renderFrom(); }
+  if (d.lw != null) {   // a long weekend sets the day and a trip long enough for it
+    const w = comingWeekends()[Number(d.lw)]; if (!w) return;
+    S.tday = w.from; S.tv.len = w.days >= 3 ? 'd3' : 'wkd'; announce(`${w.name}: trips from ${farDay(w.from)}`, false); return renderAll();
+  }
   if (d.save) {
     e.stopPropagation();
     const p = findPlace(d.save); if (!p) return;
@@ -2940,7 +3078,7 @@ document.addEventListener('click', async e => {
   if (d.wkopen != null) { const x = S.wkd?.[+d.wkopen]; if (x?.trip) return openAutoTrip(x.trip); return; }
   if (d.smonth != null) { S.seasonMonth = +d.smonth; const el = $('#ix-season'); if (el) { el.outerHTML = seasonHtml(); observePhotos($('#ix-season')); } return; }
   if (d.jump) { const el = document.getElementById(d.jump); if (el) el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); return; }
-  if (d.placeday) { S.placeDay = d.placeday; if (S.placeHourly) { fillPlaceWeather(S.placeHourly.p, S.placeHourly.h); paintIntel(S.placeHourly.p, false); } return; }
+  if (d.placeday) { S.placeDay = d.placeday; return repaintPlaceDay(); }
   if (d.ppl) { const n = Math.max(1, Math.min(8, (Number(store.getPref('people')) || 2) + Number(d.ppl))); store.setPref('people', n); const p = S.placeHourly?.p || findPlace(document.querySelector('#pl-intel')?.dataset.id); if (p) paintIntel(p, false); return; }
   if (d.dayhere) return openAutoTrip(S.dayHere?.t);
   if (d.shareplan) {
@@ -2950,7 +3088,7 @@ document.addEventListener('click', async e => {
   }
   if (d.act === 'moretext') { const m = document.querySelector('#sheet .more-text'); if (m) { m.hidden = !m.hidden; t.textContent = m.hidden ? 'Read more' : 'Show less'; } return; }
   if (d.opentrip) return openSavedTrip(d.opentrip);
-  if (d.plan) return openPlan(d.plan, $('#sheet [data-placeday][aria-pressed="true"]')?.dataset.placeday || S.day, null);
+  if (d.plan) return openPlan(d.plan, $('#sheet #pl-intel') && !$('#sheet').hidden ? S.placeDay || S.day : S.day, null);
   if (d.multi) return multiAct(d);
   if (d.from) return openFrom(d.from);
   if (d.fromlen) { S.from.len = d.fromlen; return renderFrom(); }
@@ -3020,6 +3158,8 @@ document.addEventListener('click', async e => {
     closeSheet(); announce('Hidden places are back');
     return store.getArea(S.key).then(a => { if (a) { applyArea(a); renderAll(); } });
   }
+  if (d.act === 'clearfilters') { clearFilters(); announce('Filters cleared', false); return renderAll(); }
+  if (d.act === 'clearcol') { S.cats.clear(); S.col = null; S.shown = 30; S.mapSel = null; return renderAll(); }
   if (d.act === 'clearspot') { S.mapSpot = null; S.mapView = null; S.mapSel = null; return renderMap(); }
   if (d.act === 'maparea') { S.mapView = S.map.getBounds(); S.mapSpot = null; S.mapLayer = null; S.mapSel = null; $('#mapArea').hidden = true; return renderMap(); }
   if (d.act === 'clearrecent') { store.setPref('recent', []); document.querySelectorAll('#sheet .recent-block').forEach(x => x.remove()); return announce('Recent places cleared'); }
@@ -3037,6 +3177,7 @@ document.addEventListener('click', async e => {
   if (d.act === 'retrysky') { S.skyState = 'idle'; return loadSky(true); }
   if (d.act === 'clear') { store.clearAreas().then(() => announce('Saved areas cleared')); }
 });
+document.addEventListener('change', e => { if (e.target.matches?.('[data-maxdrive]')) { S.maxMins = Number(e.target.value); S.shown = 30; renderAll(); announce(S.maxMins ? `Up to ${fmtMins(S.maxMins)} away` : 'Any drive', false); } });
 document.addEventListener('change', e => { if (e.target.dataset.sort) { S.sort = e.target.value; S.shown = 30; renderAll(); } });
 let noteTimer;
 const invalidateTaste = () => { if (S.view === 'discover' || S.view === 'been') renderAll(); };
@@ -3125,6 +3266,6 @@ function openSharedLink() {
     const had = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !S.building) announce('Radius was updated. Close and reopen to use the new version.'); });
   }
-  (window.requestIdleCallback || (f => setTimeout(f, 4000)))(() => ensureLeaflet().catch(() => {}));
+  (window.requestIdleCallback || (f => setTimeout(f, 4000)))(() => { ensureLeaflet().catch(() => {}); countryReady(S.origin).then(more => { if (more && S.places.length) { decorate(); renderAuto(); } }); });
 })();
 if (location.search.includes('debug')) window.__r = { S, moveOrigin };

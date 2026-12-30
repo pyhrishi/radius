@@ -12,6 +12,13 @@ const OUTDOOR = new Set(['hills', 'water', 'wildlife', 'adventure', 'farms', 'dr
 const INDOOR_OK = new Set(['spiritual', 'history', 'crafts']);
 export const stayFor = p => (p.primary === 'water' && /fall|cascade/i.test(p.name) ? 90 : STAY[p.primary] || 90);
 
+/** A leg to or from home: the real road time already shown in the list when there is one, else the estimate. */
+export const homeLeg = (km, p) => (p?.road && p.driveMins ? p.driveMins : estimateMins(km));
+/** What OpenStreetMap says about being allowed in, when it is not simply open to everyone. */
+export function accessNote(p) {
+  const a = String(p?.access || '').toLowerCase();
+  return a === 'permit' ? 'Permit needed' : a === 'customers' ? 'For customers or guests' : a === 'members' ? 'Members only' : /^(private|no|residents|military|restricted)$/.test(a) ? 'Access restricted' : null;
+}
 export const localLeg = km => Math.max(10, Math.round((km * 1.35) / 35 * 60 / 5) * 5); // small roads between stops
 const toMin = hhmm => { if (!hhmm) return null; const [h, m] = hhmm.split(':').map(Number); return h * 60 + m; };
 export const clock = mins => { const m = ((Math.round(mins) % 1440) + 1440) % 1440; const h = Math.floor(m / 60); return `${(h % 12) || 12}:${String(m % 60).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`; };
@@ -108,12 +115,12 @@ export function timeline(origin, stops, opt = {}) {
   const est = i => { // leg i: 0 = start→stop0, n = last stop→start
     const a = i === 0 ? origin : stops[i - 1].place, b = i === n ? origin : stops[i].place;
     const km = haversineKm(a, b);
-    return i === 0 || i === n ? { mins: estimateMins(km), km: Math.round(km * 1.3), est: true } : { mins: localLeg(km), km: Math.round(km * 1.35), est: true };
+    return i === 0 || i === n ? { mins: homeLeg(km, i === 0 ? b : a), km: Math.round(km * 1.3), est: true } : { mins: localLeg(km), km: Math.round(km * 1.35), est: true };
   };
   const legs = Array.from({ length: n + 1 }, (_, i) => (opt.legs?.[i] ? { ...opt.legs[i], est: false } : est(i)));
   const warnings = [];
 
-  let arrive = firstArrival(stops[0].place, sunrise, sunset, opt.start, legs[0].mins);
+  let arrive = Math.round(firstArrival(stops[0].place, sunrise, sunset, opt.start, legs[0].mins) / 5) * 5;   // nobody sets an alarm for 4:59
   let leave = arrive - legs[0].mins;
   if (leave < 4 * 60) { leave = 4 * 60; arrive = leave + legs[0].mins; }
   const steps = [{ t: leave, kind: 'leave', title: `Leave ${origin.label || 'your start point'}`, detail: `${fmt(legs[0].mins)} drive${legs[0].km ? `, ${legs[0].km} km` : ''}`, leg: legs[0] }];
@@ -126,7 +133,8 @@ export function timeline(origin, stops, opt = {}) {
       steps.push({ t, kind: 'drive', title: `${fmt(legs[i].mins)} drive`, detail: legs[i].km ? `${legs[i].km} km` : '', leg: legs[i] });
       t += legs[i].mins;
     }
-    const p = s.place;
+    const p = s.place, acc = accessNote(p);
+    if (acc) warnings.push(acc === 'Permit needed' ? `${p.name} needs a permit. Arrange it before you go.` : `${p.name}: ${acc.toLowerCase()} on OpenStreetMap. Check before you go.`);
     const note = i === 0 && opt.start !== 'relaxed' && p.primary === 'hills' && Math.abs(t - (sunrise - 25)) < 5 ? `Sunrise at ${clock(sunrise)}: be on top before it`
       : p.primary === 'night-sky' && t >= sunset - 60 ? `Sunset at ${clock(sunset)}, stars after`
       : '';

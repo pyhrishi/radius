@@ -1,16 +1,21 @@
 // Drive times from the user to every place. Three providers, best first:
 //  google:   Routes API computeRouteMatrix (real roads; traffic for a chosen departure time)
 //  osrm:     an OSRM server's /table endpoint (real roads, no traffic; self-host for production)
-//  estimate: road km ~= crow km x 1.3, speed by distance band. Used when no router is configured,
+//  estimate: road km ~= crow km x 1.3, slow out of town and faster after. Used when no router is configured,
 //            and always labelled as an estimate in the app.
 
 import { haversineKm } from './geo.js';
 
+// Each stretch of road has its own speed and the minutes add up, so a farther place never shows a shorter drive. [up to road km, km/h]
+const STRETCHES = [[10, 24], [40, 45], [100, 55], [Infinity, 58]]; // leaving the city is the slow part
 export function estimateMins(crowKm) {
-  const km = crowKm * 1.3;
-  const kmh = km < 30 ? 30 : km < 80 ? 40 : km < 150 ? 50 : 55; // leaving the city is the slow part
-  return Math.round((km / kmh) * 60 / 5) * 5;
+  const km = crowKm * 1.3; let mins = 0, from = 0;
+  for (const [to, kmh] of STRETCHES) { if (km <= from) break; mins += (Math.min(km, to) - from) / kmh * 60; from = to; }
+  return Math.round(mins / 5) * 5;
 }
+/** Road routers assume empty roads. The list, the place page and the plan all add this much for traffic, so they show the same time. */
+export const TRAFFIC = 1.3;
+export const withTraffic = mins => Math.max(5, Math.round(mins * TRAFFIC / 5) * 5);
 
 async function googleMatrix(origin, dests, opt) {
   const f = opt.fetchImpl || fetch, out = new Array(dests.length).fill(null);
