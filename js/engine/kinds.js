@@ -53,16 +53,22 @@ export const PREFILTER = 'palace|mausoleum|tomb|fort|castle|citadel|kremlin|alca
 
 /** Well-known items of any kind inside a box, with the names of what they are. */
 export function sparqlFamous(sw, ne, { minLinks = 3 } = {}) {
-  return `SELECT ?item ?itemLabel ?lat ?lng ?links ?cls ?clsLabel ?image ?title WHERE {
-  { SELECT ?item ?loc ?links WHERE {
+  // Written in the order Wikidata should work: the box first, then only the well-known, then their kinds and names. Left to plan
+  // the query itself it starts from the names and gives up after 60 s, on any busy box; its label service is as slow, so names are read directly.
+  const order = 'hint:Query hint:optimizer "None" .';
+  return `SELECT ?item ?itemLabel ?lat ?lng ?links ?cls ?clsLabel ?image ?title WITH {
+  SELECT ?item ?loc ?links WHERE { ${order}
     SERVICE wikibase:box { ?item wdt:P625 ?loc . bd:serviceParam wikibase:cornerSouthWest "Point(${sw.lng} ${sw.lat})"^^geo:wktLiteral . bd:serviceParam wikibase:cornerNorthEast "Point(${ne.lng} ${ne.lat})"^^geo:wktLiteral . }
     ?item wikibase:sitelinks ?links . FILTER(?links >= ${minLinks})
-  } }
+  }
+} AS %known WHERE { ${order}
+  INCLUDE %known .
   ?item wdt:P31 ?cls . ?cls rdfs:label ?clsLabel . FILTER(LANG(?clsLabel) = "en") FILTER(REGEX(LCASE(STR(?clsLabel)), "${PREFILTER}"))
+  OPTIONAL { ?item rdfs:label ?en . FILTER(LANG(?en) = "en") }
+  OPTIONAL { ?item rdfs:label ?mul . FILTER(LANG(?mul) = "mul") }
   OPTIONAL { ?item wdt:P18 ?image . }
   OPTIONAL { ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . }
-  BIND(geof:latitude(?loc) AS ?lat) BIND(geof:longitude(?loc) AS ?lng)
-  SERVICE wikibase:label { bd:serviceParam wikibase:language "en,mul" . ?item rdfs:label ?itemLabel . }
+  BIND(COALESCE(?en, ?mul) AS ?itemLabel) BIND(geof:latitude(?loc) AS ?lat) BIND(geof:longitude(?loc) AS ?lng)
 }`;
 }
 
