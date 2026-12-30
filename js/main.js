@@ -122,6 +122,7 @@ function locate({ quiet = false } = {}) {
   if (!('geolocation' in navigator)) { S.locating = false; renderAll(); return askPlace('This browser cannot share your location. Pick a place instead.'); }
   navigator.geolocation.getCurrentPosition(pos => {
     S.locating = false;
+    if (S.mode !== 'gps') return;                               // you picked a place while the phone was still looking: that wins
     const o = { lat: pos.coords.latitude, lng: pos.coords.longitude };
     if (quiet && S.origin) {
       const moved = haversineKm(S.origin, o);
@@ -131,7 +132,7 @@ function locate({ quiet = false } = {}) {
     }
     setOrigin(o, 'Near you');
     reverseName(o).then(n => { if (n && S.mode === 'gps') { S.placeName = n; S.label = `Near ${n}`; renderWhere(); store.setPref('last', { origin: o, label: S.label, mode: 'gps' }); } });
-  }, () => { if (quiet) return; S.locating = false; setWhere('Location is off', 'Pick a place to start from'); renderAll(); askPlace('Location is off for Radius. Turn it on in your phone settings, or pick a place instead.'); }, { timeout: 15000, maximumAge: quiet ? 20000 : 600000 });
+  }, () => { if (quiet) return; S.locating = false; if (S.mode !== 'gps') return; setWhere('Location is off', 'Pick a place to start from'); renderAll(); askPlace('Location is off for Radius. Turn it on in your phone settings, or pick a place instead.'); }, { timeout: 15000, maximumAge: quiet ? 20000 : 600000 });
 }
 
 async function reverseName(o) {
@@ -2697,7 +2698,7 @@ function search(q) {
 }
 
 function goTo(lat, lng, name, meta = {}) {
-  closeSheet(); S.mode = 'place'; S.placeName = name;
+  closeSheet(); S.mode = 'place'; S.placeName = name; S.locating = false;
   const recent = (store.getPref('recent') || []).filter(r => r.label !== `Around ${name}`);
   recent.unshift({ label: `Around ${name}`, lat, lng, name, sub: meta.sub || '', cc: meta.cc || '' }); store.setPref('recent', recent.slice(0, 6));
   setOrigin({ lat, lng }, `Around ${name}`);
