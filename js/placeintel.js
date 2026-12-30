@@ -3,7 +3,8 @@
 // matters for that KIND of place and hidden when there is nothing true to say. A cafe-sized fact is never invented for a hill.
 import { windowFor } from './autotrip.js';
 import { bestHour, stayFor, localLeg, accessNote } from './plan.js';
-import { parseHours, openNow } from './hours.js';
+import { hoursOn, openNow } from './hours.js';
+export { hoursOn };
 import { approxKm } from './engine/geo.js';
 import { fuelCost } from './share.js';
 import { notability } from './smart.js';
@@ -46,17 +47,6 @@ const t12 = m => { const x = ((Math.round(m) % 1440) + 1440) % 1440, h = Math.fl
 const hr = h => `${h % 12 || 12} ${h < 12 ? 'am' : 'pm'}`;
 export const profileOf = p => PROFILE[p.primary] || FALLBACK;
 
-/** When a place opens on a day, from the OpenStreetMap text: { state: 'open'|'closed'|'unknown', ranges, text }. */
-export function hoursOn(text, date) {
-  const rules = text ? parseHours(text) : null;
-  if (!rules) return { state: 'unknown', ranges: [], text: '' };
-  const d = date.getDay();
-  let r = null; for (const x of rules) if (x.days.has(d)) r = x.off ? [] : x.ranges;
-  if (r == null || !r.length) return { state: 'closed', ranges: [], text: 'Closed' };
-  const all = r.length === 1 && r[0][0] === 0 && r[0][1] >= 1440;
-  return { state: 'open', ranges: r, text: all ? 'Open all day' : r.map(([a, b]) => `${t12(a)} to ${t12(b)}`).join(', ') };
-}
-
 // ---------- the day: verdict and when to leave ----------
 function rainDuring(wx, from, to) { return wx ? rainBetween(wx, from, to) : null; }
 
@@ -70,7 +60,7 @@ export function planFor(p, c) {
   const note = [];
   // not before opening
   if (p.openingHours && c.date) {
-    const h = hoursOn(p.openingHours, new Date(`${c.date}T12:00:00`));
+    const h = hoursOn(p.openingHours, new Date(`${c.date}T12:00:00`), p);
     if (h.state === 'open') { const o = Math.min(...h.ranges.map(x => x[0])); if (o > arrive) { arrive = o; note.push(`Opens ${t12(o)}`); } }
   }
   // nobody is told to leave before 4:30: when the best time is out of reach, arrive later and say so
@@ -97,8 +87,9 @@ function judge(p, c, plan, wx) {
   }
   if (p.openingHours && c.date) {
     const d = new Date(`${c.date}T00:00:00`); d.setMinutes(Math.round(arrive));
-    const o = openNow(p.openingHours, d);
+    const o = openNow(p.openingHours, d, p);
     if (o.open === false) reasons.push({ tone: 'poor', text: `Closed at ${t12(arrive)}` });
+    else if (o.open === null && o.label) reasons.push({ tone: 'warn', text: o.label });
     else if (o.open === true) reasons.push({ tone: 'good', text: `Open at ${t12(arrive)}` });
   }
   const lim = accessNote(p); if (lim) reasons.push({ tone: 'warn', text: lim });
@@ -132,7 +123,7 @@ export function verdictFor(p, c, plan) {
   else headline = v.level === 'good' ? `Good for ${c.dayLabel || 'the day'}` : v.level === 'warn' ? `Okay for ${c.dayLabel || 'the day'}` : `Not ideal for ${c.dayLabel || 'the day'}`;
   // is another day in the forecast clearly better?
   let better = null;
-  if (v.level !== 'good' && c.days?.length) {
+  if (v.level !== 'good' && c.days?.length && !c.ahead) {
     for (const d of c.days) {
       if (d.date === c.date) continue;
       const w = d, ap = planFor(p, { ...c, date: d.date, sunrise: toMin(d.sunrise) ?? c.sunrise, sunset: toMin(d.sunset) ?? c.sunset });
@@ -169,12 +160,11 @@ function crowd(p, c) {
   const hol = c.festival && (c.festival.kind === 'holiday' || c.festival.kind === 'long') ? 1.35 : 1;
   const k = (weekend ? 1.45 : 1) * hol;
   let vals = base.map(v => Math.min(1, v * k * 0.78));
-  // closed hours are not busy
-  if (p.openingHours && c.date) {
-    const h = hoursOn(p.openingHours, when);
-    if (h.state === 'open') vals = vals.map((v, i) => { const m = (6 + i) * 60 + 30; return h.ranges.some(([a, b]) => (b >= a ? m >= a && m < b : m >= a)) ? v : 0; });
-  }
-  const open = vals.map((v, i) => ({ h: 6 + i, v })).filter(x => x.v > 0 || !p.openingHours);
+  // closed hours are not busy, and nobody goes to an unlit fort or a hill after dark: with no hours known, only daylight counts
+  const h = hoursOn(p.openingHours, when, p), known = h.state === 'open';
+  if (known) vals = vals.map((v, i) => { const m = (6 + i) * 60 + 30; return h.ranges.some(([a, b]) => (b >= a ? m >= a && m < b : m >= a)) ? v : 0; });
+  else if (OUTDOOR.has(p.primary) || p.primary === 'history') { const up = c.sunrise ?? 375, down = c.sunset ?? 1110; vals = vals.map((v, i) => { const m = (6 + i) * 60 + 30; return m >= up - 15 && m <= down ? v : 0; }); }
+  const open = vals.map((v, i) => ({ h: 6 + i, v })).filter(x => x.v > 0);
   if (open.length < 3) return null;
   let q = null, busy = null;
   for (let i = 0; i + 1 < open.length; i++) {
@@ -200,8 +190,10 @@ function access(p, c) {
   const items = [];
   let state = 'unknown';
   if (p.openingHours && c.date) {
-    const h = hoursOn(p.openingHours, new Date(`${c.date}T12:00:00`));
+    const h = hoursOn(p.openingHours, new Date(`${c.date}T12:00:00`), p);
     if (h.state !== 'unknown') { state = h.state; items.push({ icon: 'clock', text: h.text, tone: h.state === 'open' ? 'good' : 'warn' }); }
+    else if (h.text) items.push({ icon: 'clock', text: h.text, tone: 'warn' });
+    if (h.note && h.note.length <= 80 && h.text !== h.note) items.push({ icon: 'clock', text: h.note, tone: 'info' });
   }
   if (p.fee) { const f = String(p.fee).toLowerCase(); items.push({ icon: 'ticket', text: f === 'no' ? 'Free entry' : f === 'yes' ? 'Paid entry' : `Entry ${String(p.fee).slice(0, 24)}`, tone: 'info' }); }
   if (limit) items.unshift({ icon: 'lock', text: limit, tone: 'warn' });

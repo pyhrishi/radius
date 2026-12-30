@@ -11,7 +11,7 @@
 import { haversineKm, approxKm } from './engine/geo.js';
 import { stayFor, localLeg, homeLeg } from './plan.js';
 import { notability, smartScore } from './smart.js';
-import { openNow } from './hours.js';
+import { openNow, dayHours } from './hours.js';
 
 /** How long the person has. total = minutes from leaving to being back; stops = most places worth fitting in; away = how far (minutes one way) the main place should be, so a full day gets you out of town. */
 export const LENGTHS = {
@@ -98,7 +98,7 @@ const OUTDOOR = new Set(['hills', 'water', 'wildlife', 'adventure', 'farms', 'dr
 function slotPenalty(p, arrive, leave, c) {
   const [a, b] = windowFor(p, c);
   let pen = Math.min(2, (arrive < a ? a - arrive : arrive > b ? arrive - b : 0) / 60 * 0.45);
-  if (c.date && p.openingHours) { const d = new Date(`${c.date}T00:00:00`); d.setMinutes(Math.round(arrive)); if (openNow(p.openingHours, d).open === false) pen += 3; }
+  if (c.date && p.openingHours) { const d = new Date(`${c.date}T00:00:00`); d.setMinutes(Math.round(arrive)); if (openNow(p.openingHours, d, p).open === false) pen += 3; }
   if (p.primary !== 'night-sky' && OUTDOOR.has(p.primary) && leave > c.sunset + 15) pen += 1.5;
   return pen;
 }
@@ -269,7 +269,8 @@ export function buildTrips(origin, places, len, opts = {}) {
   const c = { taste: opts.taste?.ready ? opts.taste : null, saved: opts.saved || {}, month: opts.month ?? new Date().getMonth(), date,
     sunrise: opts.sunrise ?? 6 * 60 + 15, sunset: opts.sunset ?? 18 * 60 + 10, hasWeather: !!opts.hasWeather };
   const skip = opts.skipped || {};
-  const openOk = p => !opts.when || !p.openingHours || openNow(p.openingHours, opts.when).open !== false;
+  // shut all day is out; a temple that opens at 5 pm is not, the hour of arrival decides later
+  const openOk = p => !opts.when || !p.openingHours || dayHours(p.openingHours, opts.when, p).state !== 'closed';
   const ok = places.filter(p => usable(p) && !p.far && !skip[p.id] && (!want || want.has(p.primary)) && openOk(p));
   const okIds = new Set(ok.map(p => p.id));
   // one base value per place for the whole run (smartScore is the app's own judgement of "how good a pick is this now, for you")
@@ -307,7 +308,7 @@ export function buildTrips(origin, places, len, opts = {}) {
     // schedule the first day for the explanations (arrival times, closed-on-arrival)
     let clock = start, prev = H;
     const stops = route.map(r => { clock += leg(prev, r.p); const arrive = clock; clock += r.stay; prev = r.p;
-      let closed = false; if (date && r.p.openingHours) { const d = new Date(`${date}T00:00:00`); d.setMinutes(Math.round(arrive)); closed = openNow(r.p.openingHours, d).open === false; }
+      let closed = false; if (date && r.p.openingHours) { const d = new Date(`${date}T00:00:00`); d.setMinutes(Math.round(arrive)); closed = openNow(r.p.openingHours, d, r.p).open === false; }
       return { id: r.p.id, stay: r.stay, place: r.p, arrive, closed }; });
     const trip = { start, end: start + cost.total, profile: prof.id, name: prof.name, why: prof.why, anchor: best.anchor, total: cost.total, drive: cost.drive, kinds: best.kinds, sig, loop, oneWay: !loop, nights: len.days - 1, stops,
       days: days.map(d => ({ drive: d.drive, minutes: d.minutes, stops: d.stops.map(r => ({ id: r.p.id, stay: r.stay, place: r.p })) })) };

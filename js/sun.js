@@ -18,6 +18,17 @@ export function sunTimes(lat, lng, date = new Date()) {
   return { sunrise: toDate(jTransit - H / 360), sunset: toDate(jTransit + H / 360) };
 }
 
+/** Minutes east of UTC, guessed from the position alone: good to the hour, and right for India, which keeps one half-hour zone. */
+export const roughOffset = (lat, lng) => (lat > 6 && lat < 37.5 && lng > 68 && lng < 97.5 ? 330 : Math.round(lng / 15) * 60);
+const sunMemo = new Map();
+/** { sunrise, sunset } on a day (YYYY-MM-DD) as minutes of the local day, `offset` minutes east of UTC. Null in polar day or night. */
+export function sunMinutes(lat, lng, iso, offset) {
+  const k = `${lat.toFixed(1)},${lng.toFixed(1)},${iso},${offset}`; if (sunMemo.has(k)) return sunMemo.get(k);
+  const [y, m, d] = iso.split('-').map(Number), t = sunTimes(lat, lng, new Date(y, m - 1, d, 12));
+  const at = x => ((Math.round(x.getTime() / 60000) + offset) % 1440 + 1440) % 1440, v = t ? { sunrise: at(t.sunrise), sunset: at(t.sunset) } : null;
+  if (sunMemo.size > 4000) sunMemo.clear(); sunMemo.set(k, v); return v;
+}
+
 /** Minutes of daylight left at `now` (0 after sunset), or null when unknown. */
 export function daylightLeft(lat, lng, now = new Date()) {
   const t = sunTimes(lat, lng, now); if (!t) return null;

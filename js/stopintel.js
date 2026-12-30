@@ -18,9 +18,10 @@ export function stopIntel(p, { arrive, stay = 60, date, wx, sunrise = 375, sunse
   const out = [];
   if (p.openingHours && date) {
     const d = new Date(`${date}T00:00:00`); d.setMinutes(Math.round(arrive));
-    const o = openNow(p.openingHours, d);
+    const o = openNow(p.openingHours, d, p);
     if (o.open === false) out.push({ tone: 'warn', k: 'hours', text: `Closed when you arrive (${t12(arrive)}). ${o.label.replace(/^Closed now, /, '').replace(/^Closed now$/, '')}`.trim() });
     else if (o.open === true) out.push({ tone: 'good', k: 'hours', text: `Open at ${t12(arrive)}` });
+    else if (o.label) out.push({ tone: 'warn', k: 'hours', text: o.label });
   }
   const rain = wx ? rainBetween(wx, arrive, arrive + stay) : null;
   if (rain != null && rain >= 40) out.push({ tone: 'warn', k: 'rain', text: `${rain}% chance of rain while you are there` });

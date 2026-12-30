@@ -6,14 +6,14 @@ import { wmo, groundTrouble } from './weather.js';
 const hourlyMem = new Map(), foodMem = new Map();
 const cell = p => `${p.lat.toFixed(2)},${p.lng.toFixed(2)}`;
 
-/** The next 7 days, hour by hour, at a place. Resolves to {days:[{date, sunrise, sunset, hours:[{h, t, rp, code}]}]} or null. */
+/** The next 10 days, hour by hour, at a place. Resolves to {days:[{date, sunrise, sunset, hours:[{h, t, rp, code}]}]} or null. */
 export async function hourlyAt(p) {
   const k = cell(p);
   const hit = hourlyMem.get(k);
   if (hit && Date.now() - hit.at < 3600e3) return hit.v;
   try {
     const u = `https://api.open-meteo.com/v1/forecast?latitude=${p.lat.toFixed(3)}&longitude=${p.lng.toFixed(3)}` +
-      '&hourly=temperature_2m,precipitation_probability,weather_code&daily=sunrise,sunset,weather_code,temperature_2m_max,precipitation_probability_max&timezone=auto&forecast_days=7';
+      '&hourly=temperature_2m,precipitation_probability,weather_code&daily=sunrise,sunset,weather_code,temperature_2m_max,precipitation_probability_max&timezone=auto&forecast_days=10';
     const j = await (await fetchT(u, {}, 12000)).json();
     const today = new Date().toLocaleDateString('en-CA');
     const days = j.daily.time.map((date, i) => ({

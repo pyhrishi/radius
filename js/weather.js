@@ -4,6 +4,8 @@
 // Season fit is a rule per category on top of the climate, e.g. waterfalls peak in and just after the wettest
 // months, rock hills are best when it's cool and dry. It's a heuristic, and the app says so.
 
+import { roughOffset } from './sun.js';
+
 const FORECAST = 'https://api.open-meteo.com/v1/forecast';
 const ARCHIVE = 'https://archive-api.open-meteo.com/v1/archive';
 const asArr = j => (Array.isArray(j) ? j : [j]);
@@ -12,16 +14,16 @@ const cellOf = p => `${Math.round(p.lat * 2) / 2},${Math.round(p.lng * 2) / 2}`;
 
 export async function fetchForecast(places) {
   const cells = [...new Set(places.map(cellOf))];
-  const out = new Map(), tz = new Map();
+  const out = new Map(), tz = new Map(), zone = new Map();
   for (let i = 0; i < cells.length; i += 25) {
     const part = cells.slice(i, i + 25).map(c => c.split(',').map(Number));
     const url = `${FORECAST}?latitude=${part.map(c => c[0]).join(',')}&longitude=${part.map(c => c[1]).join(',')}` +
       '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,sunrise,sunset&timezone=auto&forecast_days=10';
     const r = await fetch(url);
     if (!r.ok) throw new Error(`forecast ${r.status}`);
-    asArr(await r.json()).forEach((j, k) => { out.set(cells[i + k], j.daily); if (Number.isFinite(j.utc_offset_seconds)) tz.set(cells[i + k], j.utc_offset_seconds); });
+    asArr(await r.json()).forEach((j, k) => { out.set(cells[i + k], j.daily); if (Number.isFinite(j.utc_offset_seconds)) tz.set(cells[i + k], j.utc_offset_seconds); if (j.timezone) zone.set(cells[i + k], j.timezone); });
   }
-  return { byCell: out, cellOf, tz };
+  return { byCell: out, cellOf, tz, zone };
 }
 
 /** Daily forecast for one place on a date (YYYY-MM-DD), or null. */
@@ -137,6 +139,18 @@ export function seasonFit(place, climate) {
   return { fit: norm, best: norm.map((f, m) => (f >= 0.8 ? m + 1 : 0)).filter(Boolean), isFall, rain: c.rain, tmax: c.tmax };
 }
 
+const zones = new Map();
+/** Minutes east of UTC in a named time zone on a day, summer time included. Null when the browser does not know the zone. */
+export function zoneOffset(name, date) {
+  const k = `${name}|${date}`; if (zones.has(k)) return zones.get(k);
+  let v = null;
+  try {
+    const t = new Date(`${date}T12:00:00Z`), f = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: name, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }).formatToParts(t).map(x => [x.type, Number(x.value)]));
+    v = Math.round((Date.UTC(f.year, f.month - 1, f.day, f.hour, f.minute) - t) / 60000);
+  } catch { /* an unknown zone */ }
+  if (zones.size > 2000) zones.clear(); zones.set(k, v); return v;
+}
+
 /** Whether the forecast has told us this place's real UTC offset. */
 export const placeClockKnown = (fc, place) => Number.isFinite(fc?.tz?.get(fc.cellOf(place)));
 /**
@@ -147,7 +161,7 @@ export function placeClock(fc, place, now = new Date()) {
   let off = fc?.tz?.get(fc.cellOf(place));
   if (!Number.isFinite(off)) {
     if (!Number.isFinite(place?.lng)) return now;
-    off = Math.round(place.lng / 15) * 3600;
+    off = roughOffset(place.lat, place.lng) * 60;
   }
   return new Date(now.getTime() + off * 1000 + now.getTimezoneOffset() * 60000);
 }

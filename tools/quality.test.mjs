@@ -18,8 +18,8 @@ test('opening hours: the common shapes', () => {
 });
 
 test('opening hours: anything not understood is unknown, never wrong', () => {
-  for (const t of ['sunrise-sunset', 'Mo-Fr 09:00-17:00 open "by appointment"', 'Jun-Aug 10:00-20:00', 'week 1-5 Mo 10:00-12:00', 'PH 10:00-12:00', '', null]) assert.equal(openNow(t, at(2026, 12, 7, 10)).open, null, String(t));
-  assert.equal(parseHours('Mo-Su 09:00-18:00; PH off').length, 1);
+  for (const t of ['Mo-Fr 09:00-17:00 open "by appointment"', 'ask the caretaker', '', null]) assert.equal(openNow(t, at(2026, 12, 7, 10)).open, null, String(t));   // more in hours.test.mjs
+  assert.equal(parseHours('Mo-Su 09:00-18:00; PH off').length, 2);
 });
 
 test('roads: one table call, times with traffic rounded to 5 minutes, failures change nothing', async () => {

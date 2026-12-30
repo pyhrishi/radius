@@ -1704,3 +1704,16 @@ body.picking .welcome, body.picking .tabs { visibility: hidden; }
   .top .icon-btn, .top .cs-btn { width: 40px; }
   .top .where-label { font-size: 1.04rem; }
 }
+
+/* ---------- filters that hold a value, dates further ahead ---------- */
+.pickchip { position: relative; padding-right: 8px; } .pickchip svg, .datechip svg { stroke: currentColor; }
+.pickchip select { appearance: none; -webkit-appearance: none; border: 0; background: transparent; color: inherit; font: inherit; min-height: 42px; padding: 0 22px 0 0; background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%); background-size: 5px 5px; background-position: right 9px center, right 4px center; background-repeat: no-repeat; }
+.pickchip select option { color: #111; background: #fff; }
+.pickchip:focus-within, .datechip:focus-within { outline: 2px solid var(--amber); outline-offset: 2px; }
+.pickchip.on, .datechip.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+.datechip { position: relative; cursor: pointer; }
+.datechip input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
+.datechip input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; }
+.lwchip { height: auto; padding: 8px 14px; } .lwchip span { display: grid; text-align: left; line-height: 1.25; } .lwchip small { font-size: .74rem; color: var(--muted); }
+.lwchip[aria-pressed="true"] small, .daychip[aria-pressed="true"] small { color: inherit; opacity: .75; }
+.fnote { margin: 8px 0 0; } .ahead { margin: 10px 0 4px; }

@@ -120,7 +120,7 @@ export function timeline(origin, stops, opt = {}) {
   const legs = Array.from({ length: n + 1 }, (_, i) => (opt.legs?.[i] ? { ...opt.legs[i], est: false } : est(i)));
   const warnings = [];
 
-  let arrive = firstArrival(stops[0].place, sunrise, sunset, opt.start, legs[0].mins);
+  let arrive = Math.round(firstArrival(stops[0].place, sunrise, sunset, opt.start, legs[0].mins) / 5) * 5;   // nobody sets an alarm for 4:59
   let leave = arrive - legs[0].mins;
   if (leave < 4 * 60) { leave = 4 * 60; arrive = leave + legs[0].mins; }
   const steps = [{ t: leave, kind: 'leave', title: `Leave ${origin.label || 'your start point'}`, detail: `${fmt(legs[0].mins)} drive${legs[0].km ? `, ${legs[0].km} km` : ''}`, leg: legs[0] }];
