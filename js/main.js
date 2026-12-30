@@ -344,7 +344,7 @@ function filtered() {
 }
 
 // Bump when the area builder finds new kinds of places, so cached areas are scanned again.
-const AREA_V = 4;
+const AREA_V = 5;
 const myTaste = () => taste(store.saved(), store.done(), store.skipped(), store.ratings(), store.tasteSince());
 const strictGems = () => !!store.getPref('strictGems');
 const hiddenKinds = () => new Set(store.getPref('hiddenCats') || []);

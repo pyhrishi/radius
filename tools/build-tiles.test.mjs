@@ -101,6 +101,11 @@ test('well-known places are recognised by what they are called, whatever their e
   for (const [labels, n, name] of [[['city', 'big city'], 97], [['siege'], 9], [['metro station'], 9], [['district of India'], 38], [['clock tower'], 2], [['human settlement'], 12, 'Chaksu'], [['business park'], 9], [['road bridge'], 30]]) assert.equal(pickKind(labels, n, name), null, labels.join());
 });
 
+test('countries, ranges and seas are not places to go; small islands and bays are', () => {
+  for (const [labels, n, name, km2] of [[['sovereign state', 'country', 'island country'], 311, 'Sri Lanka', 65610], [['ancient civilization', 'archaeological culture'], 121, 'Indus Valley Civilization'], [['biodiversity hotspot', 'mountain range'], 84, 'Western Ghats', 160000],
+    [['mountain range'], 103, 'Hindu Kush'], [['plateau'], 79, 'Deccan Plateau', 1e6], [['body of water', 'bay'], 131, 'Bay of Bengal', 2172000], [['strait'], 70, 'Palk Strait'], [['island'], 173, 'Great Britain', 228938], [['valley'], 55, 'Kashmir Valley', 15948], [['island'], 67, 'North Sentinel Island', 60]]) assert.equal(pickKind(labels, n, name, km2 ?? null), null, name);
+  for (const [labels, n, name, km2, kind] of [[['island'], 31, 'Elephanta Island', 5, 'water'], [['bay'], 87, 'Ha Long Bay', 1500, 'water'], [['island'], 91, 'Capri', 10, 'water'], [['valley'], 23, 'Spiti Valley', null, 'hills'], [['palace', 'artificial island'], 27, 'Jal Mahal', null, 'history'], [['tidal island'], 13, 'Mont Saint-Michel', 4, 'water'], [['mountain'], 92, 'Mount Kailash', null, 'hills']]) assert.equal(pickKind(labels, n, name, km2), kind, name);
+});
 test('a famous answer with several class rows becomes one place', () => {
   const row = (cls, label) => ({ ...binding('Q9141', 'Taj Mahal', 27.175, 78.042, 188), cls: { value: `http://www.wikidata.org/entity/${cls}` }, clsLabel: { value: label } });
   const [p, ...rest] = toFamous({ results: { bindings: [row('Q381885', 'tomb'), row('Q162875', 'mausoleum')] } });
