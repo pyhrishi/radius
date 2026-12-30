@@ -1,4 +1,7 @@
 // Diagnostic: what Wikidata and OpenStreetMap hold near a point. Usage: node tools/probe.mjs <lat> <lng> [km] [nameRegex]
+// It also runs the app's own two lookups against the real services, so a change there shows up here first.
+import { lookupIds } from '../js/engine/sources/wikidata.js';
+import { fromWorld } from '../js/find.js';
 const [lat, lng, km = '8', rx = ''] = process.argv.slice(2);
 const UA = 'RadiusApp/1.0 (https://github.com/pyhrishi/radius)';
 const q = `SELECT ?i ?l (GROUP_CONCAT(DISTINCT ?cl; separator=", ") AS ?cls) ?links WHERE {
@@ -9,6 +12,14 @@ const q = `SELECT ?i ?l (GROUP_CONCAT(DISTINCT ?cl; separator=", ") AS ?cls) ?li
 const wd = await fetch('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q), { headers: { 'User-Agent': UA, Accept: 'application/sparql-results+json' } }).then(r => r.json());
 console.log(`== Wikidata within ${km} km ==`);
 for (const b of wd.results.bindings) console.log(b.i.value.split('/').pop(), '|', b.l?.value, '|', b.cls?.value, '| links', b.links.value);
+const top = wd.results.bindings.slice(0, 5).map(b => ({ wikidata: b.i.value.split('/').pop(), lat: +lat, lng: +lng }));
+const facts = await lookupIds(top, { userAgent: UA, onError: e => console.log('facts error', e) });
+console.log('== App: facts for the first five ==');
+for (const f of facts) console.log(f.srcId, '|', f.name, '|', f.types[0], '| links', f.sitelinks, '|', f.enwiki, '| photo', !!f.image);
+if (rx) {
+  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&namedetails=1&dedupe=1&limit=5&accept-language=en&q=${encodeURIComponent(rx)}`, { headers: { 'User-Agent': UA } });
+  console.log('== App: world search ==', r.status); if (r.ok) for (const w of (await r.json()).map(fromWorld)) console.log(w?.town ? 'town' : 'place', '|', w?.cand.name, '|', w?.sub, '|', w?.cand.types[0], '|', w?.cand.wikidata);
+}
 const d = Number(km) / 111, box = `${lat - d},${lng - d},${+lat + d},${+lng + d}`;
 const oq = `[out:json][timeout:90][bbox:${box}];(nwr["amenity"="place_of_worship"]["name"];nwr["leisure"]["name"];nwr["tourism"]["name"];nwr["natural"="water"]["name"];nwr["historic"]["name"];);out center tags;`;
 let os;
