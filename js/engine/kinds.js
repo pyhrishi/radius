@@ -42,6 +42,12 @@ export function pickKind(labels, links, name = '') {
   return null;
 }
 
+/** The category for a place from its class names alone, however well known it is. For places found some other way that only lack facts. */
+export function categoryOf(labels) {
+  const hits = labels.map(kindOf).filter(Boolean);
+  return KINDS.find(k => hits.some(h => h.kind === k)) || null;
+}
+
 /** One loose pattern for the query itself, so Wikidata only sends class names that could match. */
 export const PREFILTER = 'palace|mausoleum|tomb|fort|castle|citadel|kremlin|alcazar|stepwell|cenotaph|obelisk|pyramid|megalith|dolmen|archaeolog|ancient|historic|amphitheat|aqueduct|lighthouse|windmill|memorial|monument|statue|colossal|museum|gallery|ruin|ghost town|arch|rock-cut|cave|landmark|tower|skyscraper|heritage|city gate|city wall|teau|villa|haveli|manor|observatory|planetarium|theme park|amusement|water park|wheel|ski |cable car|aerial|funicular|park|reserve|wildlife|sanctuary|zoo|safari|aquarium|ramsar|temple|mosque|church|cathedral|basilica|shrine|monastery|abbey|stupa|pagoda|gurdwara|gurudwara|synagogue|dargah|vihara|mandir|convent|priory|opera|cultural|concert|theat|waterfall|lake|lagoon|reservoir|dam|beach|bay|fjord|spring|geyser|island|archipelago|atoll|backwater|oasis|strait|mountain|scenic|ghat|garden|arboretum|winery|vineyard|market|bazaar|square|plaza|promenade|hill|volcano|canyon|gorge|valley|cliff|rock|monolith|glacier|dune|desert|plateau|viewpoint|peak|summit|karst|human settlement|locality';
 

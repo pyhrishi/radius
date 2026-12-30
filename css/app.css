@@ -1672,3 +1672,35 @@ body.picking .welcome, body.picking .tabs { visibility: hidden; }
 .todayask p { margin: 0; display: grid; gap: 2px; }
 .todayask small { color: var(--muted); }
 .todayask .ix-act { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Find a place, and add your own */
+.finder .sec { font-size: 1.05rem; margin: 20px 0 4px; }
+.finder .hit-ico svg { width: 24px; height: 24px; stroke: revert-layer; }
+.finder .searchbox > svg, .finder .addown .hit-ico svg, .finder [data-findtown] .hit-ico svg { fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; }
+.finder .addown { margin-top: 10px; border-bottom: 0; }
+.findworld { margin-top: 14px; width: 100%; }
+.addform .field input[type="text"], .addform #add-paste { width: 100%; min-height: 52px; padding: 0 16px; border-radius: 16px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font: inherit; }
+.addmap-wrap { position: relative; }
+.addmap { height: 240px; border-radius: 18px; overflow: hidden; border: 1px solid var(--line); background: var(--surface); z-index: 0; }
+.crosshair { position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; pointer-events: none; z-index: 1;
+  background: linear-gradient(var(--amber), var(--amber)) center / 2px 100% no-repeat, linear-gradient(var(--amber), var(--amber)) center / 100% 2px no-repeat; filter: drop-shadow(0 0 2px rgba(0,0,0,.7)); }
+.crosshair::after { content: ''; position: absolute; inset: 9px; border: 2.5px solid var(--amber); border-radius: 50%; background: rgba(0,0,0,.18); }
+#add-pos { margin: 8px 2px; min-height: 1.3em; }
+.addways { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.addways label.chip { display: inline-flex; align-items: center; cursor: pointer; }
+.addways label.chip:focus-within { outline: 3px solid var(--amber); outline-offset: 2px; }
+#add-pic img { display: block; width: 100%; max-height: 220px; object-fit: cover; border-radius: 18px; margin-top: 14px; }
+.kindpick { display: flex; flex-wrap: wrap; gap: 8px; }
+.kindpick .chip[aria-pressed="true"] { background: var(--amber-wash); border: 1.5px solid var(--amber); }
+.add-err { margin: 14px 0 0; padding: 12px 14px; border-radius: 14px; background: color-mix(in srgb, var(--bad) 14%, transparent); font-weight: 700; }
+.yr-pick { margin: 4px 0 10px; }
+.map-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; max-width: calc(100% - 64px); }
+.map-acts .chip { background: var(--surface); box-shadow: var(--shadow); }
+/* Three buttons beside the place name: a little tighter on a phone, so a city's name still fits */
+@media (max-width: 430px) {
+  .top-row { gap: 0; }
+  .top .where { gap: 9px; padding-left: 0; padding-right: 4px; }
+  .top .where-mark { width: 34px; height: 34px; border-radius: 11px; }
+  .top .icon-btn, .top .cs-btn { width: 40px; }
+  .top .where-label { font-size: 1.04rem; }
+}

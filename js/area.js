@@ -8,7 +8,7 @@
 import { annulusCells, haversineKm, bearingDeg, areaKey, offset } from './engine/geo.js';
 import { BAND, CATEGORIES } from './engine/config.js';
 import { toCandidate as osmCandidate, fetchCities } from './engine/sources/osm.js';
-import { searchWikidata } from './engine/sources/wikidata.js';
+import { searchWikidata, lookupIds } from './engine/sources/wikidata.js';
 import { loadTiles } from './tiles.js';
 import { isNonOutingName } from './quality.js';
 import { mergeCandidates } from './engine/merge.js';
@@ -174,7 +174,8 @@ function finish(merged, origin, city, text = '') {
     if (p.trust === 'unconfirmed') { p.trust = 'likely'; p.trustWhy = `Named in the Wikipedia article on ${p.landmark}`; }
   }
   // Without ratings, "gem" here means "not famous": label from fame only.
-  for (const p of places) p.gemLabel = p.fame >= 0.9 ? 'classic' : p.fame >= 0.6 ? 'known' : p.sitelinks > 0 ? 'lesser-known' : 'hidden';
+  // A place that has a Wikidata record nobody has looked up yet gets no label at all: calling the Taj Mahal "Hidden" is worse than saying nothing.
+  for (const p of places) p.gemLabel = p.fame >= 0.9 ? 'classic' : p.fame >= 0.6 ? 'known' : p.sitelinks > 0 ? 'lesser-known' : p.wikidata && !p.sources.includes('wikidata') ? '' : 'hidden';
   return { places: places.sort((a, b) => a.driveMins - b.driveMins || a.name.localeCompare(b.name)), dropped };
 }
 
@@ -218,14 +219,16 @@ export async function buildAreaLive(origin, opt) {
   });
   // 2. Otherwise live Wikidata in two stages: the nearest 60 km first (fast), the full radius alongside it.
   const wdTask = tileTask.then(async t => {
-    if (t?.complete) { wdDone = true; return; }
-    const ask = (r, o = {}) => searchWikidata(origin, r, { ...o, fetchImpl: (u, i) => fetchT(u, i, 45000), onError: e => errors.push(e) })
+    const ask = (r, o = {}, at = origin) => searchWikidata(at, r, { ...o, fetchImpl: (u, i) => fetchT(u, i, 45000), onError: e => errors.push(e) })
       .catch(e => { errors.push(String(e)); return []; })
-      .then(wd => { cand.push(...wd); wdAsked++; emit('wikidata'); });
+      .then(wd => { cand.push(...wd); if (at === origin) wdAsked++; emit('wikidata'); return wd.length; });
+    // Areas the weekly build could not read (a very dense city centre): ask for their best-known places now, one after the other.
+    const holes = (async () => { for (const g of (t?.gaps || []).slice(0, 4)) { if (opt.signal?.aborted) return; if (!await ask(g.km, { minLinks: 4, limit: 1500 }, g)) await ask(Math.min(12, g.km), { minLinks: 8, limit: 600 }, g); } })();
+    if (t?.complete) { await holes; wdDone = true; return; }
     // Best-known places first, in three widening rings: these stay small even around Paris or London and always answer.
     await Promise.all([ask(40, { minLinks: 2, limit: 2000 }), ask(120, { minLinks: 6, limit: 2500 }), ask(BAND.maxCrowKm, { minLinks: 10, limit: 3000 })]);
     // Then everything, as before. In a very dense city these may time out; the places above are already on screen.
-    await Promise.all([ask(60), ask(BAND.maxCrowKm)]);
+    await Promise.all([ask(60), ask(BAND.maxCrowKm), holes]);
     wdDone = true; emit('wikidata');
   });
 
@@ -253,10 +256,31 @@ export async function buildAreaLive(origin, opt) {
       if (osmDone >= cells.length || Date.now() - lastEmit > 2500) emit('osm');
     }
   };
+  let osmOver = false;
+  const osmTask = Promise.all([worker(0), worker(1), worker(2)].map(p => p.catch(() => {}))).then(() => { osmOver = true; });
   // Nothing may stop the scan from finishing: each task is isolated, and a hard cap ends the wait for stragglers
   // so the person always gets a final result at 100% with whatever was found.
   const safe = p => Promise.resolve(p).catch(e => { errors.push(String(e?.message || e)); });
-  const all = Promise.all([cityTask, townTask, tileTask, wdTask, worker(0), worker(1), worker(2)].map(safe)).then(() => false);
+  // OpenStreetMap often knows a place's Wikidata id but not how famous it is, what it looks like or what it is called in English.
+  // Those facts are fetched as the places come in (attractions first, places of worship last), so a famous one is never shown as unknown.
+  const asked = new Set();
+  const lookUp = async () => {
+    const have = new Set(); for (const c of cand) if (c.src === 'wikidata') have.add(c.srcId);
+    const todo = cand.filter(c => c.src === 'osm' && /^Q\d+$/.test(c.wikidata || '') && !have.has(c.wikidata) && !asked.has(c.wikidata))
+      .sort((a, b) => (a.types.includes('amenity=place_of_worship') ? 1 : 0) - (b.types.includes('amenity=place_of_worship') ? 1 : 0) || haversineKm(origin, a) - haversineKm(origin, b)).slice(0, 600);
+    for (const c of todo) asked.add(c.wikidata);
+    if (!todo.length) return 0;
+    await lookupIds(todo, { signal: opt.signal, fetchImpl: (u, i) => fetchT(u, i, 30000), onError: e => errors.push(e), onGroup: got => { cand.push(...got); } });
+    emit('osm'); return todo.length;
+  };
+  const factsTask = (async () => {
+    for (let round = 0; round < 40 && !opt.signal?.aborted && !halted; round++) {
+      const last = osmOver, n = await lookUp();
+      if (last && !n) return;
+      if (!osmOver) await Promise.race([osmTask, sleep(opt.factsEveryMs ?? 15000)]);
+    }
+  })();
+  const all = Promise.all([cityTask, townTask, tileTask, wdTask, osmTask, factsTask].map(safe)).then(() => false);
   const hardCap = new Promise(r => setTimeout(() => r(true), opt.hardCapMs ?? 330000));
   if (await Promise.race([all, hardCap])) { halted = true; errors.push('The scan hit its time limit; showing what was found'); }
   // Second chance for every small box that did not answer: three at a time, one per server, for at most a minute.
@@ -277,6 +301,7 @@ export async function buildAreaLive(origin, opt) {
     await Promise.all([retryWorker(0), retryWorker(1), retryWorker(2)]);
     gaps = again; emit('osm');
   }
+  if (!halted && !opt.signal?.aborted) await safe(lookUp()); // whatever the second chance brought in
   retrying = 0; osmGaps = gaps.length;
   if (osmGaps) errors.push(`OpenStreetMap: ${osmGaps} small areas did not answer`);
   finished = true;

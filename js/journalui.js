@@ -16,7 +16,7 @@ export function journalBlock(id, j, e) {
     <div class="jr-photo">${j.photo ? `<img data-jph="${e.esc(id)}" alt="Your photo" width="96" height="96">` : ''}
       <label class="btn quiet jr-add"><input type="file" accept="image/*" id="jr-file" data-jid="${e.esc(id)}" hidden>${j.photo ? 'Change photo' : 'Add a photo'}</label>
       ${j.photo ? `<button class="btn quiet" data-jphotodel="${e.esc(id)}">Remove</button>` : ''}</div>
-    <p class="muted small">Kept on this phone only.</p></div>`;
+    <p class="muted small">${e.synced ? 'Synced to your other devices.' : 'Kept on this phone. Sign in to sync (the cloud at the top) to have it on your other devices.'}</p></div>`;
 }
 
 /** Goals and streaks, from the trips already marked as been. */
@@ -52,6 +52,7 @@ export function tasteCard(t, loved, forgotAt, e) {
 export function yearSheet(r, e) {
   const bars = r.months.map((n, i) => `<li><i style="--h:${Math.round(n / Math.max(1, ...r.months) * 100)}%" ${n ? '' : 'class="z"'}></i><span>${M3[i][0]}</span></li>`).join('');
   return `<div class="pad ix-year"><h2 class="sheet-title" id="yr-title">Your ${r.year}</h2>
+    ${e.years?.length > 1 ? `<div class="scroller yr-pick" role="group" aria-label="Year">${e.years.map(y => `<button class="chip small" data-yearopen="${y}" aria-pressed="${y === r.year}">${y}</button>`).join('')}</div>` : ''}
     <div class="yr-big"><b>${r.count}</b><span>${r.count === 1 ? 'place' : 'places'}</span></div>
     <div class="yr-grid"><div><b>${r.kinds}</b><span>kinds</span></div><div><b>${r.km.toLocaleString('en-IN')}</b><span>km there and back</span></div>${r.avg ? `<div><b>${r.avg}</b><span>average stars</span></div>` : `<div><b>${M3[r.busy]}</b><span>busiest month</span></div>`}</div>
     <ol class="yr-months" aria-label="Trips by month">${bars}</ol>

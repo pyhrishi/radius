@@ -48,3 +48,14 @@ test('taste weighs ratings and can forget', () => {
   assert.equal(t.kinds.hills, 'loved');
   assert.equal(taste({}, done, {}, { a: 5 }, 200).n, 0);
 });
+
+test('January still shows the year that just ended, and any older year can be opened', async () => {
+  const { yearsOf, yearToShow, yearRecap } = await import('../js/journal.js');
+  const t = (on, name) => ({ place: { name, primary: 'hills', crowKm: 40 }, at: Date.UTC(2026, 11, 30), on });
+  const done = { a: t('2026-06-14', 'Nandi'), b: t('2025-02-01', 'Sinhagad'), c: t('2026-12-30', 'Lepakshi') };
+  assert.deepEqual(yearsOf(done), [2026, 2025]);
+  assert.equal(yearToShow([2026, 2025], new Date(2027, 0, 1)), 2026);
+  assert.equal(yearToShow([2027, 2026], new Date(2027, 0, 5)), 2027);
+  assert.equal(yearToShow([], new Date(2027, 0, 1)), null);
+  assert.equal(yearRecap(done, {}, 2026).count, 2); assert.equal(yearRecap(done, {}, 2025).farthest.name, 'Sinhagad');
+});

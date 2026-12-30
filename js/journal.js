@@ -9,9 +9,9 @@ export function cleanEntry(e = {}) {
   const line = String(e.line || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   const rating = Math.max(0, Math.min(5, Math.round(+e.rating || 0)));
   const mood = MOOD_IDS.has(e.mood) ? e.mood : '';
-  const photo = !!e.photo;
+  const photo = !!e.photo, pv = photo && +e.pv ? { pv: +e.pv } : {};   // pv: which version of the photo, so other devices know when to fetch it
   if (!line && !rating && !mood && !photo) return null;
-  return { line, rating, mood, photo, at: e.at || Date.now() };
+  return { line, rating, mood, photo, ...pv, at: e.at || Date.now() };
 }
 
 /** How much a place counts towards taste, by the star rating (no rating = a plain visit). */
@@ -62,6 +62,11 @@ export function milestone(before, after, now = new Date()) {
   if (n > Object.keys(before).length && [1, 5, 10, 25, 50, 100].includes(n)) return n === 1 ? 'Your first trip is in the book' : `Trip number ${n}`;
   return '';
 }
+
+/** Every year with a trip in it, newest first. */
+export const yearsOf = done => [...new Set(Object.values(done || {}).map(d => tripDate(d).getFullYear()).filter(Number.isFinite))].sort((a, b) => b - a);
+/** This year once it has a trip, until then the last year that has one, so January does not hide the year that just ended. */
+export const yearToShow = (years, now = new Date()) => (years.includes(now.getFullYear()) ? now.getFullYear() : years.find(y => y < now.getFullYear()) ?? years[0] ?? null);
 
 /** A year in numbers: from the trips and the journal. */
 export function yearRecap(done, journal = {}, year = new Date().getFullYear()) {

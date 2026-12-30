@@ -8,7 +8,7 @@
 //   node tools/build-tiles.mjs --budget-min 330         stop after N minutes (GitHub jobs end at 6 h)
 //   node tools/build-tiles.mjs --pass famous            only the well-known places (or: base, gaps); default is all of them
 //
-// Each tile file holds two lists: p = every place of the kinds in CLASSES, f = well-known places of any kind (tools/famous-kinds.mjs).
+// Each tile file holds two lists: p = every place of the kinds in CLASSES, f = well-known places of any kind (js/engine/kinds.js).
 // A box that Wikidata cannot answer is never counted as empty: it is written down as a gap, asked again first on every run,
 // and listed in index.json so the app knows to ask for it live.
 //
@@ -19,7 +19,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sparqlBox, toCandidates, CLASSES } from '../js/engine/sources/wikidata.js';
-import { sparqlFamous, toFamous, KINDS } from './famous-kinds.mjs';
+import { sparqlFamous, toFamous, KINDS } from '../js/engine/kinds.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'tiles');

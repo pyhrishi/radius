@@ -2,6 +2,9 @@
 
 import { CATEGORIES, TRUST } from './config.js';
 
+// Kinds whose place names rarely say what they are.
+const KIND_CAT = [[/^wd:Q2319498$/, 'history'], [/^wd:Q40080$/, 'water'], [/^wd:Q1107656$/, 'farms'], [/^(historic=|tourism=museum)/, 'history']];
+
 /** Category from name, types, description and the Google query that found it. */
 export function categorise(place) {
   const own = place.name.toLowerCase();
@@ -13,7 +16,9 @@ export function categorise(place) {
   const cats = CATEGORIES.filter(c => c.rx.test(all)).map(c => c.id);
   // theme parks are often caught by 'village' or 'market' in a resort name or description, so they are recognised first
   const park = /theme park|amusement park|water park/.test(all) || /disneyland|legoland|europa-park|parc ast[ée]rix|six flags|universal studios|futuroscope|puy du fou|walibi|phantasialand|efteling/.test(own);
-  const primary = (park && !/zoo|safari|museum/.test(own) ? 'adventure' : null) || CATEGORIES.find(c => c.rx.test(own))?.id || cats[0] || 'hills';
+  // well-known places come with a category worked out from what they are, for names that say nothing ("Taj Mahal", "Hawa Mahal")
+  const given = (place.types || []).find(t => t.startsWith('cat:'))?.slice(4) || KIND_CAT.find(([rx]) => (place.types || []).some(t => rx.test(t)))?.[1];
+  const primary = (park && !/zoo|safari|museum/.test(own) ? 'adventure' : null) || CATEGORIES.find(c => c.rx.test(own))?.id || (CATEGORIES.some(c => c.id === given) ? given : null) || cats[0] || 'hills';
   return { primary, cats: [...new Set([primary, ...cats])] };
 }
 
@@ -61,7 +66,9 @@ export function trust(place) {
   const gOpen = place.sources.includes('google') && place.status === 'OPERATIONAL';
   if (gOpen && indep.length >= 1) return { trust: TRUST.verified, why: `Open on Google Places and also in ${names(indep)}` };
   if (place.sources.length >= 2) return { trust: TRUST.likely, why: `Found in ${names(place.sources)}` };
+  if (place.sources[0] === 'user') return { trust: TRUST.likely, why: 'You added this place' };
   if (gOpen && place.reviews >= 20) return { trust: TRUST.likely, why: `Open on Google Places with ${place.reviews} reviews` };
   if (place.sitelinks >= 3) return { trust: TRUST.likely, why: `Wikipedia articles in ${place.sitelinks} languages` };
+  if (place.sources[0] === 'osm' && place.wikidata) return { trust: TRUST.likely, why: 'On OpenStreetMap, which links it to a Wikidata record' };
   return { trust: TRUST.unconfirmed, why: `Only in ${names(place.sources)} so far: check before you go` };
 }

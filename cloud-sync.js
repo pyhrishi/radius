@@ -5,11 +5,14 @@
      <script src="cloud-sync.js"></script>
    Data lives at users/{uid}/apps/{app}/kv/* and users/{uid}/apps/{app}/idb/*.
    Every saved key and record carries the time it last changed, so edits from any device merge with the newest change winning;
-   data that existed before sync was switched on is merged field by field. */
+   data that existed before sync was switched on is merged field by field.
+   merge:['key',...] lists the keys that hold many items (a list or an object of things saved). Those are merged item by item against the
+   last version both sides agreed on, inside a transaction, so two devices that both added something keep both, and a deletion stays deleted.
+   CloudSync.resetDevice(fn) clears this device without touching the account or the other devices. CloudSync.file(id) stores one picture. */
 (function(){
 'use strict';
 var C=window.CLOUD_SYNC||{};if(!C.app)return;
-var APP=C.app,KEYS=C.keys||[],PFX=C.prefixes||[],IDBS=C.idb||[],VENDOR=C.vendor||'vendor/';
+var APP=C.app,KEYS=C.keys||[],PFX=C.prefixes||[],MERGE=C.merge||[],IDBS=C.idb||[],VENDOR=C.vendor||'vendor/';
 var FB_CFG={apiKey:"AIzaSyAIetvQqp9Q6oaC3UA1UivE-VfOQrB9QcM",authDomain:"world-atlas-7587a.firebaseapp.com",projectId:"world-atlas-7587a",storageBucket:"world-atlas-7587a.firebasestorage.app",messagingSenderId:"135854011627",appId:"1:135854011627:web:e6f653947ff85e39ecbaae"};
 var LS;try{LS=window.localStorage;LS.getItem('x')}catch(e){return}
 var SP=Storage.prototype,_get=SP.getItem,_set=SP.setItem,_rm=SP.removeItem;
@@ -19,6 +22,27 @@ function rd(k,d){try{var v=_get.call(LS,NS+k);return v?JSON.parse(v):d}catch(e){
 function wr(k,v){try{_set.call(LS,NS+k,JSON.stringify(v))}catch(e){}}
 var T=rd('t',{}),PEND=rd('p',{}),IT=rd('it',{}),IPEND=rd('ip',{});   // key times, keys to send, record times, records to send
 var now=function(){return Date.now()};
+
+var off=rd('off',0),quiet=false;   // off: sync was switched off on this device; quiet: changes being made now are not the person's own edits
+var many=function(k){return MERGE.indexOf(k)>=0};
+var baseOf=function(k){try{return _get.call(LS,NS+'b:'+k)}catch(e){return null}};
+var setBase=function(k,v){try{if(v==null)_rm.call(LS,NS+'b:'+k);else _set.call(LS,NS+'b:'+k,v)}catch(e){}};
+
+/* ---------- merge item by item (keys listed in C.merge) ---------- */
+function items(v){var o=pj(v);if(!o)return{m:{},list:false};if(!Array.isArray(o))return{m:o,list:false};
+  var m={};o.forEach(function(x){var id=x&&typeof x==='object'?(x.key!=null?x.key:x.id):null;m[id!=null?'k:'+id:'j:'+JSON.stringify(x)]=x});return{m:m,list:true}}
+var stampOf=function(x){return x&&typeof x==='object'?Math.max(+x.ed||0,+x.at||0,+x.savedAt||0):0};
+/* base = what both sides last agreed on, mine = this device, theirs = the account. All are the stored text; the answer is too. */
+function merge3(base,mine,theirs){
+  if(mine===theirs||theirs==null)return mine;if(mine==null)return theirs;
+  var B=items(base),L=items(mine),R=items(theirs),out={},has=function(o,k){return Object.prototype.hasOwnProperty.call(o.m,k)};
+  var same=function(a,b){return JSON.stringify(a)===JSON.stringify(b)};
+  Object.keys(L.m).concat(Object.keys(R.m)).forEach(function(k){if(k in out)return;var l=has(L,k),t=has(R,k),b=has(B,k);
+    if(l&&t){out[k]=same(L.m[k],R.m[k])?L.m[k]:b&&same(L.m[k],B.m[k])?R.m[k]:b&&same(R.m[k],B.m[k])?L.m[k]:stampOf(R.m[k])>stampOf(L.m[k])?R.m[k]:L.m[k]}
+    else{var v=l?L.m[k]:R.m[k];if(!b||!same(v,B.m[k]))out[k]=v}   // new on one side, or changed there after the other side deleted it: kept
+  });
+  if(!L.list&&!R.list)return JSON.stringify(out);
+  return JSON.stringify(Object.keys(out).map(function(k){return out[k]}).sort(function(a,b){return stampOf(b)-stampOf(a)}))}
 
 /* ---------- merge (for data saved before sync existed) ---------- */
 function dm(a,b,aw){
@@ -39,13 +63,13 @@ var pj=function(v){try{var o=JSON.parse(v);return o&&typeof o==='object'?o:null}
 /* ---------- watch this app's localStorage keys ---------- */
 SP.setItem=function(k,v){var old=this===LS&&own(k)?_get.call(this,k):null;_set.call(this,k,v);if(this===LS&&own(k)&&old!==String(v))touch(k)};
 SP.removeItem=function(k){var had=this===LS&&own(k)&&_get.call(this,k)!==null;_rm.call(this,k);if(had)touch(k)};
-function touch(k){T[k]=now();PEND[k]=1;wr('t',T);wr('p',PEND);queue()}
+function touch(k){if(quiet||off)return;T[k]=now();PEND[k]=1;wr('t',T);wr('p',PEND);queue()}
 
 /* ---------- watch this app's IndexedDB stores ---------- */
 var IDBP=window.IDBObjectStore&&IDBObjectStore.prototype,_put=IDBP&&IDBP.put,_add=IDBP&&IDBP.add,_del=IDBP&&IDBP.delete;
 function cfgOf(st){try{var n=st.transaction.db.name;for(var i=0;i<IDBS.length;i++)if(IDBS[i].db===n&&IDBS[i].store===st.name)return IDBS[i]}catch(e){}return null}
 var rid=function(c,k){return c.db+'|'+c.store+'|'+(typeof k==='number'?'n:':'s:')+k};
-function itouch(st,key){var c=cfgOf(st);if(!c||key==null||applying)return;var id=rid(c,key);IT[id]=now();IPEND[id]=1;
+function itouch(st,key){var c=cfgOf(st);if(!c||key==null||applying||quiet||off)return;var id=rid(c,key);IT[id]=now();IPEND[id]=1;
   try{st.transaction.addEventListener('complete',function(){wr('it',IT);wr('ip',IPEND);queue()})}catch(e){wr('it',IT);wr('ip',IPEND);queue()}}
 var applying=false;
 if(IDBP&&IDBS.length){
@@ -77,7 +101,7 @@ function dec(v){
   return v}
 
 /* ---------- Firebase ---------- */
-var auth=null,fs=null,user=null,col=null,icol=null,unsub=[],ready=false,blocked='',sending=false,again=false,qt=0;
+var auth=null,fs=null,user=null,col=null,icol=null,readyFns=[],unsub=[],ready=false,blocked='',sending=false,again=false,qt=0;
 function load(src){return new Promise(function(res,rej){var s=document.createElement('script');s.src=src;s.onload=res;s.onerror=rej;document.head.appendChild(s)})}
 function boot(){
   var p=window.firebase&&firebase.firestore?Promise.resolve():(window.firebase?Promise.resolve():load(VENDOR+'firebase-app-compat-10.12.2.js'))
@@ -87,26 +111,27 @@ function boot(){
     var app=firebase.apps.length?firebase.app():firebase.initializeApp(FB_CFG);
     auth=app.auth();fs=app.firestore();
     if(auth.isSignInWithEmailLink(location.href)){var em=_get.call(LS,'cs:email')||_get.call(LS,'atlas10k-email')||prompt('Confirm your email to finish signing in');
-      if(em)auth.signInWithEmailLink(em,location.href).then(function(){history.replaceState(null,'',location.pathname+location.hash)}).catch(function(e){say(nice(e),'err')})}
+      if(em)auth.signInWithEmailLink(em,location.href).then(function(){if(off)switchOn();history.replaceState(null,'',location.pathname+location.hash)}).catch(function(e){say(nice(e),'err')})}
     auth.onAuthStateChanged(function(u){user=u;unsub.forEach(function(f){try{f()}catch(e){}});unsub=[];ready=false;
-      if(u)start();pill();if(dlg&&dlg.open)paintDlg()});
+      if(u&&!off)start();pill();if(dlg&&dlg.open)paintDlg()});
   }).catch(function(){blocked='The sync service could not load. Check your connection.';pill()});
 }
 
 function start(){
   var base=fs.collection('users').doc(user.uid).collection('apps').doc(APP);
-  col=base.collection('kv');icol=base.collection('idb');blocked='';
+  col=base.collection('kv');icol=base.collection('idb');blocked='';wr('uid',user.uid);
   var first=true;
   unsub.push(col.onSnapshot(function(s){
     var changed=false,full=!s.metadata.fromCache,seen={};
     s.docs.forEach(function(d){var r=d.data();if(!r||!own(r.k))return;seen[r.k]=1;
       var k=r.k,lt=T[k]||0,cur=_get.call(LS,k),rv=r.v==null?null:String(r.v);
+      if(many(k)){if(arrived(k,rv,r.t||0))changed=true;return}
       if(cur!==null&&rv!==null&&cur!==rv&&(lt<=1||(r.t||0)<=1)){var a=pj(cur),b=pj(rv);
         if(a&&b){var m=JSON.stringify(dm(a,b,lt>=(r.t||0)));if(m!==cur){_set.call(LS,k,m);changed=true}T[k]=now();PEND[k]=1;return}}
       if((r.t||0)>lt&&!PEND[k]){if(rv===null){if(cur!==null){_rm.call(LS,k);changed=true}}else if(cur!==rv){_set.call(LS,k,rv);changed=true}T[k]=r.t||0}
       else if(lt>(r.t||0))PEND[k]=1});
     if(first&&full){first=false;for(var i=0;i<LS.length;i++){var k=LS.key(i);if(own(k)&&!seen[k])PEND[k]=1}}
-    wr('t',T);wr('p',PEND);if(full){ready=true;pill()}
+    wr('t',T);wr('p',PEND);if(full){var was=ready;ready=true;pill();if(!was)readyFns.forEach(function(f){try{f()}catch(e){}})}
     if(changed)refresh();queue(true)
   },fail));
   if(IDBS.length){var ifirst=true;
@@ -122,16 +147,38 @@ function start(){
       Promise.all(jobs).then(function(){return mig}).then(function(){wr('it',IT);wr('ip',IPEND);if(jobs.length)refresh();queue(true)})
     },fail))}
 }
-function fail(e){blocked=e&&e.code==='permission-denied'?'Sync is blocked by the database rules. Open this panel for the fix.':'Sync paused. It will retry when you reopen the app.';pill()}
+/* A new version of an item-by-item key came from the account. Returns true when this device's copy changed. */
+function arrived(k,rv,rt){
+  var cur=_get.call(LS,k),b=baseOf(k),lt=T[k]||0;
+  if(rv===null){if(cur!==null)PEND[k]=1;return false}   // an empty account copy never deletes what is here
+  var m=cur===null?rv:cur===rv?rv:b!==null?merge3(b,cur,rv):(PEND[k]||lt>rt||lt<=1)?merge3(null,cur,rv):rv;
+  setBase(k,rv);
+  if(m!==rv){PEND[k]=1;T[k]=now()}else{delete PEND[k];T[k]=rt}
+  if(m===cur)return false;
+  _set.call(LS,k,m);return true}
+/* Send an item-by-item key: read the account's copy, merge, write, all in one transaction, so nothing another device just saved is lost. */
+function sendMany(k){var ref=col.doc(docId(k));
+  return fs.runTransaction(function(tx){return tx.get(ref).then(function(d){
+    var r=d.exists?d.data():null,rv=r&&r.v!=null?String(r.v):null,cur=_get.call(LS,k),m=cur===null?rv:merge3(baseOf(k),cur,rv);
+    if(m!==rv&&m!=null){if(m.length>900000)throw{code:'too-big'};tx.set(ref,{k:k,v:m,t:now()})}
+    return{sent:cur,cloud:m}})}).then(function(o){
+      var cur=_get.call(LS,k),next=cur===o.sent?o.cloud:merge3(o.sent,cur,o.cloud);   // saved here while the answer was on its way
+      setBase(k,o.cloud);T[k]=now();
+      if(next!==o.cloud){PEND[k]=1;again=true}else delete PEND[k];
+      if(next!==cur&&next!=null){_set.call(LS,k,next);refresh()}})}
+function fail(e){if(e&&e.code==='too-big'){blocked='A list has grown too large to sync.';pill();return}
+  if(navigator.onLine===false||(e&&(e.code==='unavailable'||e.code==='failed-precondition'||e.code==='aborted'))){clearTimeout(rt0);rt0=setTimeout(function(){queue(true)},30000);blocked='';pill();return}
+  blocked=e&&e.code==='permission-denied'?'Sync is blocked by the database rules. Open this panel for the fix.':'Sync paused. It will retry when you reopen the app.';pill()}
 
-function queue(soon){clearTimeout(qt);qt=setTimeout(send,soon?50:800)}
+var rt0=0;
+function queue(soon){if(off)return;clearTimeout(qt);qt=setTimeout(send,soon?50:800)}
 var docId=function(k){return 'k_'+encodeURIComponent(k).replace(/\./g,'%2E')};
 var recId=function(id){return 'r_'+encodeURIComponent(id).replace(/\./g,'%2E')};
 function send(){
-  if(!col||!user||!ready)return;if(sending){again=true;return}
+  if(!col||!user||!ready||off||navigator.onLine===false)return;if(sending){again=true;return}
   var ks=Object.keys(PEND),is=Object.keys(IPEND);if(!ks.length&&!is.length){pill();return}
   sending=true;pill();
-  var jobs=ks.map(function(k){var v=_get.call(LS,k),t=T[k]||1;
+  var jobs=ks.map(function(k){if(many(k))return sendMany(k);var v=_get.call(LS,k),t=T[k]||1;
     if(v&&v.length>900000){delete PEND[k];return Promise.resolve()}
     return col.doc(docId(k)).set({k:k,v:v,t:t}).then(function(){if((T[k]||1)===t)delete PEND[k]})});
   jobs=jobs.concat(is.map(function(id){var p=id.split('|'),c=null;IDBS.forEach(function(x){if(x.db===p[0]&&x.store===p[1])c=x});
@@ -140,7 +187,7 @@ function send(){
     return idbGet(c,key).then(function(v){return v===undefined?null:enc(v)}).then(function(ev){
       var j=ev==null?null:JSON.stringify(ev);if(j&&j.length>950000){delete IPEND[id];return}
       return icol.doc(recId(id)).set({id:id,db:c.db,store:c.store,key:String(key),kt:kt,j:j,del:ev==null,t:t}).then(function(){if((IT[id]||1)===t)delete IPEND[id]})})}));
-  Promise.all(jobs).then(function(){blocked=''},function(e){fail(e)}).then(function(){
+  Promise.all(jobs).then(function(){blocked=''},function(e){again=false;fail(e)}).then(function(){
     wr('p',PEND);wr('ip',IPEND);sending=false;pill();if(again){again=false;queue()}})}
 document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden')send();else if(pendingReload)refresh()});
 window.addEventListener('pagehide',send);window.addEventListener('online',function(){queue(true)});
@@ -169,7 +216,8 @@ function ui(){if(pl)return;var st=document.createElement('style');st.textContent
     place();new MutationObserver(place).observe(document.body,{childList:true,subtree:true});return}
   pl=document.createElement('button');pl.id='cs-pill';pl.type='button';pl.innerHTML='<i></i><span></span>';pl.onclick=openDlg;document.body.appendChild(pl);pill()}
 function pill(){if(!pl)return;var cls,txt;
-  if(blocked){cls='err';txt='Sync paused'}
+  if(user&&off){cls='off';txt='Off on this device'}
+  else if(blocked){cls='err';txt='Sync paused'}
   else if(!auth){cls='';txt='Connecting…'}
   else if(!user){cls='off';txt='Sign in to sync'}
   else if(!ready||sending||Object.keys(PEND).length||Object.keys(IPEND).length){cls='busy';txt='Syncing…'}
@@ -183,7 +231,10 @@ function nice(e){var c=(e&&e.code)||'';return({'auth/invalid-credential':'Wrong 
 function openDlg(){if(!dlg){dlg=document.createElement('dialog');dlg.id='cs-dlg';dlg.addEventListener('click',function(e){if(e.target===dlg)dlg.close()});document.body.appendChild(dlg)}paintDlg();try{dlg.showModal()}catch(e){dlg.setAttribute('open','')}}
 var esc=function(s){return String(s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
 function paintDlg(){if(!dlg)return;var h;
-  if(user){var rule="match /users/{uid}/{doc=**} {\n  allow read, write: if request.auth != null\n    && request.auth.uid == uid;\n}";
+  if(user&&off){
+    h='<div class="w"><h2>Sync is off on this device</h2><p>It was switched off when you reset this device. Your lists are safe in your account ('+esc(user.email||'you')+') and on your other devices.</p><p>Turn it on to bring them back here.</p>'+
+      '<div class="row"><button class="pri" data-a="on">Turn sync on</button><button data-a="x">Not now</button></div><p class="msg"></p></div>'}
+  else if(user){var rule="match /users/{uid}/{doc=**} {\n  allow read, write: if request.auth != null\n    && request.auth.uid == uid;\n}";
     h='<div class="w"><h2>Sync is on</h2><p>Signed in as '+esc(user.email||'you')+'. What you save here appears on every device where you sign in with the same account.</p>'+
       (blocked?'<p style="color:#f87171">'+esc(blocked)+'</p>'+(blocked.indexOf('rules')>=0?'<p>In the Firebase console for world-atlas-7587a, add this to Firestore rules and publish:</p><pre>'+esc(rule)+'</pre>':''):'')+
       '<div class="row"><button class="pri" data-a="now">Sync now</button><button data-a="out">Sign out</button><button data-a="x">Close</button></div><p class="msg"></p></div>'}
@@ -192,15 +243,32 @@ function paintDlg(){if(!dlg)return;var h;
   dlg.innerHTML=h;
   var f=dlg.querySelector('form');if(f)f.onsubmit=function(e){e.preventDefault();var em=f.e.value.trim().toLowerCase(),pw=f.p.value;if(!auth)return say('Still connecting. Try again in a moment.','err');
     if(!pw)return say('Enter your password, or tap “Email me a link”.','err');_set.call(LS,'cs:email',em);say('Signing in…');
-    auth.signInWithEmailAndPassword(em,pw).then(function(){say('')}).catch(function(e){say(nice(e),'err')})};
+    auth.signInWithEmailAndPassword(em,pw).then(function(){say('');if(off)switchOn()}).catch(function(e){say(nice(e),'err')})};
   dlg.querySelectorAll('[data-a]').forEach(function(b){b.onclick=function(){var a=b.dataset.a;
     if(a==='x')dlg.close();
+    else if(a==='on'){switchOn();dlg.close()}
     else if(a==='out'){auth.signOut()}
     else if(a==='now'){blocked='';send();say('Sending your latest changes…');setTimeout(function(){say(blocked||'Up to date.',blocked?'err':'')},2500)}
     else if(a==='link'){var em=f.e.value.trim().toLowerCase();if(!em)return say('Enter your email first.','err');_set.call(LS,'cs:email',em);say('Sending…');
       auth.sendSignInLinkToEmail(em,{url:location.origin+location.pathname,handleCodeInApp:true}).then(function(){say('Check your email and open the link on this device.')}).catch(function(e){say(nice(e),'err')})}}})}
 
-window.CloudSync={open:openDlg,syncNow:function(){send()},get user(){return user}};
+function switchOn(){off=0;wr('off',0);if(user)start();pill()}
+/* Clear this device only: nothing done inside fn reaches the account, and sync stays off here until it is switched on again. */
+function resetDevice(fn){
+  quiet=true;clearTimeout(qt);clearTimeout(rt0);
+  var used=!!(user||rd('uid',null));
+  if(used){off=1;unsub.forEach(function(f){try{f()}catch(e){}});unsub=[];ready=false}
+  return Promise.resolve().then(fn).then(function(){
+    for(var i=LS.length-1;i>=0;i--){var k=LS.key(i);if(k&&k.indexOf(NS)===0)_rm.call(LS,k)}
+    T={};PEND={};IT={};IPEND={};if(used)wr('off',1);quiet=false;pill()},function(e){quiet=false;throw e})}
+/* One picture (or any small file) per id, fetched only when it is needed. */
+function file(id){var on=!!(icol&&user&&ready&&!off),ref=on?icol.doc(recId('file|'+id)):null;
+  return{ready:on,
+    put:function(blob){return on?enc(blob).then(function(e){var j=JSON.stringify(e);if(j.length>950000)throw{code:'too-big'};return ref.set({id:'file|'+id,j:j,t:now()})}):Promise.reject({code:'off'})},
+    get:function(){return on?ref.get().then(function(d){var r=d.exists&&d.data();return r&&r.j?dec(JSON.parse(r.j)):null}):Promise.reject({code:'off'})},
+    remove:function(){return on?ref.delete():Promise.reject({code:'off'})}}}
+window.CloudSync={open:openDlg,syncNow:function(){send()},get user(){return user},get off(){return !!off},resetDevice:resetDevice,file:file,merge3:merge3,
+  onReady:function(f){readyFns.push(f);if(ready)f()}};
 var startUi=function(){if(C.uiDelay)setTimeout(ui,C.uiDelay);else ui()};
 /* The sync library is ~500 KB: let the page paint and the first scan start before fetching it. */
 function bootLater(){var go=function(){(window.requestIdleCallback||function(f){setTimeout(f,1500)})(boot,{timeout:5000})};if(document.readyState==='complete')setTimeout(go,1200);else window.addEventListener('load',function(){setTimeout(go,1200)})}

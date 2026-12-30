@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
-<script>window.CLOUD_SYNC={"app":"radius","prefixes":["radius:saved","radius:done","radius:pref:","radius:trips","radius:skipped"],"mount":{"before":".top-row [data-act=settings]","cls":"icon-btn"}}</script><script src="cloud-sync.js" defer></script>
+<script>window.CLOUD_SYNC={"app":"radius","prefixes":["radius:saved","radius:done","radius:pref:","radius:trips","radius:skipped","radius:journal","radius:mine"],"merge":["radius:saved","radius:done","radius:trips","radius:skipped","radius:journal","radius:mine","radius:pref:reported"],"mount":{"before":".top-row [data-act=settings]","cls":"icon-btn"}}</script><script src="cloud-sync.js" defer></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#14171a" media="(prefers-color-scheme: dark)">
@@ -60,6 +60,11 @@
 <link rel="modulepreload" href="js/ideasui.js">
 <link rel="modulepreload" href="js/journal.js">
 <link rel="modulepreload" href="js/journalui.js">
+<link rel="modulepreload" href="js/find.js">
+<link rel="modulepreload" href="js/findui.js">
+<link rel="modulepreload" href="js/mine.js">
+<link rel="modulepreload" href="js/photosync.js">
+<link rel="modulepreload" href="js/engine/kinds.js">
 <link rel="modulepreload" href="js/engine/geo.js">
 <link rel="modulepreload" href="js/engine/config.js">
 <link rel="modulepreload" href="js/engine/merge.js">
@@ -79,6 +84,7 @@
         <span class="where-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="none" stroke="var(--moss)" stroke-width="1.2" stroke-dasharray="1.5 3"/><circle cx="12" cy="12" r="5.5" fill="none" stroke="var(--amber)" stroke-width="1.8"/><circle cx="12" cy="12" r="2" fill="var(--amber)"/></svg></span>
         <span class="where-text"><span class="where-label" id="whereLabel">Finding you</span><span class="where-sub" id="whereSub">Change where you start from</span></span>
       </button>
+      <button class="icon-btn" data-act="find" aria-label="Find a place by name" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></button>
       <button class="icon-btn" data-act="settings" aria-label="Display settings" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
     </div>
     <div class="status" id="status" hidden><span class="meter" aria-hidden="true"><i id="meter"></i></span><span id="statusText"></span></div>

@@ -23,7 +23,7 @@ export function toggleDone(id, place) {
 /** The day someone went to a place (a yyyy-mm-dd string), kept with the Been entry. */
 export function setDoneDate(id, on) {
   const d = done(); if (!d[id]) return;
-  d[id].on = on || undefined; set('done', d);
+  d[id].on = on || undefined; d[id].ed = Date.now(); set('done', d);
 }
 export const getNote = id => getPref('note:' + id) || '';
 export const setNote = (id, text) => setPref('note:' + id, text.trim() ? text.slice(0, 2000) : null);
@@ -33,10 +33,23 @@ export const reported = () => getPref('reported') || {};
 export function report(id, reason, place) { const r = reported(); r[id] = { reason, at: Date.now(), name: place?.name || '', place }; setPref('reported', r); }
 export function unreport(id) { const r = reported(); delete r[id]; setPref('reported', r); }
 
-/** The been-there journal: a short line, stars and a mood per place (small, kept with the rest); photos go in IndexedDB. */
+/** The been-there journal: a short line, stars and a mood per place (small, synced like the rest); photos go in IndexedDB and travel through photosync.js. */
 export const journal = () => get('journal', {});
-export function setJournal(id, entry) { const j = journal(); if (entry) j[id] = entry; else delete j[id]; set('journal', j); }
+export function setJournal(id, entry) { const j = journal(); if (entry) j[id] = { ...entry, ed: Date.now() }; else delete j[id]; set('journal', j); }
 export const ratings = () => { const o = {}; for (const [id, e] of Object.entries(journal())) if (e.rating) o[id] = e.rating; return o; };
+/** Places the person added themselves: { id: { place, at, ed, pv } } (pv = version of its photo, if it has one). */
+export const mine = () => get('mine', {});
+export function putMine(place, extra = {}) { const m = mine(), old = m[place.id]; m[place.id] = { ...old, ...extra, place, at: old?.at || Date.now(), ed: Date.now() }; set('mine', m); return m[place.id]; }
+export function deleteMine(id) { const m = mine(); delete m[id]; set('mine', m); }
+/** After an edit: the copies kept in Saved and Been follow. A trip keeps the distances noted on the day. */
+export function updateCopies(id, place) {
+  const s = saved(); if (s[id]) { s[id] = { ...s[id], place, ed: Date.now() }; set('saved', s); }
+  const d = done(); if (d[id]) { const { crowKm, driveMins, dir, bearing } = d[id].place || {}; d[id] = { ...d[id], place: { ...place, ...(crowKm != null ? { crowKm, driveMins, dir, bearing } : {}) }, ed: Date.now() }; set('done', d); }
+}
+/** Device-only bookkeeping (never synced): which photo versions are on this phone, and which still have to go up. */
+export const getLocal = (k, d) => get('local:' + k, d);
+export const setLocal = (k, v) => set('local:' + k, v);
+
 /** "Forget my taste" sets this time; anything before it stops counting. */
 export const tasteSince = () => getPref('tasteSince') || 0;
 export const forgetTaste = () => setPref('tasteSince', Date.now());

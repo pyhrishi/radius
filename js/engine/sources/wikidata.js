@@ -1,6 +1,8 @@
 // Wikidata SPARQL: notable places within the search radius, with sitelink counts as a fame signal.
 // A place with a Wikipedia article in 20 languages is famous; one with a single local-language article is a gem.
 
+import { categoryOf } from '../kinds.js';
+
 const URL = 'https://query.wikidata.org/sparql';
 
 // instance-of classes worth a day out (checked directly, not via subclass paths, to keep the query fast)
@@ -92,7 +94,7 @@ export function toCandidates(json) {
  * id and nothing else, so without this the Taj Mahal looks like an unknown spot on a map. Asked in groups; a group that fails is left out.
  */
 export function sparqlIds(ids) {
-  return `SELECT ?item ?itemLabel ?itemDescription ?lat ?lng ?links ?cls ?image ?title WHERE {
+  return `SELECT ?item ?itemLabel ?itemDescription ?lat ?lng ?links ?cls ?clsLabel ?image ?title WHERE {
   VALUES ?item { ${ids.map(q => 'wd:' + q).join(' ')} }
   ?item wikibase:sitelinks ?links . ?item wdt:P31 ?cls .
   OPTIONAL { ?item wdt:P625 ?loc . BIND(geof:latitude(?loc) AS ?lat) BIND(geof:longitude(?loc) AS ?lng) }
@@ -113,7 +115,10 @@ export async function lookupIds(places, opt = {}) {
       const json = await res.json();
       // an item without a position of its own takes the one OpenStreetMap gave it
       for (const b of json.results?.bindings || []) { const p = by.get(b.item.value.split('/').pop()); if (!b.lat && p) { b.lat = { value: String(p.lat) }; b.lng = { value: String(p.lng) }; } }
-      const got = toCandidates(json); out.push(...got); opt.onGroup?.(got);
+      const names = new Map();
+      for (const b of json.results?.bindings || []) { const q = b.item.value.split('/').pop(); (names.get(q) || names.set(q, []).get(q)).push(b.clsLabel?.value || ''); }
+      const got = toCandidates(json).map(c => { const cat = categoryOf(names.get(c.srcId) || []); return cat ? { ...c, types: [`cat:${cat}`, ...c.types] } : c; });
+      out.push(...got); opt.onGroup?.(got);
     } catch (e) { opt.onError?.(String(e?.message || e)); }
   }
   return out;

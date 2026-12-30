@@ -29,7 +29,12 @@ import { daylightLeft, goldenHour, clock as sunClock } from './sun.js';
 import { refineDriveTimes } from './roads.js';
 import { qualityScore, seasonNotes, crowdLevel, moodsOf, MOODS, todayPicks } from './quality.js';
 import { yearSummary } from './extras.js';
-import { cleanEntry, goalsFor, milestone, yearRecap, downscale, tripDate } from './journal.js';
+import { cleanEntry, goalsFor, milestone, yearRecap, yearsOf, yearToShow, downscale, tripDate } from './journal.js';
+import { savePhoto, loadPhoto, removePhoto, adoptOldPhotos, flush as flushPhotos, ownKey } from './photosync.js';
+import { findPlaces, fromWorld } from './find.js';
+import { cleanPlace, withMine, gpsFromJpeg, guessKind, isMine } from './mine.js';
+import { findSheet, findIdle, findResults, addSheet } from './findui.js';
+import { lookupIds } from './engine/sources/wikidata.js';
 import { journalBlock, goalsSection, memoriesSection, tasteCard, yearSheet, recapBlob } from './journalui.js';
 import { parsePasted, fuzzyMatches, clusterPoints, groupByBand, fmtDistance, haptic } from './extras.js';
 import { cuteIcon, cuteWeather } from './icons.js';
@@ -47,7 +52,7 @@ const nowMonth = new Date().getMonth();
 
 const catIcon = (c, size = 20) => cuteIcon(c, size);
 const wxIcon = code => cuteWeather(wmo(code).icon);
-const photo = (p, w = 500) => (p.image ? p.image.replace(/^http:/, 'https:') + `?width=${w}` : cachedPhoto(p.id) || null);
+const photo = (p, w = 500) => p.mine ? photoUrls.get(ownKey(p.id)) || null : (p.image ? p.image.replace(/^http:/, 'https:') + `?width=${w}` : cachedPhoto(p.id) || null);
 
 /** Contour artwork for places without a photo: wobbly rings seeded by the place, in its category colour. */
 const artMemo = new Map();
@@ -82,8 +87,8 @@ S.day = S.days[0].date;
 let toastTimer;
 // The app itself does not zoom (it is laid out for the phone); only the map does. Text size is in Settings.
 if (location.search.includes('r=')) history.replaceState(null, '', location.pathname);
-for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, e => { if (!e.target.closest?.('#map')) e.preventDefault(); }, { passive: false });
-document.addEventListener('touchmove', e => { if (e.touches.length > 1 && !e.target.closest?.('#map')) e.preventDefault(); }, { passive: false });
+for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, e => { if (!e.target.closest?.('#map, .addmap')) e.preventDefault(); }, { passive: false });
+document.addEventListener('touchmove', e => { if (e.touches.length > 1 && !e.target.closest?.('#map, .addmap')) e.preventDefault(); }, { passive: false });
 
 function announce(msg, toast = true) {
   $('#live').textContent = msg;
@@ -140,6 +145,9 @@ function renderWhere() {
   $('#whereSub').textContent = (S.scanLine && ['discover', 'map'].includes(S.view) ? S.scanLine : '') || S.sub || 'Within 300 km · tap to change';
 }
 
+/** The scan as the person should see it: their own places added, the ones they hid left out. */
+const around = ps => withMine(ps, store.mine(), S.origin).filter(notSkipped);
+
 /** You moved inside the area already scanned: every distance and time is measured again from your real position. */
 const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 function moveOrigin(o) {
@@ -147,6 +155,7 @@ function moveOrigin(o) {
   const re = p => { const km = Math.round(haversineKm(o, p) * 10) / 10; p.crowKm = km; p.driveMins = estimateMins(km); p.road = false; p.bearing = Math.round(bearingDeg(o, p)); p.dir = COMPASS[Math.round(p.bearing / 45) % 8]; };
   S.places.forEach(re); S.all?.forEach?.(re);
   S.places.sort((x, y) => x.crowKm - y.crowKm);
+  S.places = around(S.places);
   const roads = roadCache(); for (const p of S.places) if (roads[p.id]) { p.driveMins = roads[p.id]; p.road = true; }
   store.setPref('last', { origin: o, label: S.label, mode: 'gps' });
   decorate(); renderAll(); idle(() => refineRoads());
@@ -180,6 +189,7 @@ function applyArea(a) {
     const crowKm = Math.round(haversineKm(S.origin, p) * 10) / 10;
     return { ...p, crowKm, driveMins: estimateMins(crowKm), bearing: Math.round(bearingDeg(S.origin, p)) };
   }).filter(notSkipped).sort((x, y) => x.crowKm - y.crowKm);
+  S.places = around(S.places);
   S.city = a.city; S.scannedAt = a.savedAt; scanAge = a.savedAt;
   const roads = roadCache();
   for (const p of S.places) if (roads[p.id]) { p.driveMins = roads[p.id]; p.road = true; }
@@ -234,7 +244,7 @@ async function build(o) {
       signal,
       onUpdate: st => {
         if (signal.aborted) return;
-        S.all = st.places; S.places = st.places.filter(notSkipped); S.city = st.city; lastErrors = st.errors || []; gaps = st.gaps || 0;
+        S.all = st.places; S.places = around(st.places); S.city = st.city; lastErrors = st.errors || []; gaps = st.gaps || 0;
         S.steps.tiles = st.steps.tiles ? 'done' : st.steps.wikidata ? 'skip' : 'active'; S.steps.wd = st.steps.wikidata ? 'done' : 'active';
         S.steps.osm = st.phase === 'done' ? 'done' : 'active'; S.steps.osmDone = st.steps.osmDone; S.steps.osmTotal = st.steps.osmTotal;
         decorate();
@@ -252,8 +262,8 @@ async function build(o) {
   } catch (e) { console.error(e); }
   if (signal.aborted) return;
   S.building = false; S.gaps = gaps; setStatus(0, null); try { S.wake?.release(); } catch {} S.wake = null;
-  if (!S.places.length) {
-    S.scanError = lastErrors.length ? 'The map services did not answer. This usually means a weak connection or that the free service is busy.' : 'No places came back for this area.';
+  if (!S.all?.length) {   // your own places alone do not make a scan
+    S.places = []; S.scanError = lastErrors.length ? 'The map services did not answer. This usually means a weak connection or that the free service is busy.' : 'No places came back for this area.';
     store.deleteArea(S.key); renderAll(); return;
   }
   saveArea(true);
@@ -266,7 +276,7 @@ async function build(o) {
 
 const slim = ps => ps.map(p => ({
   id: p.id, name: p.name, aliases: p.aliases, lat: p.lat, lng: p.lng, dir: p.dir, bearing: p.bearing, crowKm: p.crowKm, driveMins: p.driveMins,
-  primary: p.primary, cats: p.cats, types: (p.types || []).slice(0, 6), fame: p.fame, gemLabel: p.gemLabel, trust: p.trust, trustWhy: p.trustWhy, sitelinks: p.sitelinks,
+  primary: p.primary, cats: p.cats, types: (p.types || []).slice(0, 6), mine: p.mine, fame: p.fame, gemLabel: p.gemLabel, trust: p.trust, trustWhy: p.trustWhy, sitelinks: p.sitelinks,
   wikidata: p.wikidata, enwiki: p.enwiki, far: p.far, cc: p.cc, landmark: p.landmark, image: p.image, desc: p.desc, ele: p.ele, fee: p.fee, openingHours: p.openingHours, osmUrl: p.osmUrl, sources: p.sources,
 }));
 
@@ -334,7 +344,7 @@ function filtered() {
 }
 
 // Bump when the area builder finds new kinds of places, so cached areas are scanned again.
-const AREA_V = 3;
+const AREA_V = 4;
 const myTaste = () => taste(store.saved(), store.done(), store.skipped(), store.ratings(), store.tasteSince());
 const strictGems = () => !!store.getPref('strictGems');
 const hiddenKinds = () => new Set(store.getPref('hiddenCats') || []);
@@ -746,7 +756,7 @@ function observePhotos(root) {
 
 /** Photo with a shimmer until it loads; the contour art underneath shows if it fails. */
 function media(p, url, size) {
-  const ask = !url && cachedPhoto(p.id) === null && p.id;
+  const ask = !url && !p.mine && cachedPhoto(p.id) === null && p.id;
   return `<div class="media${url ? '' : ' loaded'}"${p.primary ? ` style="--tint:var(--c-${esc(p.primary)})"` : ''}${ask ? ` data-pid="${esc(p.id)}"` : ''}>${contourArt(p, size)}${url ? `<img src="${esc(url)}" alt="" loading="lazy" decoding="async" onload="this.parentNode.classList.add('loaded')" onerror="this.parentNode.classList.add('loaded');this.remove()">` : ''}</div>`;
 }
 const skelRows = n => `<ul class="list" aria-hidden="true">${Array.from({ length: n }, () => '<li class="row skel-row"><span class="skel skel-thumb"></span><span><span class="skel skel-line w80"></span><span class="skel skel-line w50"></span></span><span></span></li>').join('')}</ul>`;
@@ -842,6 +852,7 @@ function renderSaved() {
     v.innerHTML = `${yoursSeg('saved')}<h1 class="title">Saved</h1>
       <div class="empty-hero">${drawnContours()}<div><h2>Keep the places you like</h2>
         <p>Tap the bookmark on any place. Radius then tells you which one to do next, and which saved places fit into one day out.</p></div></div>
+      <button class="btn quiet" data-addplace="">Add your own place</button>
       ${starters.length ? `<h2 class="sec">Good ones to start with</h2><div class="picks feat">${starters.map(p => pickHtml(p, reasonFor(p, t))).join('')}</div>` : ''}`;
     observePhotos(v); return;
   }
@@ -856,7 +867,7 @@ function renderSaved() {
   const ready = live.filter(p => p !== next && p.verdict?.ok && (p.inSeason || !p.fits)).slice(0, 4);
   v.innerHTML = `${yoursSeg('saved')}<h1 class="title">Saved</h1>
     ${alertsCard(alertsNow(), ixEnv(), 3)}
-    <p class="lede">${all.length} ${all.length === 1 ? 'place' : 'places'}${near.length && far.length ? `, ${near.length} within 300 km of here` : ''}${trips.length ? `, ${trips.length} planned ${trips.length === 1 ? 'trip' : 'trips'}` : ''}.</p>
+    <p class="lede">${all.length} ${all.length === 1 ? 'place' : 'places'}${near.length && far.length ? `, ${near.length} within 300 km of here` : ''}${trips.length ? `, ${trips.length} planned ${trips.length === 1 ? 'trip' : 'trips'}` : ''}. <button class="see" data-addplace="">Add your own place</button></p>
     ${trips.length ? `<section aria-labelledby="trips-h"><h2 class="sec" id="trips-h">Your trips</h2>
       ${trips.map(t => `<div class="combo">
         <div class="combo-icons" aria-hidden="true">${t.stops.slice(0, 3).map(s => cuteIcon(s.place?.primary || 'hills', 22, true)).join('')}</div>
@@ -903,13 +914,23 @@ const photoUrls = new Map();
 async function fillPhotos(root = document) {
   for (const img of root.querySelectorAll('img[data-jph]')) {
     const id = img.dataset.jph; let u = photoUrls.get(id);
-    if (!u) { const b = await store.getPhoto(id); if (!b) { img.remove(); continue; } u = URL.createObjectURL(b); photoUrls.set(id, u); }
+    if (!u) { const b = await loadPhoto(id); if (!b) { img.remove(); continue; } u = URL.createObjectURL(b); photoUrls.set(id, u); }
     img.src = u;
   }
 }
+const signedIn = () => !!window.CloudSync?.user && !window.CloudSync.off;
+/** Pictures of places you added, ready before they are drawn. */
+async function loadOwnPhotos() {
+  let n = 0;
+  for (const [id, m] of Object.entries(store.mine())) {
+    const k = ownKey(id); if (!m.pv || photoUrls.has(k)) continue;
+    const b = await loadPhoto(k); if (b) { photoUrls.set(k, URL.createObjectURL(b)); n++; }
+  }
+  if (n) { S.imgv = (S.imgv || 0) + 1; renderAll(); }
+}
 function paintJournal(id) {
   const w = document.querySelector('#pl-jrw'); if (!w) return;
-  w.innerHTML = store.done()[id] ? journalBlock(id, store.journal()[id], { esc }) : '';
+  w.innerHTML = store.done()[id] ? journalBlock(id, store.journal()[id], { esc, synced: signedIn() }) : '';
   fillPhotos(w);
 }
 function saveJournal(id, patch) {
@@ -919,16 +940,17 @@ function saveJournal(id, patch) {
   return next;
 }
 const whenOf = d => tripDate(d).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
-function openYear() {
-  const r = yearRecap(store.done(), store.journal());
+function openYear(year) {
+  const years = yearsOf(store.done()), y = years.includes(+year) ? +year : yearToShow(years), r = y && yearRecap(store.done(), store.journal(), y);
   if (!r) return;
-  openSheet(yearSheet(r, { esc, catName: id => CAT_NAME[id] || id }), 'yr-title');
+  S.yearShown = y;
+  openSheet(yearSheet(r, { esc, catName: id => CAT_NAME[id] || id, years }), 'yr-title');
   fillPhotos($('#sheet'));
 }
 async function shareYear() {
-  const r = yearRecap(store.done(), store.journal()); if (!r) return;
+  const r = yearRecap(store.done(), store.journal(), S.yearShown || undefined); if (!r) return;
   const imgs = [];
-  for (const id of r.photoIds.slice(0, 9)) { const b = await store.getPhoto(id); if (b) try { imgs.push(await createImageBitmap(b)); } catch {} }
+  for (const id of r.photoIds.slice(0, 9)) { const b = await loadPhoto(id); if (b) try { imgs.push(await createImageBitmap(b)); } catch {} }
   const blob = await recapBlob(r, imgs, id => CAT_NAME[id] || id);
   const file = new File([blob], `my-${r.year}-radius.png`, { type: 'image/png' });
   if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], title: `My ${r.year} with Radius` }); return; } catch (e) { if (e.name === 'AbortError') return; } }
@@ -940,17 +962,26 @@ async function shareYear() {
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 /** The year so far in one card you can share as text. Built on the phone from the places you marked as been. */
 function yearCardHtml(trips) {
-  const y = yearSummary(trips); if (!y) return '';
+  const now = new Date().getFullYear(), y = yearSummary(trips, yearToShow(yearsOf(store.done()))); if (!y) return '';
   const line = `${y.count} ${y.count === 1 ? 'trip' : 'trips'} in ${y.year}, ${y.kinds} kinds of place, about ${y.km.toLocaleString('en-IN')} km travelled. Farthest: ${y.farthest.name}.`;
-  return `<section class="yearcard" aria-label="Your ${y.year}"><p class="eyebrow">Your ${y.year} so far</p>
+  return `<section class="yearcard" aria-label="Your ${y.year}"><p class="eyebrow">Your ${y.year}${y.year === now ? ' so far' : ''}</p>
     <div class="yc-big"><b>${y.count}</b><span>${y.count === 1 ? 'trip' : 'trips'}</span></div>
     <p>Mostly ${esc((CAT_NAME[y.kind] || y.kind).toLowerCase())} (${y.kindN}). Busiest month: ${MONTHS[y.month]}. Farthest: <b>${esc(y.farthest.name)}</b>, ${Math.round(y.farthest.crowKm)} km away. About ${y.km.toLocaleString('en-IN')} km there and back in all.</p>
-    <div class="btnrow"><button class="btn quiet" data-yearopen>Year in review</button><button class="btn quiet" data-yearshare="${esc(line)}">Share as text</button></div></section>`;
+    <div class="btnrow"><button class="btn quiet" data-yearopen="${y.year}">Year in review</button><button class="btn quiet" data-yearshare="${esc(line)}">Share as text</button></div></section>`;
 }
 
+/**
+ * A trip as it happened: the distance, drive and direction noted when it was marked, and the day it was made. Moving house or looking
+ * at another city must not turn a 45 km outing into a 700 km one. `now` is the same place seen from where you are today.
+ */
+function visitOf(d) {
+  const now = liven(d.place), p = d.place || {}, then = {};
+  for (const k of ['crowKm', 'driveMins', 'dir', 'bearing']) if (p[k] != null && Number.isFinite(p.crowKm)) then[k] = p[k];
+  return { ...now, ...then, at: tripDate(d).getTime(), now };
+}
 function renderBeen() {
   const v = $('#view-been'), saved = store.saved(), done = store.done(), t = myTaste();
-  const trips = Object.values(done).sort((a, b) => b.at - a.at).map(d => ({ ...liven(d.place), at: d.at }));
+  const trips = Object.values(done).map(visitOf).sort((a, b) => b.at - a.at);
   const bs = badges(trips);
   const badgeGrid = `<div class="badges">${bs.map(b => `<div class="badge${b.earned ? ' on' : ''}">
     ${cuteIcon(b.cat, 30, true)}<b>${esc(b.name)}</b><span>${b.earned ? 'Earned' : `${b.have} of ${b.goal}`}</span>
@@ -991,7 +1022,7 @@ function renderBeen() {
           <div class="name" aria-hidden="true">${esc(p.name)}</div><div class="info" aria-hidden="true"><span>You went in ${MON[new Date(p.at).getMonth()]}; best ${esc(monthRange(p.best))}</span></div></div></li>`).join('')}</ul></section>` : '';
     })()}
     ${(() => {
-      const went = new Set(trips.map(p => p.dir)), dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'].filter(d => !went.has(d));
+      const went = new Set(trips.filter(p => p.now.crowKm <= 300).map(p => p.now.dir)), dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'].filter(d => !went.has(d));
       const picks = dirs.map(d => ({ d, p: forYou(S.places.filter(p => p.dir === d && p.crowKm >= 30), t, done, saved, nowMonth, 1)[0] })).filter(x => x.p).slice(0, 4);
       return picks.length && trips.length >= 2 ? `<section><h2 class="sec">Directions you have not tried</h2><p class="sec-note">No trips ${picks.map(x => esc(DIRWORD[x.d])).join(', ')} of here yet.</p>
         <div class="picks">${picks.map(x => pickHtml(x.p, `Head ${DIRWORD[x.d]}`)).join('')}</div></section>` : '';
@@ -1004,10 +1035,10 @@ function renderBeen() {
 
     <section><h2 class="sec">Badges</h2><p class="sec-note">${bs.filter(b => b.earned).length} of ${bs.length} earned</p>${badgeGrid}</section>
 
-    <section class="radius-card"><h2 class="sec">Your rings</h2><p class="sec-note">Every place you have been, by direction and distance from here.</p>
+    <section class="radius-card"><h2 class="sec">Your rings</h2><p class="sec-note">Every place you have been, by direction and distance from where you set out.</p>
       <div class="dial">${dialSvg({ places: trips, band: null, cityName: esc(S.city?.name || ''), doneIds: done, animate: false })}</div></section>
 
-    ${Object.entries(byMonth).map(([m, ps]) => `<section><h2 class="sec">${esc(m)}</h2><ul class="list">${ps.map(p => rowHtml(p, saved, done)).join('')}</ul></section>`).join('')}`;
+    ${Object.entries(byMonth).map(([m, ps]) => `<section><h2 class="sec">${esc(m)}</h2><ul class="list">${ps.map(p => rowHtml(p.now, saved, done)).join('')}</ul></section>`).join('')}`;
   observePhotos(v); fillPhotos(v);
 }
 
@@ -1131,15 +1162,15 @@ function renderMap() {
   const tr = S.band === 'all' ? null : BANDS.find(x => x.id === S.band);
   const recenter = `<span class="map-ctrls"><span class="map-zoom"><button class="map-recenter" data-act="zoomin" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button><button class="map-recenter" data-act="zoomout" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button></span><button class="map-recenter" data-act="recenter" aria-label="Fit the whole ring on screen"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button></span>`;
   const what = S.mapView ? 'in the part of the map you chose' : S.mapLayer === 'saved' ? 'you saved' : S.mapLayer === 'been' ? 'you have been to' : S.mapSpot ? 'within 20 km of the spot you tapped' : tr ? esc(tr.label.replace('Under', 'under')) : 'within 300 km';
-  const clear = S.mapSpot || S.mapView ? '<button class="see" data-act="clearspot">Clear</button>' : '';
-  cards.innerHTML = shown.length ? `<div class="map-head"><p aria-live="polite"><b>${ranked.length.toLocaleString('en-IN')} ${ranked.length === 1 ? 'place' : 'places'}</b> ${what}${S.building ? ' · scanning' : ''}${S.gaps && !S.building ? ' · <button class="see" data-act="rescan">Scan again</button>' : ''} ${clear}</p>${recenter}</div>
+  const clear = S.mapSpot || S.mapView ? `<span class="map-acts">${S.mapSpot ? '<button class="chip small" data-addspot>Add a place here</button>' : ''}<button class="chip small" data-act="clearspot">Clear</button></span>` : '';
+  cards.innerHTML = shown.length ? `<div class="map-head"><p aria-live="polite"><b>${ranked.length.toLocaleString('en-IN')} ${ranked.length === 1 ? 'place' : 'places'}</b> ${what}${S.building ? ' · scanning' : ''}${S.gaps && !S.building ? ' · <button class="see" data-act="rescan">Scan again</button>' : ''}</p>${clear}${recenter}</div>
     <div class="mcards" id="mcards">${shown.map(p => `<div class="mcard${p.id === S.mapSel ? ' sel' : ''}" data-id="${esc(p.id)}">
       <button class="mcard-open" data-open="${esc(p.id)}"><span class="mthumb">${media(p, photo(p, 200), 120)}</span>
         <span class="mbody"><b>${esc(p.name)}</b><span>${fmtMins(p.driveMins)} ${esc(p.dir)} · ${esc(CAT_NAME[p.primary])}</span>
         ${(() => { const w = reasonFor(p, t); return w ? `<small>${esc(w)}</small>` : ''; })()}</span></button>
       <button class="mcard-pin" data-mapsel="${esc(p.id)}" aria-label="Show ${esc(p.name)} on the map">${catIcon(p.primary, 22)}</button>
     </div>`).join('')}</div>`
-    : `<div class="map-head"><p>${S.mapSpot ? 'Nothing within 20 km of that spot.' : 'Nothing here with these filters. Try Anything or All kinds.'} ${clear}</p>${recenter}</div>`;
+    : `<div class="map-head"><p>${S.mapSpot ? 'Nothing within 20 km of that spot.' : 'Nothing here with these filters. Try Anything or All kinds.'}</p>${clear}${recenter}</div>`;
 
   }
   mapChrome(S.mapMode === 'trips' ? tripFilters() : fp);
@@ -1267,6 +1298,7 @@ function openSheet(html, labelId, edge = 'bottom') {
 function closeSheet() {
   if (document.body.classList.contains('picking')) { document.body.classList.remove('picking'); setTimeout(() => { if (!S.origin && !S.places.length) document.body.classList.add('onboarding-active'); }, 600); }
   if (S.pmap) { try { S.pmap.remove(); } catch {} S.pmap = null; S.pdot = null; }
+  dropAddMap();
   if ($('#sheet').hidden) return;
   $('#sheet').hidden = true; $('#sheetBack').hidden = true;
   $('#app').inert = false;
@@ -1296,6 +1328,7 @@ addEventListener('popstate', () => {
 function closeSheetNow() {
   if (document.body.classList.contains('picking')) { document.body.classList.remove('picking'); setTimeout(() => { if (!S.origin && !S.places.length) document.body.classList.add('onboarding-active'); }, 600); }
   if (S.pmap) { try { S.pmap.remove(); } catch {} S.pmap = null; S.pdot = null; }
+  dropAddMap();
   $('#sheet').hidden = true; $('#sheetBack').hidden = true; $('#app').inert = false;
   if (S.lastFocus && document.contains(S.lastFocus)) S.lastFocus.focus({ preventScroll: true });
 }
@@ -1318,7 +1351,7 @@ function closeSheetNow() {
 function findPlace(id) {
   const live = S.places.find(p => p.id === id) || S.extra.get(id);
   if (live) return live;
-  const p = store.saved()[id]?.place || store.done()[id]?.place;
+  const p = store.mine()[id]?.place || store.saved()[id]?.place || store.done()[id]?.place;
   if (!p) return null;
   const q = liven(p); const s = seasonFit(q, S.climate);
   return { ...q, fits: s?.fit, best: s?.best || [], isFall: s?.isFall, inSeason: !!s && s.fit[nowMonth] >= .8 };
@@ -1377,7 +1410,7 @@ function goodToKnowHtml(p) {
   return `<div class="block"><h3>Good to know</h3><ul class="gk-list">${rows.join('')}</ul>
     <details class="quality"><summary><span class="q-meter q-${q.level}" aria-hidden="true"><i style="width:${q.score}%"></i></span><span>How sure are we? <b>${q.score}/100</b></span></summary>
       <ul class="q-why">${q.why.map(([n, t]) => `<li><b>${n > 0 ? '+' : ''}${n}</b> ${esc(t)}</li>`).join('')}</ul>
-      <p class="small muted">${scanned ? `Details checked on ${scanned} from ${esc((p.sources || []).map(x => ({ osm: 'OpenStreetMap', wikidata: 'Wikidata', google: 'Google Places' }[x] || x)).join(' and '))}.` : ''} Nobody checks the world by hand: a high score means several sources agree.</p></details></div>`;
+      <p class="small muted">${scanned ? `Details checked on ${scanned} from ${esc((p.sources || []).map(x => ({ osm: 'OpenStreetMap', wikidata: 'Wikidata', google: 'Google Places', user: 'you' }[x] || x)).join(' and '))}.` : ''} Nobody checks the world by hand: a high score means several sources agree.</p></details></div>`;
 }
 
 const REPORT_REASONS = [['gone', 'Closed or no longer there'], ['wrong', 'In the wrong place on the map'], ['not-a-place', 'Not somewhere to visit'], ['duplicate', 'Listed twice'], ['other', 'Something else']];
@@ -1436,7 +1469,7 @@ async function openPlace(id) {
   openSheet(`
     <div class="hero${ph ? '' : ' noimg'}">
       ${media(p, ph, 600)}
-      ${p.image ? `<a class="credit" href="https://commons.wikimedia.org/wiki/File:${esc(decodeURIComponent(p.image.split('/').pop()))}" target="_blank" rel="noopener">Photo: Wikimedia Commons</a>` : ph ? '<span class="credit">Photo: Wikimedia Commons</span>' : ''}
+      ${p.image ? `<a class="credit" href="https://commons.wikimedia.org/wiki/File:${esc(decodeURIComponent(p.image.split('/').pop()))}" target="_blank" rel="noopener">Photo: Wikimedia Commons</a>` : ph && !p.mine ? '<span class="credit">Photo: Wikimedia Commons</span>' : ''}
       <div class="shade"></div>
       <div class="hact" role="group" aria-label="Save or share">
         <button data-save="${esc(p.id)}" aria-pressed="${saved}" aria-label="Save"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12v17l-6-4-6 4z"/></svg><span class="sr lbl">${saved ? 'Saved' : 'Save'}</span></button>
@@ -1521,8 +1554,8 @@ async function openPlace(id) {
           <li id="pl-datewrap" ${done ? '' : 'hidden'}><label class="datewrap"><span>When did you go?</span><input type="date" id="pl-date" data-doneid="${esc(p.id)}" value="${esc(store.done()[p.id]?.on || '')}" max="${new Date().toISOString().slice(0, 10)}"></label></li>
           ${S.origin && !p.far ? `<li><button data-from="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V5M5 7h12l-3 4 3 4H5"/></svg><span class="lbl">Trips from here</span></button></li>` : ''}
           <li><button data-cal="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span class="lbl">Add to calendar</span></button></li>
-          <li><button data-skip="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></svg><span class="lbl">Not for me</span></button></li>
-          <li><button data-reportopen="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 5h13l-3 4 3 4H5"/></svg><span class="lbl">Report a problem</span></button></li>
+          ${p.mine ? `<li><button data-editplace="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19z"/></svg><span class="lbl">Edit this place</span></button></li>` : `<li><button data-skip="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></svg><span class="lbl">Not for me</span></button></li>
+          <li><button data-reportopen="${esc(p.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 5h13l-3 4 3 4H5"/></svg><span class="lbl">Report a problem</span></button></li>`}
         </ul>
       </div>
       </section>
@@ -1534,7 +1567,7 @@ async function openPlace(id) {
   { const sh = $('#sheet'); sh.classList.add('enter'); clearTimeout(sh._en); sh._en = setTimeout(() => sh.classList.remove('enter'), 1600); }
   requestAnimationFrame(() => paintIntel(p, true));
   hourlyAt(p).then(h => { fillPlaceWeather(p, h); paintIntel(p, false); loadRoute(p); });
-  loadGallery(p);
+  if (!p.mine) loadGallery(p);
   const foodFallback = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('restaurants near ' + p.name + ' ' + p.lat + ',' + p.lng)}`;
   foodNear(p).then(f => {
     const el = document.querySelector('#sheet #pl-food'); if (!el) return;
@@ -2298,6 +2331,144 @@ async function share(title, text, url) {
   } catch (e) { if (e?.name !== 'AbortError') announce('Sharing is not available here'); }
 }
 
+// ---------- find a place by name ----------
+let findTimer;
+const findEnv = () => ({ esc, icon: catIcon, CAT_NAME, DIRWORD, dist: km => fmtDistance(Math.round(km), S.unit) });
+function openFind(text = '') {
+  S.find = { text: '', world: null };
+  openSheet(findSheet(findEnv(), { count: S.places.length, where: S.placeName || S.label.replace(/^(Near|Around) /, '') }), 'find-title', 'top');
+  const q = $('#fq'); q.value = text; q.focus(); if (text) findNow(text);
+}
+/** Everything that can be found without asking anyone: the scan, your lists, and places you added anywhere. */
+function findPool() {
+  const saved = store.saved(), done = store.done(), mine = store.mine(), seen = new Set(S.places.map(p => p.id)), more = [];
+  for (const p of [...Object.values(mine), ...Object.values(saved), ...Object.values(done)].map(x => x.place)) if (p && !seen.has(p.id)) { seen.add(p.id); more.push(liven(p)); }
+  return { all: more.length ? [...S.places, ...more] : S.places, tag: p => mine[p.id] ? 'Yours' : done[p.id] ? 'Been' : saved[p.id] ? 'Saved' : '' };
+}
+function findNow(text) {
+  const out = $('#find-out'); if (!out) return;
+  if (text.trim() !== S.find.text) S.find.world = null;
+  S.find.text = text.trim();
+  if (S.find.text.length < 2) { out.innerHTML = findIdle(); return; }
+  const pool = findPool(), hits = findPlaces(S.find.text, pool.all).map(p => ({ ...p, tag: pool.tag(p) }));
+  S.find.hits = hits; out.innerHTML = findResults(S.find.text, hits, S.find.world, findEnv());
+}
+/** Look the name up everywhere. Runs only when asked for, one request at a time. */
+async function findWorld() {
+  const text = S.find?.text; if (!text) return;
+  const paint = w => { if (S.find?.text !== text) return; S.find.world = w; const o = $('#find-out'); if (o) o.innerHTML = findResults(text, S.find.hits || [], w, findEnv()); };
+  paint('loading');
+  try {
+    const res = await fetchT(`https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&namedetails=1&dedupe=1&limit=10&accept-language=en&q=${encodeURIComponent(text)}`, {}, 12000);
+    if (!res.ok) throw new Error(res.status);
+    const known = new Set((S.find.hits || []).map(p => p.id)), out = [], facts = [];
+    for (const x of (await res.json()).map(fromWorld).filter(Boolean)) {
+      if (x.town) { out.push({ town: true, name: x.cand.name, sub: x.sub, cc: x.cc, lat: x.cand.lat, lng: x.cand.lng }); continue; }
+      const p = foundPlace(x.cand); if (known.has(p.id)) continue; known.add(p.id);
+      out.push({ p }); if (x.cand.wikidata) facts.push(x.cand);
+    }
+    paint(out); announce(`${out.length} more ${out.length === 1 ? 'result' : 'results'}`, false);
+    // how well known each one is, its photo and its article: filled in behind the list, ready for when it is opened
+    if (facts.length) for (const f of await lookupIds(facts, { fetchImpl: (u, i) => fetchT(u, i, 15000) })) { const c = facts.find(x => x.wikidata === f.srcId); if (c) foundPlace(c, f); }
+  } catch { paint('error'); }
+}
+/** A place from the world search, ready to open. The scan's own copy is used when it has one. */
+function foundPlace(cand, facts = null) {
+  const id = cand.wikidata || `osm:${cand.srcId}`, live = S.places.find(p => p.id === id); if (live) return live;
+  const p = prepareFar(mergeCandidates(facts ? [cand, { ...facts, lat: cand.lat, lng: cand.lng }] : [cand])[0], S.origin);
+  if (!facts) { p.fame = 0.5; p.gemLabel = ''; }
+  S.extra.set(p.id, p); return p;
+}
+
+// ---------- places you add yourself ----------
+const dropAddMap = () => { if (S.amap) { try { S.amap.remove(); } catch {} S.amap = null; } };
+function openAdd(from = {}) {
+  const old = from.id ? store.mine()[from.id] : null, pl = old?.place;
+  if (from.id && !pl) return announce('That place is no longer here');
+  S.add = { id: from.id || null, name: pl?.name ?? from.name ?? '', lat: pl?.lat ?? from.lat ?? null, lng: pl?.lng ?? from.lng ?? null, primary: pl?.primary || guessKind(from.name), kindSet: !!pl,
+    note: from.id ? store.getNote(from.id) : '', photoUrl: from.id ? photoUrls.get(ownKey(from.id)) || '' : '', blob: null, pv: old?.pv || 0 };
+  openSheet(addSheet(S.add, CATEGORIES, findEnv()), 'add-title');
+  ensureLeaflet().then(() => {
+    const el = $('#add-map'); if (!el) return;
+    dropAddMap();
+    const a = S.add, c = a.lat != null ? [a.lat, a.lng] : S.origin ? [S.origin.lat, S.origin.lng] : [20.6, 78.9];
+    const m = S.amap = L.map(el, { zoomControl: false, attributionControl: false }).setView(c, a.lat != null ? 15 : S.origin ? 11 : 4);
+    L.control.zoom({ position: 'bottomright' }).addTo(m); L.control.attribution({ position: 'bottomleft', prefix: false }).addTo(m);
+    addBaseMap(m, { maxZoom: 18 });
+    m.on('dragend zoomend', () => { const x = m.getCenter(); setAddSpot(x.lat, x.lng, false); });
+    m.on('click', e => setAddSpot(e.latlng.lat, e.latlng.lng, true));
+    setTimeout(() => m.invalidateSize(), 80);
+    if (a.lat != null) paintAddPos();
+  }, () => { const el = $('#add-map'); if (el) el.innerHTML = '<p class="lede nores">The map did not load. Use where you are now, a photo, or paste the coordinates.</p>'; });
+  if (S.add.lat != null) paintAddPos();
+}
+function setAddSpot(lat, lng, move) {
+  if (!S.add) return;
+  S.add.lat = lat; S.add.lng = lng; paintAddPos(); $('#add-err')?.setAttribute('hidden', '');
+  if (move && S.amap) S.amap.setView([lat, lng], Math.max(15, S.amap.getZoom()), { animate: false });
+}
+function paintAddPos() {
+  const el = $('#add-pos'), a = S.add; if (!el || a?.lat == null) return;
+  const km = S.origin ? haversineKm(S.origin, a) : null;
+  el.textContent = `${a.lat.toFixed(5)}, ${a.lng.toFixed(5)}${km != null ? ` · ${fmtDistance(km < 10 ? Math.round(km * 10) / 10 : Math.round(km), S.unit)} from ${S.mode === 'gps' ? 'you' : S.placeName || 'your start point'}` : ''}`;
+}
+const paintAddKind = () => document.querySelectorAll('#sheet [data-addkind]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.addkind === S.add?.primary)));
+function addFromHere() {
+  if (!navigator.geolocation) return announce('This browser cannot share your location');
+  announce('Finding where you are', false);
+  navigator.geolocation.getCurrentPosition(p => { setAddSpot(p.coords.latitude, p.coords.longitude, true); announce('Set to where you are now'); }, () => announce('Location is off. Move the map instead.'), { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
+}
+function addFromPaste(v) {
+  const x = parsePasted(v); if (!x) return;
+  if (x.short) return announce('Short Google Maps links hide the position. Open the link and copy the long address.');
+  setAddSpot(x.lat, x.lng, true); announce('Set from what you pasted');
+}
+async function addFromPhoto(file) {
+  try {
+    const spot = gpsFromJpeg(await file.slice(0, 262144).arrayBuffer());
+    S.add.blob = await downscale(file, 1400); S.add.photoUrl = URL.createObjectURL(S.add.blob);
+    const box = $('#add-pic'); if (box) box.innerHTML = `<img src="${S.add.photoUrl}" alt="Your photo of the place">`;
+    if (spot) { setAddSpot(spot.lat, spot.lng, true); announce('Set to where the photo was taken'); }
+    else announce(S.add.lat != null ? 'Photo added' : 'Photo added. It does not say where it was taken, so move the map.');
+  } catch { announce('That photo could not be read'); }
+}
+async function saveAdd() {
+  const a = S.add; if (!a || a.busy) return;
+  const res = cleanPlace(a), err = $('#add-err');
+  if (res.error) { if (err) { err.textContent = res.error; err.hidden = false; } (res.field === 'name' ? $('#add-name') : $('#add-map'))?.scrollIntoView({ block: 'center' }); if (res.field === 'name') $('#add-name')?.focus(); return; }
+  a.busy = true;
+  const p = res.place, fresh = !a.id; store.putMine(p);
+  if (a.blob) try { const pv = await savePhoto(ownKey(p.id), a.blob); store.putMine(p, { pv }); photoUrls.set(ownKey(p.id), a.photoUrl); } catch { announce('The photo could not be kept'); }
+  store.setNote(p.id, a.note || '');
+  S.extra.delete(p.id); S.places = around(S.places); decorate();
+  const now = findPlace(p.id) || p;
+  if (fresh) store.toggleSaved(p.id, slim([now])[0]); else store.updateCopies(p.id, slim([now])[0]);
+  S.imgv = (S.imgv || 0) + 1; haptic(18); renderAll(); openPlace(p.id);
+  announce(fresh ? `${p.name} is on your map and in Saved` : 'Changes saved');
+}
+async function deleteAdd(id, btn) {
+  if (!btn.dataset.sure) { btn.dataset.sure = '1'; btn.textContent = 'Tap again to delete it for good'; setTimeout(() => { if (btn.isConnected) { delete btn.dataset.sure; btn.textContent = 'Delete this place'; } }, 4000); return; }
+  const name = store.mine()[id]?.place?.name || 'The place';
+  store.deleteMine(id); if (store.saved()[id]) store.toggleSaved(id); store.setNote(id, '');
+  await removePhoto(ownKey(id)); photoUrls.delete(ownKey(id)); S.extra.delete(id);
+  S.places = around(S.places); closeSheet(); renderAll(); announce(`${name} is deleted`);
+}
+
+// ---------- changes that arrive from your other devices ----------
+/** Show them in place. A page you are reading or a trip you are planning stays open. */
+function remoteChange() {
+  applyDisplay(); S.unit = store.getPref('unit') || 'km'; invalidateFilters();
+  const js = store.journal(); for (const k of [...photoUrls.keys()]) if (!k.endsWith('#own') && js[k]?.pv !== undefined && js[k].pv !== photoSeen.get(k)) { photoSeen.set(k, js[k].pv); photoUrls.delete(k); }
+  const shown = new Map(S.places.map(p => [p.id, p]));   // the copies on screen carry the current distances
+  S.places = around(S.all ? S.all.map(p => shown.get(p.id) || p) : S.places);
+  if (S.origin) decorate();
+  renderAll(); loadOwnPhotos();
+}
+const photoSeen = new Map();
+if (window.CLOUD_SYNC) window.CLOUD_SYNC.onRemoteChange = () => { clearTimeout(S.remoteT); S.remoteT = setTimeout(remoteChange, 150); };
+window.CloudSync?.onReady?.(() => adoptOldPhotos().then(loadOwnPhotos));
+addEventListener('online', () => setTimeout(flushPhotos, 3000));
+
 // ---------- choose where from ----------
 const PIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0113 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>';
 const hitRow = (h, i, top) => `<div role="listitem"><button class="hit${top ? ' is-top' : ''}" data-hit="${i}"><span class="hit-ico" aria-hidden="true">${flag(h.cc) || PIN}</span><span class="hit-txt"><b>${esc(h.name)}</b><small>${esc(h.sub || '')}</small></span>${h.recent ? '<span class="hit-kind">Recent</span>' : h.kind ? `<span class="hit-kind">${esc(h.kind)}</span>` : ''}</button></div>`;
@@ -2366,7 +2537,8 @@ function paintHits(hits, status, text) {
     + (status === 'loading' ? '<div class="searching" role="status"><span class="spinner" aria-hidden="true"></span>Searching the world</div>'
       : status === 'hint' ? '<p class="sec-note">Keep typing to search everywhere.</p>'
       : status === 'none' ? `<p class="lede nores">No place called “${esc(text)}”. Check the spelling, or try the nearest big town.</p>`
-      : status === 'offline' ? '<p class="lede nores">The place search is not reachable right now. Your matches above still work.</p>' : '');
+      : status === 'offline' ? '<p class="lede nores">The place search is not reachable right now. Your matches above still work.</p>' : '')
+    + (text && text.length > 2 && !parsePasted(text) ? `<button class="quiet-link" data-findinstead="${esc(text)}">Looking for the place itself? Find “${esc(text)}”</button>` : '');
 }
 
 function search(q) {
@@ -2453,7 +2625,7 @@ function openSettings() {
       <p class="muted small">Hard refresh downloads the latest version of Radius and scans this area again. Your Saved and Been lists stay.</p></div>
     <div class="block"><h3>Saved areas</h3><p class="muted small">Areas you have looked at stay on this phone for 30 days so they open instantly. Clearing them makes the next visit scan again; your Saved and Been lists stay.</p>
       <button class="btn quiet" data-act="clear">Clear saved areas</button></div>
-    <div class="block"><h3>App data</h3><p class="muted small">A complete reset permanently deletes this phone's Saved and Been places, trips, preferences, recent searches, hidden-place choices, scanned areas and cached app files. Radius will restart with its welcome guide.</p><button class="btn danger" data-act="resetapp">Reset the entire app</button></div>
+    <div class="block"><h3>App data</h3><p class="muted small">A complete reset deletes the Saved and Been places, trips, journal, your own places, preferences and scanned areas on this device. If you sync, your account and your other devices keep everything.</p><button class="btn danger" data-act="resetapp">Reset the entire app</button></div>
     </details>
     <div class="block"><h3>Where the data comes from</h3><p class="muted small">Places: OpenStreetMap contributors and Wikidata. Photos: Wikimedia Commons. Summaries: Wikipedia. Weather and climate: Open-Meteo. Place search: Nominatim. Map: OpenFreeMap, OpenMapTiles and OpenStreetMap. Your location stays on this phone.</p></div>
   </div>`, 'set-title');
@@ -2480,12 +2652,13 @@ async function completeOnboarding(action) {
   locate();
 }
 function confirmFullReset() {
-  openSheet(`<div class="pad reset-confirm"><p class="eyebrow">This cannot be undone</p><h2 class="sheet-title">Reset Radius?</h2><p>This permanently deletes all Radius data stored on this device:</p><ul><li>Saved places and Been there history</li><li>Trips, preferences and recent searches</li><li>Hidden-place choices and scanned areas</li><li>Offline app caches and service worker registration</li></ul><p>You will see the welcome guide again. This does not delete data from other apps or services.</p><div class="set-acts"><button class="btn danger" data-act="confirmreset">Delete everything and restart</button><button class="btn quiet" data-act="close">Cancel</button></div></div>`, 'set-title');
+  openSheet(`<div class="pad reset-confirm"><p class="eyebrow">This device only</p><h2 class="sheet-title">Reset Radius on this device?</h2><p>This deletes everything Radius keeps here:</p><ul><li>Saved places, Been there, your journal and its photos</li><li>Trips and places you added yourself</li><li>Preferences, recent searches and hidden places</li><li>Scanned areas and offline packs</li></ul>${signedIn() ? '<p><b>Your account keeps its copy.</b> Your other devices are not touched, and sync stays off here until you turn it on again from the cloud at the top.</p>' : '<p><b>You are not signed in to sync, so there is no other copy.</b> This cannot be undone.</p>'}<div class="set-acts"><button class="btn danger" data-act="confirmreset">Delete everything and restart</button><button class="btn quiet" data-act="close">Cancel</button></div></div>`, 'set-title');
 }
 async function resetEntireApp() {
   announce('Resetting Radius…');
   closeSheet();
-  await store.resetAllData();
+  // on this device only: the account and the other devices keep everything
+  await (window.CloudSync?.resetDevice ? window.CloudSync.resetDevice(() => store.resetAllData()) : store.resetAllData());
   try { for (const key of await caches.keys()) await caches.delete(key); } catch {}
   try { const regs = await navigator.serviceWorker?.getRegistrations(); await Promise.all((regs || []).map(r => r.unregister())); } catch {}
   location.replace(location.pathname + '?welcome=' + Date.now());
@@ -2652,7 +2825,7 @@ document.addEventListener('click', async e => {
     if (b) { S.band = S.band === b ? 'all' : b; S.shown = 30; renderAll(); announce(S.band === 'all' ? 'Showing every drive time' : `Showing ${BANDS.find(x => x.id === b).label}`, false); }
     return;
   }
-  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-tlen],[data-tkind],[data-topen],[data-tway],[data-mapmode],[data-gotrips],[data-tsel],[data-multi],[data-from],[data-fromlen],[data-fromway],[data-fromopen],[data-ppl],[data-dayhere],[data-jump],[data-gonow],[data-todaygo],[data-todayskip],[data-todayrate],[data-gohours],[data-weekend],[data-wkopen],[data-smonth],[data-offsave],[data-offdel],[data-live],[data-livego],[data-sharedmake],[data-jrate],[data-jmood],[data-jphotodel],[data-tasteforget],[data-tasterestore],[data-yearopen],[data-yrimg],[data-sheetclose]');
+  const t = e.target.closest('[data-see],[data-tab],[data-cat],[data-band],[data-toggle],[data-more],[data-save],[data-done],[data-open],[data-act],[data-pick],[data-day],[data-plan],[data-plangroup],[data-mapsel],[data-trip],[data-placeday],[data-skip],[data-deltrip],[data-layer],[data-opentrip],[data-share],[data-recent],[data-set],[data-hit],[data-pop],[data-region],[data-recentx],[data-excountry],[data-exview],[data-mood],[data-hidecat],[data-excview],[data-exsort],[data-yearshare],[data-cal],[data-report],[data-reportopen],[data-unreport],[data-pin],[data-unpin],[data-exregion],[data-exmore],[data-excity],[data-tlen],[data-tkind],[data-topen],[data-tway],[data-mapmode],[data-gotrips],[data-tsel],[data-multi],[data-from],[data-fromlen],[data-fromway],[data-fromopen],[data-ppl],[data-dayhere],[data-jump],[data-gonow],[data-todaygo],[data-todayskip],[data-todayrate],[data-gohours],[data-weekend],[data-wkopen],[data-smonth],[data-offsave],[data-offdel],[data-live],[data-livego],[data-sharedmake],[data-jrate],[data-jmood],[data-jphotodel],[data-tasteforget],[data-tasterestore],[data-yearopen],[data-yrimg],[data-sheetclose],[data-addplace],[data-addspot],[data-editplace],[data-addhere],[data-addkind],[data-addsave],[data-adddelete],[data-findworld],[data-findtown],[data-findinstead]');
   if (!t) { if (e.target.id === 'sheetBack') closeSheet(); return; }
   const d = t.dataset;
   if (d.tab) return goTab(d.tab);
@@ -2720,12 +2893,22 @@ document.addEventListener('click', async e => {
   }
   if (d.jrate) { const id = t.dataset.jid, cur = store.journal()[id]?.rating; saveJournal(id, { rating: cur === +d.jrate ? 0 : +d.jrate }); haptic(10); paintJournal(id); return invalidateTaste(); }
   if (d.jmood) { const id = t.dataset.jid; saveJournal(id, { mood: store.journal()[id]?.mood === d.jmood ? '' : d.jmood }); return paintJournal(id); }
-  if (d.jphotodel) { await store.delPhoto(d.jphotodel); photoUrls.delete(d.jphotodel); saveJournal(d.jphotodel, { photo: false }); return paintJournal(d.jphotodel); }
+  if (d.jphotodel) { await removePhoto(d.jphotodel); photoUrls.delete(d.jphotodel); saveJournal(d.jphotodel, { photo: false }); return paintJournal(d.jphotodel); }
   if (d.tasteforget !== undefined) { store.forgetTaste(); announce('Taste forgotten'); return openSettings(); }
   if (d.tasterestore !== undefined) { store.restoreTaste(); announce('Taste restored'); return openSettings(); }
-  if (d.yearopen !== undefined) return openYear();
+  if (d.yearopen !== undefined) return openYear(d.yearopen);
   if (d.yrimg !== undefined) return shareYear();
   if (d.sheetclose !== undefined) return closeSheet();
+  if (d.addplace !== undefined) return openAdd({ name: d.addplace });
+  if (d.addspot !== undefined) return openAdd({ ...S.mapSpot });
+  if (d.editplace) return openAdd({ id: d.editplace });
+  if (d.addhere !== undefined) return addFromHere();
+  if (d.addkind) { S.add.primary = d.addkind; S.add.kindSet = true; return paintAddKind(); }
+  if (d.addsave !== undefined) return saveAdd();
+  if (d.adddelete) return deleteAdd(d.adddelete, t);
+  if (d.findworld !== undefined) return findWorld();
+  if (d.findtown) { const w = S.find?.world?.[+d.findtown]; if (w) { goTo(w.lat, w.lng, w.name, { cc: w.cc, sub: w.sub }); setView('discover'); } return; }
+  if (d.findinstead) return openFind(d.findinstead);
   if (d.open) return openPlace(d.open);
   if (d.trip) return tripAct(d);
   if (d.skip) {
@@ -2848,6 +3031,7 @@ document.addEventListener('click', async e => {
   if (d.act === 'reload') return location.reload();
   if (d.act === 'locate') { closeSheet(); S.placeName = null; return locate(); }
   if (d.act === 'search') return askPlace();
+  if (d.act === 'find') return openFind();
   if (d.act === 'settings') return openSettings();
   if (d.act === 'retry' || d.act === 'rescan') { closeSheet(); S.scanError = null; store.deleteArea(S.key).then(() => { S.places = []; build(S.origin); }); return; }
   if (d.act === 'retrysky') { S.skyState = 'idle'; return loadSky(true); }
@@ -2856,10 +3040,11 @@ document.addEventListener('click', async e => {
 document.addEventListener('change', e => { if (e.target.dataset.sort) { S.sort = e.target.value; S.shown = 30; renderAll(); } });
 let noteTimer;
 const invalidateTaste = () => { if (S.view === 'discover' || S.view === 'been') renderAll(); };
+document.addEventListener('change', e => { if (e.target.id === 'add-photo' && e.target.files?.[0]) addFromPhoto(e.target.files[0]); });
 document.addEventListener('change', async e => {
   if (e.target.id !== 'jr-file' || !e.target.files?.[0]) return;
   const id = e.target.dataset.jid;
-  try { const b = await downscale(e.target.files[0]); await store.putPhoto(id, b); photoUrls.delete(id); saveJournal(id, { photo: true }); paintJournal(id); }
+  try { const b = await downscale(e.target.files[0]); const pv = await savePhoto(id, b); photoUrls.delete(id); saveJournal(id, { photo: true, pv }); paintJournal(id); }
   catch { announce('That photo could not be added'); }
 });
 let jrTimer;
@@ -2868,11 +3053,16 @@ document.addEventListener('change', e => { if (e.target.id === 'pl-date') store.
 document.addEventListener('input', e => {
   if (e.target.id === 'pl-note') { clearTimeout(noteTimer); const id = e.target.dataset.noteid, v = e.target.value; noteTimer = setTimeout(() => store.setNote(id, v), 500); }
   if (e.target.id === 'q') search(e.target.value);
+  if (e.target.id === 'fq') { clearTimeout(findTimer); const v = e.target.value; findTimer = setTimeout(() => findNow(v), S.places.length > 8000 ? 140 : 50); }
+  if (e.target.id === 'add-name') { S.add.name = e.target.value; if (!S.add.kindSet) { S.add.primary = guessKind(S.add.name); paintAddKind(); } }
+  if (e.target.id === 'add-note') S.add.note = e.target.value;
+  if (e.target.id === 'add-paste') addFromPaste(e.target.value);
   if (e.target.id === 'exq') { S.ex.q = e.target.value; const list = filterCountries(S.ex.idx, S.ex); if (S.ex.view === 'map') { drawExploreMap(); $('#ex-count').textContent = `${list.length} shown. Zoom in to see names.`; return; } $('#ex-list').innerHTML = countryRowsHtml(list, { sort: S.ex.sort || 'az', letters: !S.ex.q }); $('#ex-count').textContent = `${list.length} shown`; }
   if (e.target.id === 'exq2') { S.ex.q2 = e.target.value; S.ex.shown = PAGE; $('#ex-places').innerHTML = cityRowsHtml(matchingRows(S.ex.data, { q: S.ex.q2 }), S.origin, S.ex.shown); }
 });
 // a photo that does not load is simply left out of its row
 document.addEventListener('error', e => { if (e.target?.matches?.('img.xp-thumb')) e.target.remove(); }, true);
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'fq') { e.preventDefault(); clearTimeout(findTimer); findNow(e.target.value); const h = document.querySelector('#find-out [data-open]'); if (h) h.click(); else if (e.target.value.trim()) findWorld(); } });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'q') { e.preventDefault(); document.querySelector('#results .hit')?.click(); } });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeSheet();
@@ -2917,6 +3107,7 @@ function openSharedLink() {
 // ---------- start ----------
 (async () => {
   setTimeout(openSharedLink, 600);
+  loadOwnPhotos();
   { const v = new URLSearchParams(location.search).get('view'); if (['discover', 'explore', 'saved', 'map', 'been', 'trips', 'yours'].includes(v)) setTimeout(() => goTab(v), 300);
     if (v === 'today') { let n = 0; const iv = setInterval(() => { if (S.places.length >= SHOW_AT || ++n > 90) { clearInterval(iv); if (S.places.length) openGoNow(); } }, 500); } }
   const last = store.getPref('last'), around = parseAround(location.search);

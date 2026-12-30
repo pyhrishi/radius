@@ -4,7 +4,7 @@ import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { harvest, writeTiles, cellKey, toRow, tasksFor, toFamousRow } from './build-tiles.mjs';
-import { pickKind, toFamous, KINDS } from './famous-kinds.mjs';
+import { pickKind, toFamous, KINDS } from '../js/engine/kinds.js';
 import { cellsAround } from '../js/tiles.js';
 
 const binding = (q, name, lat, lng, links = 3) => ({
