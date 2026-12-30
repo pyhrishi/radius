@@ -1,10 +1,29 @@
 import { sparqlFamous, PREFILTER } from '../js/engine/kinds.js';
+import { sparql, sparqlBox, CLASSES } from '../js/engine/sources/wikidata.js';
 const UA = 'RadiusTiles/1.0 (https://github.com/pyhrishi/radius; timing one query)';
-const run = async (name, q) => { const t = Date.now(); try { const r = await fetch('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q), { headers: { 'User-Agent': UA, Accept: 'application/sparql-results+json' } }); const x = await r.text(); let n = '-'; try { n = JSON.parse(x).results.bindings.length; } catch {} console.log('T', name, r.status, ((Date.now() - t) / 1000).toFixed(1) + 's', 'rows', n, 'KB', Math.round(x.length / 1024)); } catch (e) { console.log('T', name, 'error', e.message, ((Date.now() - t) / 1000).toFixed(1)); } await new Promise(r => setTimeout(r, 2500)); };
+const run = async (name, q) => { const t = Date.now(); try { const r = await fetch('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q), { headers: { 'User-Agent': UA, Accept: 'application/sparql-results+json' } }); const x = await r.text(); let n = '-', ids = '-', named = '-'; try { const b = JSON.parse(x).results.bindings; n = b.length; ids = new Set(b.map(y => y.item.value)).size; named = new Set(b.filter(y => y.itemLabel && !/^Q\d+$/.test(y.itemLabel.value)).map(y => y.item.value)).size; } catch {} console.log('T', name, r.status, ((Date.now() - t) / 1000).toFixed(1) + 's', 'rows', n, 'items', ids, 'named', named); } catch (e) { console.log('T', name, 'error', e.message, ((Date.now() - t) / 1000).toFixed(1)); } await new Promise(r => setTimeout(r, 2500)); };
+const NO = 'hint:Query hint:optimizer "None" .';
 const box = (sw, ne) => `SERVICE wikibase:box { ?item wdt:P625 ?loc . bd:serviceParam wikibase:cornerSouthWest "Point(${sw.lng} ${sw.lat})"^^geo:wktLiteral . bd:serviceParam wikibase:cornerNorthEast "Point(${ne.lng} ${ne.lat})"^^geo:wktLiteral . }`;
-const B = (sw, ne, m) => `SELECT ?item ?itemLabel ?lat ?lng ?links ?cls ?clsLabel ?image ?title WITH { SELECT ?item ?loc ?links WHERE { hint:Query hint:optimizer "None" . ${box(sw, ne)} ?item wikibase:sitelinks ?links . FILTER(?links >= ${m}) } } AS %i WHERE { hint:Query hint:optimizer "None" . INCLUDE %i . ?item wdt:P31 ?cls . ?cls rdfs:label ?clsLabel . FILTER(LANG(?clsLabel) = "en") FILTER(REGEX(LCASE(STR(?clsLabel)), "${PREFILTER}")) OPTIONAL { ?item rdfs:label ?itemLabel . FILTER(LANG(?itemLabel) = "en") } OPTIONAL { ?item wdt:P18 ?image . } OPTIONAL { ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } BIND(geof:latitude(?loc) AS ?lat) BIND(geof:longitude(?loc) AS ?lng) }`;
-const C = (sw, ne, m) => `SELECT ?item ?lat ?lng ?links ?cls WHERE { hint:Query hint:optimizer "None" . ${box(sw, ne)} ?item wikibase:sitelinks ?links . FILTER(?links >= ${m}) ?item wdt:P31 ?cls . BIND(geof:latitude(?loc) AS ?lat) BIND(geof:longitude(?loc) AS ?lng) }`;
-for (const [n, s, w, d] of [['S India 5', 10, 75, 5], ['Agra 5', 25, 75, 5], ['France 5', 45, 0, 5], ['France 2.5', 47.5, 0, 2.5]]) {
-  const sw = { lat: s, lng: w }, ne = { lat: s + d, lng: w + d };
-  await run(n + ' A now', sparqlFamous(sw, ne)); await run(n + ' B named', B(sw, ne, 3)); await run(n + ' C ids', C(sw, ne, 3)); await run(n + ' C ids>=5', C(sw, ne, 5));
-}
+const around = (c, km) => `SERVICE wikibase:around { ?item wdt:P625 ?loc . bd:serviceParam wikibase:center "Point(${c.lng} ${c.lat})"^^geo:wktLiteral . bd:serviceParam wikibase:radius "${km}" . }`;
+const tail = `OPTIONAL { ?item wdt:P18 ?image . } OPTIONAL { ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } BIND(geof:latitude(?loc) AS ?lat) BIND(geof:longitude(?loc) AS ?lng) SERVICE wikibase:label { bd:serviceParam wikibase:language "en,mul" . }`;
+const V = `VALUES ?cls { ${CLASSES.map(c => 'wd:' + c).join(' ')} }`;
+const IN = `FILTER(?cls IN (${CLASSES.map(c => 'wd:' + c).join(', ')}))`;
+const F = (sw, ne, m) => `SELECT ?item ?itemLabel ?lat ?lng ?links ?cls ?clsLabel ?image ?title WITH { SELECT ?item ?loc ?links WHERE { ${NO} ${box(sw, ne)} ?item wikibase:sitelinks ?links . FILTER(?links >= ${m}) } } AS %i WHERE { ${NO} INCLUDE %i . ?item wdt:P31 ?cls . ?cls rdfs:label ?clsLabel . FILTER(LANG(?clsLabel) = "en") FILTER(REGEX(LCASE(STR(?clsLabel)), "${PREFILTER}")) ${tail.replace('"en,mul" . }', '"en,mul" . ?item rdfs:label ?itemLabel . }')} }`;
+const P = (where, m) => `SELECT ?item ?itemLabel ?lat ?lng ?links ?cls ?image ?title WITH { SELECT ?item ?loc ?links ?cls WHERE { ${NO} ${where} ?item wikibase:sitelinks ?links . FILTER(?links >= ${m}) ?item wdt:P31 ?cls . ${IN} } } AS %i WHERE { ${NO} INCLUDE %i . ${tail} }`;
+const L = (where, m, lim) => `SELECT ?item ?itemLabel ?itemDescription ?lat ?lng ?links ?cls ?image ?title WITH { SELECT ?item ?loc ?links ?cls WHERE { ${NO} ${where} ?item wikibase:sitelinks ?links . FILTER(?links >= ${m}) ?item wdt:P31 ?cls . ${IN} } ORDER BY DESC(?links) LIMIT ${lim} } AS %i WHERE { ${NO} INCLUDE %i . ${tail} }`;
+const b = (s, w, d) => [{ lat: s, lng: w }, { lat: s + d, lng: w + d }];
+await run('famous new India 5', F(...b(10, 75, 5), 3));
+await run('famous new France 5', F(...b(45, 0, 5), 3));
+await run('famous new Rhine 5', F(...b(50, 5, 5), 3));
+const paris = { lat: 48.8566, lng: 2.3522 }, london = { lat: 51.5074, lng: -0.1278 };
+await run('live Paris 40km now', sparql(paris, 40, { minLinks: 4, limit: 1500 }));
+await run('live Paris 40km new', L(around(paris, 40), 4, 1500));
+await run('live London 40km now', sparql(london, 40, { minLinks: 4, limit: 1500 }));
+await run('live London 40km new', L(around(london, 40), 4, 1500));
+await run('live Bengaluru 300km now', sparql({ lat: 13.02, lng: 77.66 }, 300, { minLinks: 10, limit: 3000 }));
+await run('live Bengaluru 300km new', L(around({ lat: 13.02, lng: 77.66 }, 300), 10, 3000));
+await run('base Paris .3125 now', sparqlBox(...b(48.75, 2.1875, .3125)));
+await run('base Paris .3125 new', P(box(...b(48.75, 2.1875, .3125)), 0));
+await run('base Paris .625 new', P(box(...b(48.75, 1.875, .625)), 0));
+await run('base London .625 new', P(box(...b(51.25, -.625, .625)), 0));
+await run('base Amsterdam .625 new', P(box(...b(51.875, 4.375, .625)), 0));
