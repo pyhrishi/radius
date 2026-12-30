@@ -57,11 +57,11 @@ export function sparql(center, radiusKm, { minLinks = 0, limit = 0 } = {}) {
 }
 
 /** Same places, but inside a lat/lng box (for building the ready-made world tiles). No descriptions, to keep it light. */
-export function sparqlBox(sw, ne) {
+export function sparqlBox(sw, ne, { minLinks = 0 } = {}) {
   return `SELECT ?item ?itemLabel ?lat ?lng ?links ?cls ?image ?title WHERE {
   SERVICE wikibase:box { ?item wdt:P625 ?loc . bd:serviceParam wikibase:cornerSouthWest "Point(${sw.lng} ${sw.lat})"^^geo:wktLiteral . bd:serviceParam wikibase:cornerNorthEast "Point(${ne.lng} ${ne.lat})"^^geo:wktLiteral . }
   ?item wdt:P31 ?cls . VALUES ?cls { ${CLASSES.map(c => 'wd:' + c).join(' ')} }
-  ?item wikibase:sitelinks ?links .
+  ?item wikibase:sitelinks ?links .${minLinks > 0 ? ` FILTER(?links >= ${minLinks})` : ''}
   OPTIONAL { ?item wdt:P18 ?image . }
   OPTIONAL { ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . }
   BIND(geof:latitude(?loc) AS ?lat) BIND(geof:longitude(?loc) AS ?lng)
@@ -85,6 +85,38 @@ export function toCandidates(json) {
     });
   }
   return [...byId.values()];
+}
+
+/**
+ * Facts for known Wikidata ids: how many Wikipedia languages, a photo, the English article. OpenStreetMap places often carry the
+ * id and nothing else, so without this the Taj Mahal looks like an unknown spot on a map. Asked in groups; a group that fails is left out.
+ */
+export function sparqlIds(ids) {
+  return `SELECT ?item ?itemLabel ?itemDescription ?lat ?lng ?links ?cls ?image ?title WHERE {
+  VALUES ?item { ${ids.map(q => 'wd:' + q).join(' ')} }
+  ?item wikibase:sitelinks ?links . ?item wdt:P31 ?cls .
+  OPTIONAL { ?item wdt:P625 ?loc . BIND(geof:latitude(?loc) AS ?lat) BIND(geof:longitude(?loc) AS ?lng) }
+  OPTIONAL { ?item wdt:P18 ?image . }
+  OPTIONAL { ?article schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . }
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "en,mul" . }
+}`;
+}
+/** Look up facts for places that carry a Wikidata id: [{ wikidata, lat, lng, name }] in, Wikidata candidates out. */
+export async function lookupIds(places, opt = {}) {
+  const f = opt.fetchImpl || fetch, by = new Map(), out = [];
+  for (const p of places) if (/^Q\d+$/.test(p.wikidata || '') && !by.has(p.wikidata)) by.set(p.wikidata, p);
+  const ids = [...by.keys()].slice(0, opt.max ?? 1200), size = opt.group ?? 150;
+  for (let i = 0; i < ids.length && !opt.signal?.aborted; i += size) {
+    try {
+      const res = await f(URL + '?format=json&query=' + encodeURIComponent(sparqlIds(ids.slice(i, i + size))), { headers: { Accept: 'application/sparql-results+json', ...(opt.userAgent ? { 'User-Agent': opt.userAgent } : {}) } });
+      if (!res.ok) { opt.onError?.(`Wikidata facts ${res.status}`); continue; }
+      const json = await res.json();
+      // an item without a position of its own takes the one OpenStreetMap gave it
+      for (const b of json.results?.bindings || []) { const p = by.get(b.item.value.split('/').pop()); if (!b.lat && p) { b.lat = { value: String(p.lat) }; b.lng = { value: String(p.lng) }; } }
+      const got = toCandidates(json); out.push(...got); opt.onGroup?.(got);
+    } catch (e) { opt.onError?.(String(e?.message || e)); }
+  }
+  return out;
 }
 
 export async function searchWikidata(origin, radiusKm, opt = {}) {

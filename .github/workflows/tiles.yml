@@ -2,6 +2,7 @@ name: Build place tiles
 
 # Ready-made places for the whole world, so Radius shows results in about a second anywhere.
 # Runs every Monday and continues where the last run stopped; a full world pass takes a few runs.
+# Areas Wikidata could not answer last time are always asked again first.
 on:
   schedule:
     - cron: '17 21 * * 0'   # Sunday 21:17 UTC = Monday 02:47 in India
@@ -11,6 +12,10 @@ on:
         description: 'Only this region: south,west,north,east (blank = whole world). India: 6,68,37,98'
         required: false
         default: ''
+      pass:
+        description: 'all, base (every place of the plain kinds), famous (well-known places of any kind) or gaps (areas that failed before)'
+        required: false
+        default: 'all'
       budget_min:
         description: 'Stop after this many minutes'
         required: false
@@ -33,7 +38,7 @@ jobs:
         with:
           node-version: 22
       - name: Build tiles
-        run: node tools/build-tiles.mjs ${{ github.event.inputs.bbox && format('--bbox {0}', github.event.inputs.bbox) || '' }} --budget-min ${{ github.event.inputs.budget_min || '330' }}
+        run: node tools/build-tiles.mjs ${{ github.event.inputs.bbox && format('--bbox {0}', github.event.inputs.bbox) || '' }} --pass ${{ github.event.inputs.pass || 'all' }} --budget-min ${{ github.event.inputs.budget_min || '330' }}
       - name: Commit tiles
         if: always()
         run: |

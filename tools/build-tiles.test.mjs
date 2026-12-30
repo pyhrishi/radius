@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { harvest, writeTiles, cellKey, toRow } from './build-tiles.mjs';
+import { harvest, writeTiles, cellKey, toRow, tasksFor, toFamousRow } from './build-tiles.mjs';
+import { pickKind, toFamous, KINDS } from './famous-kinds.mjs';
 import { cellsAround } from '../js/tiles.js';
 
 const binding = (q, name, lat, lng, links = 3) => ({
@@ -47,4 +48,55 @@ test('cells around a point cover 300 km and no more than needed', () => {
   assert.ok(!cells.includes('20_77') && !cells.includes('12_82'));
   assert.ok(cells.length > 20 && cells.length < 45, `got ${cells.length}`);
   assert.ok(cellsAround({ lat: 0.2, lng: 179.8 }, 100).includes('0_-180'), 'wraps the date line');
+});
+
+const fail = { ok: false, status: 500, headers: { get: () => null }, text: async () => '' };
+test('a box that never answers is written down as a gap, not taken for empty', async () => {
+  const gaps = [];
+  // everything south of 11.25 and west of 76.25 always times out
+  const fakeFetch = async url => {
+    const q = decodeURIComponent(url), [, w, s] = q.match(/cornerSouthWest "Point\(([-\d.]+) ([-\d.]+)\)/).map(Number), [, , n] = q.match(/cornerNorthEast "Point\(([-\d.]+) ([-\d.]+)\)/).map(Number);
+    if (n - s > 1.25 || (s < 11.25 && w < 76.25)) return fail;
+    return ok([binding(`Q${s}${w}`, `Falls ${s},${w}`, s + 0.1, w + 0.1)]);
+  };
+  const c = await harvest(10, 75, 15, 80, 5, fakeFetch, () => {}, { gaps, pause: 0, minStep: 1.25 });
+  assert.deepEqual(gaps, [[10, 75, 1.25]]);
+  assert.equal(c.length, 15);
+});
+
+test('writing one list leaves the other alone, and a gap keeps its old places', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tiles-'));
+  const c = (q, lat, lng) => ({ wikidata: q, name: q, lat, lng, sitelinks: 20, types: ['wd:Q34038'], kind: 'history', image: null, enwiki: null });
+  const read = () => JSON.parse(readFileSync(join(dir, '12_77.json'), 'utf8')), ids = f => read()[f].map(r => r[0]).sort();
+  writeTiles([c('Q1', 12.2, 77.5), c('Q2', 12.9, 77.9)], dir, { within: [10, 75, 5] });
+  writeTiles([c('Q3', 12.3, 77.3)], dir, { kind: 'famous', within: [10, 75, 5] });
+  assert.deepEqual([ids('p'), ids('f')], [['Q1', 'Q2'], ['Q3']]);
+  writeTiles([c('Q4', 12.1, 77.1)], dir, { within: [10, 75, 5], gaps: [[12.5, 77.5, 0.5]] });
+  assert.deepEqual([ids('p'), ids('f')], [['Q2', 'Q4'], ['Q3']], 'Q1 is gone, Q2 sat in the part that did not answer');
+  assert.equal(writeTiles([c('Q4', 12.1, 77.1)], dir, { within: [12, 77, 0.5] }), 0, 'nothing changed, so nothing is written');
+});
+
+test('gaps come first, then boxes never built, then the oldest', () => {
+  const state = { done: { '10,75': '2026-12-20', '10,80': '2026-12-10' }, famous: { '10,75': '2026-12-25' }, gaps: { base: [[12.5, 77.5, 0.625], [60, 10, 0.625]], famous: [] } };
+  const t = tasksFor(state, [[10, 75], [10, 80]]);
+  assert.deepEqual(t[0], { kind: 'base', box: [12.5, 77.5, 0.625], gap: true, date: '' });
+  assert.deepEqual(t.slice(1).map(x => `${x.kind} ${x.box[1]}`), ['famous 80', 'base 80', 'base 75', 'famous 75']);
+  assert.equal(tasksFor(state, [[10, 75]], 'gaps').length, 1);
+});
+
+test('well-known places are recognised by what they are called, whatever their exact kind', () => {
+  assert.equal(pickKind(['tomb', 'mausoleum'], 188), 'history');                    // Taj Mahal
+  assert.equal(pickKind(['architectural landmark', 'lattice tower'], 193), 'history'); // Eiffel Tower
+  assert.equal(pickKind(['sea fort'], 17), 'history');                                // Murud-Janjira
+  assert.equal(pickKind(['fortress'], 12), 'history');                                // Pratapgad
+  assert.equal(pickKind(['human settlement'], 13, 'Nandi Hills'), 'hills');
+  assert.equal(pickKind(['hill station'], 6), 'hills');
+  for (const [labels, n, name] of [[['city', 'big city'], 97], [['siege'], 9], [['metro station'], 9], [['district of India'], 38], [['clock tower'], 2], [['human settlement'], 12, 'Chaksu'], [['business park'], 9], [['road bridge'], 30]]) assert.equal(pickKind(labels, n, name), null, labels.join());
+});
+
+test('a famous answer with several class rows becomes one place', () => {
+  const row = (cls, label) => ({ ...binding('Q9141', 'Taj Mahal', 27.175, 78.042, 188), cls: { value: `http://www.wikidata.org/entity/${cls}` }, clsLabel: { value: label } });
+  const [p, ...rest] = toFamous({ results: { bindings: [row('Q381885', 'tomb'), row('Q162875', 'mausoleum')] } });
+  assert.equal(rest.length, 0); assert.equal(p.kind, 'history'); assert.deepEqual(p.classes, ['Q381885', 'Q162875']);
+  assert.deepEqual(toFamousRow(p).slice(0, 6), ['Q9141', 'Taj Mahal', 27.175, 78.042, 188, KINDS.indexOf('history')]);
 });
