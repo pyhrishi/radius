@@ -2683,7 +2683,8 @@ function paintHits(hits, status, text) {
       : status === 'hint' ? '<p class="sec-note">Keep typing to search everywhere.</p>'
       : status === 'none' ? `<p class="lede nores">No place called “${esc(text)}”. Check the spelling, or try the nearest big town.</p>`
       : status === 'offline' ? `<p class="lede nores">The place search is not reachable right now.${hits.length ? ' Your matches above still work.' : ''}</p>` : '')
-    + (status === 'more' || status === 'few' ? `<button class="quiet-link" data-searchall="${esc(text)}">${status === 'few' ? `Nothing yet for “${esc(text)}”. Search all of OpenStreetMap` : 'Not here? Search all of OpenStreetMap'}</button>` : '')
+    + (status === 'nosuggest' ? '<p class="lede nores">Suggestions are not reachable right now. You can still search:</p>' : status === 'few' ? `<p class="lede nores">No suggestions for “${esc(text)}”.</p>` : '')
+    + (['more', 'few', 'nosuggest'].includes(status) ? `<button class="btn quiet searchall" data-searchall="${esc(text)}">Search all of OpenStreetMap</button>` : '')
     + (text && text.length > 2 && !parsePasted(text) ? `<button class="quiet-link" data-findinstead="${esc(text)}">Looking for the place itself? Find “${esc(text)}”</button>` : '');
 }
 
@@ -2706,7 +2707,7 @@ function search(q) {
       const more = freshHits((await geo.suggest(text, fetchT)).map(fromPhoton), local);
       if (seq !== searchSeq) return;
       const all = [...local, ...more]; paintHits(all, all.length ? 'more' : 'few', text); announce(`${all.length} places`, false);
-    } catch { if (seq === searchSeq) paintHits(local, local.length ? 'more' : 'few', text); }
+    } catch { if (seq === searchSeq) paintHits(local, 'nosuggest', text); }
   }, geo.PAUSE);
 }
 /** The answers worth adding under the ones already on screen: real places, once each. */
