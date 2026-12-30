@@ -45,12 +45,14 @@ export function findPlaces(text, places, { limit = 12 } = {}) {
 }
 
 const TOWN = /^(city|town|village|municipality|suburb|state|country|county|region|district|state_district|administrative|province|postcode|hamlet|neighbourhood|quarter)$/;
+const NOT_A_VISIT = new Set(['railway', 'highway', 'shop', 'office', 'emergency', 'power', 'telecom', 'barrier', 'landuse']);
 /** One answer from the world-wide search as a place that can be opened, plus whether it is a town (better used as a start point). */
 export function fromWorld(x) {
   const name = x.namedetails?.['name:en'] || x.name || (x.display_name || '').split(',')[0], lat = Number(x.lat), lng = Number(x.lon);
   if (!name || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
   const cls = x.category || x.class || '', type = x.type || '', t = x.extratags || {};
-  return { town: TOWN.test(x.addresstype || type) || cls === 'boundary' && type === 'administrative' || cls === 'place',
+  if (NOT_A_VISIT.has(cls)) return null;
+  return { town: TOWN.test(x.addresstype || type) || cls === 'boundary' && type === 'administrative',
     sub: (x.display_name || '').split(',').slice(1).map(s => s.trim()).filter(Boolean).slice(-3).join(', '), cc: x.address?.country_code || '',
     cand: { src: 'osm', srcId: `${x.osm_type}/${x.osm_id}`, name, lat, lng, types: [`${cls}=${type}`], desc: '', wikidata: /^Q\d+$/.test(t.wikidata || '') ? t.wikidata : null, openingHours: t.opening_hours || null, fee: t.fee || null, sitelinks: 0,
       url: `https://www.openstreetmap.org/${x.osm_type}/${x.osm_id}` } };

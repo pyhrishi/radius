@@ -33,6 +33,9 @@ test('a world answer becomes a place, or a town to look around', () => {
   const taj = fromWorld({ osm_type: 'way', osm_id: 1, name: 'Taj Mahal', lat: '27.17', lon: '78.04', category: 'tourism', type: 'attraction', addresstype: 'tourism', display_name: 'Taj Mahal, Agra, Uttar Pradesh, India', extratags: { wikidata: 'Q9141' }, address: { country_code: 'in' } });
   assert.equal(taj.town, false); assert.equal(taj.cand.wikidata, 'Q9141'); assert.equal(taj.sub, 'Agra, Uttar Pradesh, India');
   assert.equal(fromWorld({ osm_type: 'relation', osm_id: 2, name: 'Pune', lat: '18.5', lon: '73.8', category: 'boundary', type: 'administrative', addresstype: 'city', display_name: 'Pune, India' }).town, true);
+  const janjira = { osm_type: 'way', osm_id: 3, name: 'Janjira Fort', lat: '18.3', lon: '72.96', category: 'place', type: 'islet', addresstype: 'islet', display_name: 'Janjira Fort, Raigad, India' };
+  assert.equal(fromWorld(janjira).town, false, 'a fort on an islet is a place to visit, not a town');
+  assert.equal(fromWorld({ ...janjira, category: 'railway', type: 'station', addresstype: 'railway' }), null, 'stations and shops are left out');
   assert.equal(fromWorld({ name: '', lat: 'x', lon: 'y' }), null);
 });
 
